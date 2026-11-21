@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Middleware\EnsureErpAuthenticated;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -414,6 +415,28 @@ class RolesPermissionsFlowTest extends TestCase
 
         $this->get(route('modules.almacen.nota-salida.index'))->assertOk();
         $this->get(route('modules.almacen.nota-salida.create'))->assertForbidden();
+    }
+
+    public function test_cxc_view_only_user_cannot_reach_management_routes(): void
+    {
+        $this->withoutMiddleware(EnsureErpAuthenticated::class);
+        $this->withHeader('Accept', 'application/json');
+        $this->withSession([
+            'erp_auth' => [
+                'usuario' => 'operador.cxc',
+                'roles' => ['operador'],
+                'modules' => ['cuentasporcobrar'],
+                'permissions' => [
+                    'cuentasporcobrar' => ['ver'],
+                ],
+            ],
+        ]);
+
+        $this->get(route('modules.cuentasporcobrar.create'))->assertForbidden();
+        $this->post(route('modules.cuentasporcobrar.facturar', ['id' => 1]))->assertForbidden();
+        $this->post(route('modules.cuentasporcobrar.revertir-pago', ['id' => 1]))->assertForbidden();
+        $this->put(route('modules.cuentasporcobrar.update', ['id' => 1]))->assertForbidden();
+        $this->delete(route('modules.cuentasporcobrar.destroy', ['id' => 1]))->assertForbidden();
     }
 
     private function withRolesSession(): void

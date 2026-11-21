@@ -1700,8 +1700,8 @@ class CotizacionController extends Controller
     private function createTicketForApprovedCotizacion(string $nroCotizacion, string $currentUser): ?int
     {
         $tipoOperacionId = DB::table('tipooperacion')
-            ->where('nomenclatura', 'CT')
-            ->orWhere('detalle', 'like', '%Cotizaci%')
+            ->where('nomenclatura', 'NP')
+            ->orWhere('detalle', 'like', '%Nuevo Pedido%')
             ->value('idtipoOperacion');
 
         if (! $tipoOperacionId) {
@@ -1806,9 +1806,9 @@ class CotizacionController extends Controller
                     ->where($isGroup ? 'batch_id' : 'nroCotizacion', $isGroup ? $record->batch_id : $id)
                     ->orderBy('nroCotizacion')
                     ->pluck('nroCotizacion');
-                foreach ($approvedQuoteIds as $quoteId) {
-                    $this->cxcService->ensureQuotationReceivable((string) $quoteId);
-                }
+                $this->cxcService->ensureQuotationReceivables(
+                    $approvedQuoteIds->map(static fn($quoteId): string => (string) $quoteId)->all()
+                );
                 DB::table('cuentasporcobrar')
                     ->whereIn('descripcion', $approvedQuoteIds->map(
                         static fn ($quoteId): string => 'COTIZACION:'.$quoteId

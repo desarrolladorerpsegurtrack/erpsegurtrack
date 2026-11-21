@@ -95,6 +95,15 @@ class CxcPaymentBreakdownTest extends TestCase
                 'withholding_pending' => 120,
             ])
         );
+        $this->assertSame(
+            'Efectivo aplicado: $ 303.75.',
+            $message->invoke($controller, [
+                'cash_applied' => 1054,
+                'cash_applied_payment_currency' => 303.75,
+                'payment_currency_mode' => 'other',
+                'payment_currency_symbol' => '$',
+            ])
+        );
     }
 
     #[DataProvider('deductionCases')]
@@ -116,6 +125,106 @@ class CxcPaymentBreakdownTest extends TestCase
 
         $this->assertSame(15.0, $result['deduction']);
         $this->assertSame(485.0, $result['cash_due']);
+    }
+
+    public function test_service_detraccion_for_3360_rounds_to_403_and_2957_net_cash(): void
+    {
+        $result = CxcService::calculatePaymentBreakdown(3360, false, 0, false, 0);
+
+        $this->assertSame(403.0, $result['deduction']);
+        $this->assertSame(2957.0, $result['cash_due']);
+    }
+
+    public function test_service_partial_payment_one_sol_from_net_requires_withholding_decision(): void
+    {
+        Schema::create('cliente', function (Blueprint $table): void {
+            $table->string('idcliente')->primary();
+            $table->string('detraccion')->nullable();
+        });
+        Schema::create('moneda', function (Blueprint $table): void {
+            $table->increments('idmoneda');
+            $table->string('detalle');
+            $table->string('simbolo');
+        });
+        Schema::create('cuentasporcobrar', function (Blueprint $table): void {
+            $table->increments('idcuentasPorCobrar');
+            $table->string('cliente_idcliente');
+            $table->integer('tipoCobro_idtipoCobros');
+            $table->integer('moneda_idmoneda');
+            $table->string('docReferencia')->nullable();
+            $table->string('descripcion');
+            $table->decimal('montoOriginal', 20, 2);
+            $table->decimal('montoActual', 20, 2);
+            $table->integer('canCuotas')->nullable();
+            $table->dateTime('fechaRegistro')->nullable();
+            $table->dateTime('fechaCancelacion')->nullable();
+            $table->string('estado');
+        });
+        Schema::create('entidadbancaria', function (Blueprint $table): void {
+            $table->increments('identidadBancaria');
+        });
+        Schema::create('formapago', function (Blueprint $table): void {
+            $table->increments('idformaPago');
+            $table->string('detalle');
+        });
+        Schema::create('bancos', function (Blueprint $table): void {
+            $table->increments('idbancos');
+            $table->integer('entidadBancaria_identidadBancaria');
+            $table->dateTime('fechaRegistro');
+            $table->string('informacion', 250);
+            $table->decimal('monto', 20, 2);
+            $table->string('tipoMov', 1);
+        });
+        Schema::create('detallecxc', function (Blueprint $table): void {
+            $table->increments('iddetalleCXC');
+            $table->integer('formaPago_idformaPago');
+            $table->integer('cuentasPorCobrar_idcuentasPorCobrar');
+            $table->integer('moneda_idmoneda');
+            $table->string('descripcion', 100)->nullable();
+            $table->dateTime('fechaPagoProgramada')->nullable();
+            $table->dateTime('fechaPago')->nullable();
+            $table->integer('nCuota')->nullable();
+            $table->integer('bancos_idbancos')->nullable();
+            $table->string('estado', 1)->nullable();
+        });
+
+        DB::table('cliente')->insert(['idcliente' => 'CLIENTE-1', 'detraccion' => '0']);
+        DB::table('moneda')->insert(['idmoneda' => 1, 'detalle' => 'Sol', 'simbolo' => 'S/']);
+        DB::table('entidadbancaria')->insert(['identidadBancaria' => 1]);
+        DB::table('formapago')->insert(['idformaPago' => 1, 'detalle' => 'Contado']);
+        $cxcId = DB::table('cuentasporcobrar')->insertGetId([
+            'cliente_idcliente' => 'CLIENTE-1',
+            'tipoCobro_idtipoCobros' => 5,
+            'moneda_idmoneda' => 1,
+            'docReferencia' => 'F001-13320',
+            'descripcion' => 'CXC 14/09/2026 a 30/11/2026 SC-41',
+            'montoOriginal' => 3360,
+            'montoActual' => 3360,
+            'estado' => 'FACTURADO',
+        ]);
+
+        try {
+            (new CxcService())->procesarPagoGrupo([$cxcId], [
+                'entidadBancaria_identidadBancaria' => 1,
+                'formaPago_idformaPago' => 1,
+                'moneda_idmoneda' => 1,
+                'modo_pago' => 'parcial',
+                'montoPago' => 2956,
+                'fechaPago' => '2026-11-18',
+            ]);
+            $this->fail('A near-net service payment must explicitly resolve the withholding.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame(
+                'Confirma la detracción/retención: el efectivo neto es S/ 2,957.00 y la detracción/retención es S/ 403.00.',
+                $exception->getMessage()
+            );
+        }
+
+        $this->assertSame(0, DB::table('bancos')->count());
+        $this->assertSame(0, DB::table('detallecxc')->count());
+        $this->assertSame(3360.0, (float) DB::table('cuentasporcobrar')
+            ->where('idcuentasPorCobrar', $cxcId)
+            ->value('montoActual'));
     }
 
     public function test_quotation_retention_preserves_two_decimal_places(): void
@@ -522,6 +631,124 @@ class CxcPaymentBreakdownTest extends TestCase
         $this->assertSame(1, (int) DB::table('detallecxc')->where('estado', 'A')->value('moneda_idmoneda'));
         $this->assertSame(0.47, (new CxcService())->saldoFavorDisponible('CLIENTE-2', 1));
         $this->assertSame(0.0, (new CxcService())->saldoFavorDisponible('CLIENTE-2', 2));
+
+        DB::table('cliente')->where('idcliente', 'CLIENTE-2')->update(['detraccion' => '1']);
+        $foreignServiceFullCxcId = DB::table('cuentasporcobrar')->insertGetId([
+            'cliente_idcliente' => 'CLIENTE-2',
+            'tipoCobro_idtipoCobros' => 5,
+            'moneda_idmoneda' => 1,
+            'descripcion' => 'Servicio en soles pagado completamente en dólares',
+            'montoOriginal' => 1035,
+            'montoActual' => 1035,
+            'fechaCancelacion' => '2026-11-27',
+            'estado' => 'FACTURADO',
+        ]);
+        (new CxcService())->procesarPagoGrupo([$foreignServiceFullCxcId], [
+            'entidadBancaria_identidadBancaria' => 1,
+            'formaPago_idformaPago' => 1,
+            'tipoCobro_idtipoCobros' => 5,
+            'moneda_idmoneda' => 1,
+            'currency_selector' => 2,
+            'payment_currency_mode' => 'other',
+            'monto_cancelado' => 300,
+            'tipo_cambio' => 3.45,
+            'modo_pago' => 'total',
+            'withholding_decision' => 'full_pending',
+            'fechaPago' => '2026-11-02',
+            'descripcion' => 'Pago completo en soles',
+        ]);
+        $this->assertSame(0.0, (float) DB::table('cuentasporcobrar')
+            ->where('idcuentasPorCobrar', $foreignServiceFullCxcId)
+            ->value('montoActual'));
+        $this->assertSame('3', DB::table('cuentasporcobrar')
+            ->where('idcuentasPorCobrar', $foreignServiceFullCxcId)
+            ->value('estado'));
+        $this->assertSame(300.0, (float) DB::table('bancos')
+            ->where('informacion', 'Pago completo en soles')
+            ->value('monto'));
+        $this->assertSame(0, DB::table('detallecxc')
+            ->where('cuentasPorCobrar_idcuentasPorCobrar', $foreignServiceFullCxcId)
+            ->where(function ($query): void {
+                $query->where('descripcion', 'like', '%detracción%')
+                    ->orWhere('descripcion', 'like', '%retención%');
+            })
+            ->count());
+
+        $foreignServicePartialCxcId = DB::table('cuentasporcobrar')->insertGetId([
+            'cliente_idcliente' => 'CLIENTE-2',
+            'tipoCobro_idtipoCobros' => 5,
+            'moneda_idmoneda' => 1,
+            'descripcion' => 'Servicio en soles con pago parcial en dólares',
+            'montoOriginal' => 1054,
+            'montoActual' => 1054,
+            'fechaCancelacion' => '2026-11-27',
+            'estado' => 'FACTURADO',
+        ]);
+        (new CxcService())->procesarPagoGrupo([$foreignServicePartialCxcId], [
+            'entidadBancaria_identidadBancaria' => 1,
+            'formaPago_idformaPago' => 1,
+            'tipoCobro_idtipoCobros' => 5,
+            'moneda_idmoneda' => 1,
+            'currency_selector' => 2,
+            'payment_currency_mode' => 'other',
+            'monto_cancelado' => 303,
+            'tipo_cambio' => 3.45,
+            'modo_pago' => 'parcial',
+            'fechaPago' => '2026-11-02',
+            'descripcion' => 'Pago parcial en soles',
+        ]);
+        $this->assertSame(8.65, (float) DB::table('cuentasporcobrar')
+            ->where('idcuentasPorCobrar', $foreignServicePartialCxcId)
+            ->value('montoActual'));
+        $this->assertSame('Pendiente Pago parcial', DB::table('cuentasporcobrar')
+            ->where('idcuentasPorCobrar', $foreignServicePartialCxcId)
+            ->value('estado'));
+        $this->assertSame(303.0, (float) DB::table('detallecxc as detalle')
+            ->join('bancos as banco', 'banco.idbancos', '=', 'detalle.bancos_idbancos')
+            ->where('detalle.cuentasPorCobrar_idcuentasPorCobrar', $foreignServicePartialCxcId)
+            ->where('banco.tipoMov', 'I')
+            ->sum('banco.monto'));
+        $this->assertSame(0, DB::table('detallecxc')
+            ->where('cuentasPorCobrar_idcuentasPorCobrar', $foreignServicePartialCxcId)
+            ->where(function ($query): void {
+                $query->where('descripcion', 'like', '%detracción%')
+                    ->orWhere('descripcion', 'like', '%retención%');
+            })
+            ->count());
+
+        $roundedFullPaymentCxcId = DB::table('cuentasporcobrar')->insertGetId([
+            'cliente_idcliente' => 'CLIENTE-2',
+            'tipoCobro_idtipoCobros' => 5,
+            'moneda_idmoneda' => 1,
+            'descripcion' => 'Servicio en soles pagado al total convertido en dólares',
+            'montoOriginal' => 1054,
+            'montoActual' => 1054,
+            'fechaCancelacion' => '2026-11-27',
+            'estado' => 'FACTURADO',
+        ]);
+        $roundedFullPaymentResult = (new CxcService())->procesarPagoGrupo([$roundedFullPaymentCxcId], [
+            'entidadBancaria_identidadBancaria' => 1,
+            'formaPago_idformaPago' => 1,
+            'tipoCobro_idtipoCobros' => 5,
+            'moneda_idmoneda' => 1,
+            'currency_selector' => 2,
+            'payment_currency_mode' => 'other',
+            'monto_cancelado' => 303.75,
+            'tipo_cambio' => 3.47,
+            'modo_pago' => 'total',
+            'fechaPago' => '2026-11-02',
+            'descripcion' => 'Pago total convertido en dólares',
+        ]);
+        $this->assertSame(0.0, $roundedFullPaymentResult['remaining_debt']);
+        $this->assertSame(0.0, $roundedFullPaymentResult['new_credit']);
+        $this->assertSame(303.75, $roundedFullPaymentResult['cash_applied_payment_currency']);
+        $this->assertSame('$', $roundedFullPaymentResult['payment_currency_symbol']);
+        $this->assertSame(0.0, (float) DB::table('cuentasporcobrar')
+            ->where('idcuentasPorCobrar', $roundedFullPaymentCxcId)
+            ->value('montoActual'));
+        $this->assertSame(303.75, (float) DB::table('bancos')
+            ->where('informacion', 'Pago total convertido en dólares')
+            ->value('monto'));
     }
 
     public static function deductionCases(): array
@@ -1690,6 +1917,7 @@ class CxcPaymentBreakdownTest extends TestCase
         $this->assertSame(0.0, (float) DB::table('cuentasporcobrar')
             ->where('idcuentasPorCobrar', $foreignPaymentCxcId)
             ->value('montoActual'));
+
         try {
             CxcService::convertPaymentAmountToDebtCurrency(100, 3.45, 1, 1);
             $this->fail('No se debe convertir entre la misma moneda.');

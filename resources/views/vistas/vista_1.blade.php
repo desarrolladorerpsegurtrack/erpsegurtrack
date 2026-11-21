@@ -27,65 +27,91 @@
         </span>
     </div>
     <div class="box box--stacked grid grid-cols-12">
-        <div class="col-span-12">
+        <div class="col-span-12 box min-w-0 max-w-full p-5">
+            <h2 class="mb-3 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="file-text" class="lucide lucide-file-text h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" x2="8" y1="13" y2="13"></line><line x1="16" x2="8" y1="17" y2="17"></line><line x1="10" x2="8" y1="9" y2="9"></line></svg>
+                Información de la Cotización
+            </h2>
             @if(isset($cotizaciones) && count($cotizaciones) > 0)
                 @php
                     $cotizacionesToShow = collect($cotizaciones)->take(1);
                 @endphp
-                <div class="box p-5">
-                    <h2 class="mb-3 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
-                        <i data-lucide="file-text" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
-                        Información de la Cotización
-                    </h2>
                     @foreach($cotizacionesToShow as $cot)
                         @php
                             $fechaEmision = data_get($cot, 'fechaEmision') ?? data_get($cot, 'fechaHoraEmision');
                         @endphp
-                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4 bg-slate-50 p-4 rounded-md border">
+                        <div class="mb-4" style="margin: 0 0 16px; padding: 18px 20px; border: 2px solid #93c5fd; border-radius: 12px; background-color: #eff6ff;">
                             @php
                                 $clienteDocumento = preg_replace('/\D/', '', data_get($cot, 'cliente_idcliente', ''));
                                 $clienteTipo = strlen($clienteDocumento) === 8 ? 'DNI' : (strlen($clienteDocumento) > 8 ? 'RUC' : 'Documento');
                                 $grupoCliente = trim((string) data_get($cot, 'grupo_cliente_label', ''));
                                 $comentarioCotizacion = trim((string) data_get($cot, 'comentario', ''));
                             @endphp
-                            <div><strong>Fecha Emisión:</strong>
-                                {{ $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-' }}</div>
-                            <div><strong>Cliente:</strong>
-                                {{ $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-' }}</div>
-                            <div><strong>{{ $clienteTipo }}:</strong> {{ data_get($cot, 'cliente_idcliente', '-') }}</div>
-                            <div><strong>Teléfono:</strong> {{ $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono' }}</div>
-                            <div><strong>Correo:</strong> {{ $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo' }}</div>
-                            <div><strong>Grupo Cliente:</strong> {{ $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo' }}</div>
-                            <div class="md:col-span-3"><strong>Dirección:</strong> {{ $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección' }}</div>
+                            <h3 class="mb-4 flex items-center gap-3 text-lg font-bold text-slate-900">
+                                <span class="flex h-9 w-9 items-center justify-center rounded-full" style="background-color: #dbeafe; color: #2563eb;">
+                                    <i data-lucide="user" class="h-5 w-5" aria-hidden="true"></i>
+                                </span>
+                                Datos del Cliente
+                            </h3>
+                            <div class="grid grid-cols-1 gap-x-8 gap-y-3 md:grid-cols-3">
+                                <div class="space-y-2 text-sm text-slate-800 md:pr-6 md:border-r md:border-slate-200">
+                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Fecha Emisión:</strong>
+                                        {{ $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-' }}</div>
+                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Teléfono:</strong>
+                                        {{ $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono' }}</div>
+                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Dirección:</strong>
+                                        {{ $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección' }}</div>
+                                </div>
+                                <div class="pl-2 space-y-2 text-sm text-slate-800 md:px-6 md:border-r md:border-slate-200">
+                                    <div  class="mb-1"><strong class="font-semibold text-slate-900">Cliente:</strong>
+                                        {{ $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-' }}</div>
+                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Correo:</strong>
+                                        {{ $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo' }}</div>
+                                </div>
+                                <div class="pl-2 space-y-2 text-sm text-slate-800 md:pl-6">
+                                    <div  class="mb-1"><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong>
+                                        {{ data_get($cot, 'cliente_idcliente', '-') }}</div>
+                                    <div  class="mb-1"><strong class="font-semibold text-slate-900">Grupo Cliente:</strong>
+                                        {{ $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo' }}</div>
+                                </div>
+                            </div>
                         </div>
 
-                        <div class="grid grid-cols-1 md:grid-cols-1 gap-4 mb-4">
-                            <div class="rounded-md border border-slate-200 bg-slate-50 p-4">
-                                <div class="text-sm font-semibold text-slate-700 mb-2">Comentarios de la Cotización:</div>
+                            <div style="margin: 0 0 16px; padding: 16px 20px; border: 2px solid #fde68a; border-radius: 12px; background-color: #fffbeb;">
+                                <h3 class="mb-3 flex items-center gap-3 text-base font-bold text-slate-900">
+                                    <span class="flex h-9 w-9 items-center justify-center rounded-full" style="background-color: #fef3c7; color: #d97706;">
+                                        <i data-lucide="message-circle" class="h-5 w-5" aria-hidden="true"></i>
+                                    </span>
+                                    Comentarios de la Cotización:
+                                </h3>
                                 @php
                                     $cotizacionesComentarios = $cotizacionesComentarios ?? collect([]);
                                 @endphp
                                 @if($cotizacionesComentarios->isNotEmpty())
-                                    <ol class="m-0 pl-4 text-sm text-slate-600 space-y-2">
+                                    <ol class="m-0 space-y-1 pl-5 text-sm text-slate-700">
                                         @foreach($cotizacionesComentarios as $idx => $comentario)
                                             @if(!empty($comentario->comentario))
-                                                <li class="list-decimal list-inside break-words mb-1">{{ $comentario->comentario }}</li>
+                                                <li class="list-decimal break-words">{{ $comentario->comentario }}</li>
                                             @endif
                                         @endforeach
                                     </ol>
                                 @else
-                                    <div class="text-sm text-slate-600">No hay comentarios</div>
+                                    <div class="pl-5 text-sm text-slate-600">No hay comentarios</div>
                                 @endif
                             </div>
-                        </div>
                     @endforeach
 
 
                     <!-- Resumen de Planes/Servicios Disponibles -->
                     @if(isset($servicios) && count($servicios) > 0)
-                        <div class="mb-4 p-4 bg-slate-100 border bg-slate-100 rounded-md">
-                            <h4 class="text-base font-medium text-slate-700 mb-2">Planes, Servicios, Sensores y Accesorios Disponibles a Asignar:</h4>
-                            <ul class="list-disc pl-5 text-sm text-slate-600">
+                        <div class="mb-4" style="margin: 0 0 16px; padding: 16px 20px; border: 2px solid #fca5a5; border-radius: 12px; background-color: #fef2f2;">
+                            <h3 class="mb-3 flex items-center gap-3 text-base font-bold text-slate-900">
+                                <span class="flex h-9 w-9 items-center justify-center rounded-full" style="background-color: #fee2e2; color: #dc2626;">
+                                    <i data-lucide="package" class="h-5 w-5" aria-hidden="true"></i>
+                                </span>
+                                Planes, Servicios, Sensores y Accesorios Disponibles a Asignar:
+                            </h3>
+                            <ul class="space-y-1 pl-8 text-sm text-slate-700">
                                 @foreach($servicios as $srv)
                                     @php
                                         $tipoNombre = mb_strtolower((string) ($srv->tipo_nombre ?? ''), 'UTF-8');
@@ -93,7 +119,7 @@
                                             ? \App\Support\ServicePeriod::label($srv->periodo ?? null)
                                             : '';
                                     @endphp
-                                    <li>
+                                    <li class="list-disc marker:text-red-600">
                                         <strong>{{ (int) $srv->cantidad }}x</strong> {{ $srv->producto }}
                                         @if($periodoPlan !== '')
                                             - {{ $periodoPlan }}
@@ -109,11 +135,10 @@
                                     </li>
                                 @endforeach
                             </ul>
-                            <p class="text-sm text-danger mt-2">* Debes asignar todos estos elementos entre
+                            <p class="mt-3 text-sm font-medium" style="color: #dc2626;">* Debes asignar todos estos elementos entre
                                 los equipos mostrados abajo.</p>
                         </div>
                     @endif
-
                     <div class="flex flex-col gap-3 border-b pb-2 mb-4 md:flex-row md:items-center md:justify-between">
                         <h2 class="flex items-center gap-2 text-base font-semibold text-slate-800">
                             <i data-lucide="car-front" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>

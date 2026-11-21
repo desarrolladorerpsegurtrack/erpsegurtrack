@@ -74,6 +74,7 @@
             'cuentasporpagar' => ['title' => 'Cuentas por Pagar', 'route' => 'modules.cuentasporpagar', 'icon' => 'credit-card'],
             'finanzas' => ['title' => 'Banco / Caja', 'route' => 'modules.finanzas.bancos.index', 'icon' => 'landmark'],
             'planificacion' => ['title' => 'Planificación', 'route' => 'modules.planificacion', 'icon' => 'layout'],
+            'programaciones' => ['title' => 'Programaciones', 'route' => 'modules.programaciones.operaciones.index', 'icon' => 'calendar-days'],
             'clientes' => ['title' => 'Clientes', 'route' => 'modules.clientes', 'icon' => 'building-2'],
             'lineas_chips' => ['title' => 'Lineas y Chips', 'route' => 'modules.lineas-chips', 'icon' => 'smartphone'],
             'vehiculos' => ['title' => 'Vehículos', 'route' => 'modules.vehiculos', 'icon' => 'truck'],
@@ -119,6 +120,7 @@
             'elemento_almacen' => $hasAnyAction('almacen.elemento_almacen'),
             'nota_ingreso' => $hasAnyAction('almacen.nota_ingreso'),
             'nota_salida' => $hasAnyAction('almacen.nota_salida'),
+            'despacho' => $hasAnyAction('almacen.despacho'),
         ];
 
         $visibleVentas = [
@@ -130,6 +132,11 @@
             'estado_cuenta' => $hasAnyAction('finanzas.estado_cuenta'),
             'bancos' => $hasAnyAction('finanzas.bancos'),
             'nota_creditos' => $hasAnyAction('finanzas.nota_creditos'),
+        ];
+
+        $visibleProgramaciones = [
+            'operaciones' => $hasAnyAction('programaciones.operaciones'),
+            'calendario' => $hasAnyAction('programaciones.calendario'),
         ];
 
         $visibleConfiguracion = [
@@ -202,6 +209,9 @@
         }
         if ($hasAnyAction('planificacion')) {
             $visibleModules[] = 'planificacion';
+        }
+        if (collect($visibleProgramaciones)->contains(true)) {
+            $visibleModules[] = 'programaciones';
         }
         if ($hasAnyAction('clientes') || collect($visibleClientes)->contains(true)) {
             $visibleModules[] = 'clientes';
@@ -514,6 +524,42 @@
                                                 <div class="side-menu__link__title">{{ $link['title'] }}</div>
                                             </a>
                                         </li>
+                                    @elseif($module === 'programaciones')
+                                        @php $isProgramacionesActive = request()->routeIs('modules.programaciones*'); @endphp
+                                        <li>
+                                            <a href="javascript:;"
+                                                class="side-menu__link {{ $isProgramacionesActive ? 'side-menu__link--active' : '' }} [&.side-menu__link--active]:side-menu__link--open"
+                                                data-tw-toggle="collapse" data-tw-target="#side-menu-programaciones">
+                                                <i data-lucide="{{ $link['icon'] }}"
+                                                    class="stroke-[1] w-5 h-5 side-menu__link__icon"></i>
+                                                <div class="side-menu__link__title">{{ $link['title'] }}</div>
+                                                <i data-lucide="chevron-down"
+                                                    class="stroke-[1] w-5 h-5 side-menu__link__chevron"></i>
+                                            </a>
+                                            <ul id="side-menu-programaciones"
+                                                class="side-menu__ul-collapse {{ $isProgramacionesActive ? '' : 'hidden' }}">
+                                                @if($visibleProgramaciones['operaciones'])
+                                                    <li>
+                                                        <a href="{{ route('modules.programaciones.operaciones.index') }}"
+                                                            class="side-menu__link {{ request()->routeIs('modules.programaciones.operaciones*') ? 'side-menu__link--active' : '' }}">
+                                                            <i data-lucide="chevron-right"
+                                                                class="stroke-[1] w-5 h-5 side-menu__link__icon"></i>
+                                                            <div class="side-menu__link__title">Operaciones</div>
+                                                        </a>
+                                                    </li>
+                                                @endif
+                                                @if($visibleProgramaciones['calendario'])
+                                                    <li>
+                                                        <a href="{{ route('modules.programaciones.calendario.index') }}"
+                                                            class="side-menu__link {{ request()->routeIs('modules.programaciones.calendario*') ? 'side-menu__link--active' : '' }}">
+                                                            <i data-lucide="chevron-right"
+                                                                class="stroke-[1] w-5 h-5 side-menu__link__icon"></i>
+                                                            <div class="side-menu__link__title">Calendario</div>
+                                                        </a>
+                                                    </li>
+                                                @endif
+                                            </ul>
+                                        </li>
                                     @elseif($module === 'clientes')
                                         @php
                                             $isClientesActive = request()->routeIs('modules.clientes*')
@@ -744,6 +790,16 @@
                                                             <i data-lucide="chevron-right"
                                                                 class="stroke-[1] w-5 h-5 side-menu__link__icon"></i>
                                                             <div class="side-menu__link__title">Nota de salida</div>
+                                                        </a>
+                                                    </li>
+                                                @endif
+                                                @if($visibleAlmacen['despacho'])
+                                                    <li>
+                                                        <a href="{{ route('modules.almacen.despacho.index') }}"
+                                                            class="side-menu__link {{ request()->routeIs('modules.almacen.despacho*') ? 'side-menu__link--active' : '' }}">
+                                                            <i data-lucide="chevron-right"
+                                                                class="stroke-[1] w-5 h-5 side-menu__link__icon"></i>
+                                                            <div class="side-menu__link__title">Despacho</div>
                                                         </a>
                                                     </li>
                                                 @endif

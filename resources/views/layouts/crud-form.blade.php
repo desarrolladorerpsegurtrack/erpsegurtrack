@@ -2373,7 +2373,7 @@
                                                     type="{{ $field['type'] === 'date' ? 'text' : $field['type'] }}" 
                                                     name="{{ $field['name'] }}" 
                                                     @if($field['type'] !== 'password') value="{{ $fieldValue }}" @endif
-                                                    class="w-full rounded-lg border {{ $hasError ? 'border-red-500' : 'border-slate-300' }} px-3 py-2 text-sm transition duration-200 ease-in-out focus:border-primary focus:ring-1 focus:ring-primary {{ $field['type'] === 'date' ? 'datepicker' : '' }} {{ ($field['readonly'] ?? false) ? 'bg-slate-50 cursor-not-allowed' : '' }}"
+                                                    class="w-full rounded-lg border {{ $hasError ? 'border-red-500' : 'border-slate-300' }} px-3 py-2 text-sm transition duration-200 ease-in-out focus:border-primary focus:ring-1 focus:ring-primary {{ $field['type'] === 'password' ? 'pr-12' : '' }} {{ $field['type'] === 'date' ? 'datepicker' : '' }} {{ ($field['readonly'] ?? false) ? 'bg-slate-50 cursor-not-allowed' : '' }}"
                                                     {{ ($field['type'] === 'date') ? 'data-no-default="true"' : '' }}
                                                     {{ ($field['required'] ?? false) ? 'required' : '' }}
                                                     {{ ($field['disabled'] ?? false) ? 'disabled' : '' }}
@@ -2395,6 +2395,26 @@
                                                     oninput="this.setCustomValidity('')"
                                                     placeholder="{{ $field['placeholder'] ?? $field['label'] ?? '' }}"
                                                 >
+                                                @if($field['type'] === 'password')
+                                                    <button
+                                                        type="button"
+                                                        data-password-toggle
+                                                        class="absolute inset-y-0 right-0 flex items-center pr-4 text-slate-400 hover:text-slate-600"
+                                                        aria-label="Mostrar contraseña"
+                                                        {{ (($field['disabled'] ?? false) || ($field['readonly'] ?? false) || ($readOnly ?? false)) ? 'disabled' : '' }}
+                                                    >
+                                                        <svg data-password-icon="show" xmlns="http://www.w3.org/2000/svg" class="hidden h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                            <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/>
+                                                            <circle cx="12" cy="12" r="3"/>
+                                                        </svg>
+                                                        <svg data-password-icon="hide" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                            <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/>
+                                                            <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/>
+                                                            <path d="M6.61 6.61A13.52 13.52 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/>
+                                                            <line x1="2" y1="2" x2="22" y2="22"/>
+                                                        </svg>
+                                                    </button>
+                                                @endif
                                                 @if(($field['quickCreateDetalleListaPrecio'] ?? false) === true)
                                                     <input
                                                         type="hidden"
@@ -2415,6 +2435,38 @@
                                                 <p class="mt-1 text-sm font-semibold text-danger" style="color: #b63434;">
                                                     {{ $errorMessage }}
                                                 </p>
+                                            @endif
+                                            @if($field['type'] === 'password')
+                                                <script>
+                                                    document.addEventListener('DOMContentLoaded', function () {
+                                                        document.querySelectorAll('[data-password-toggle]').forEach(function (button) {
+                                                            if (button.dataset.passwordToggleReady === '1') return;
+                                                            button.dataset.passwordToggleReady = '1';
+
+                                                            const container = button.closest('.relative');
+                                                            const input = container ? container.querySelector('input:not([type="hidden"])') : null;
+                                                            const showIcon = button.querySelector('[data-password-icon="show"]');
+                                                            const hideIcon = button.querySelector('[data-password-icon="hide"]');
+
+                                                            if (!input) return;
+
+                                                            const setPasswordVisible = function (visible) {
+                                                                input.type = visible ? 'text' : 'password';
+                                                                showIcon?.classList.toggle('hidden', !visible);
+                                                                hideIcon?.classList.toggle('hidden', visible);
+                                                                button.setAttribute('aria-label', visible ? 'Ocultar contraseña' : 'Mostrar contraseña');
+                                                            };
+
+                                                            setPasswordVisible(false);
+
+                                                            button.addEventListener('click', function (event) {
+                                                                event.preventDefault();
+                                                                setPasswordVisible(input.type === 'password');
+                                                                input.focus();
+                                                            });
+                                                        });
+                                                    });
+                                                </script>
                                             @endif
                                         @break
 
@@ -3734,7 +3786,7 @@
     <!-- Select2 completamente removido: select nativo en uso -->
 
     @if($hasQuickDireccion)
-        <div id="quick-direccion-modal" class="fixed inset-0 hidden items-center justify-center px-4 backdrop-blur-sm" style="z-index: 9999; background-color: rgba(0, 0, 0, 0.78);">
+        <div id="quick-direccion-modal" class="fixed inset-0 hidden items-center justify-center px-4 backdrop-blur-sm" style="z-index: 9999; background-color: rgba(0, 0, 0, 0.78); align-items:center;justify-content:center;">
             <div class="w-full rounded-lg bg-white shadow-2xl ring-1 ring-slate-900/10 border-t-4 border-red-600 overflow-hidden" style="max-width: 980px;">
                 <div class="flex items-start justify-between border-b border-slate-200 bg-gradient-to-r from-slate-50 to-white px-6 py-5">
                     <div>
@@ -4655,7 +4707,7 @@
     @endif
 
     @if($hasQuickDetalleListaPrecio)
-        <div id="quick-detalle-lista-precio-modal" class="fixed inset-0 hidden items-center justify-center px-4 backdrop-blur-sm" style="z-index: 9999; background-color: rgba(0, 0, 0, 0.78);">
+        <div id="quick-detalle-lista-precio-modal" class="fixed inset-0 hidden items-center justify-center px-4 backdrop-blur-sm" style="z-index: 9999; background-color: rgba(0, 0, 0, 0.78); align-items:center;justify-content:center;">
             <div class="w-full rounded-xl bg-white shadow-2xl ring-1 ring-slate-900/10 border-t-4 border-red-600 overflow-hidden" style="max-width: 980px;">
                 <div class="flex items-start justify-between border-b border-slate-200 bg-gradient-to-r from-slate-50 to-white px-6 py-5">
                     <div>
@@ -4707,7 +4759,7 @@
     @endif
 
     @if($hasQuickContacto)
-        <div id="quick-contacto-modal" class="fixed inset-0 hidden items-center justify-center px-4 backdrop-blur-sm" style="z-index: 9999; background-color: rgba(0, 0, 0, 0.78);">
+        <div id="quick-contacto-modal" class="fixed inset-0 hidden items-center justify-center px-4 backdrop-blur-sm" style="z-index: 9999; background-color: rgba(0, 0, 0, 0.78); align-items:center;justify-content:center;">
             <div class="w-full rounded-lg bg-white shadow-2xl ring-1 ring-slate-900/10 border-t-4 border-red-600 overflow-hidden" style="max-width: 980px;">
                 <div class="flex items-start justify-between border-b border-slate-200 bg-gradient-to-r from-slate-50 to-white px-6 py-5">
                     <div>
@@ -5567,7 +5619,7 @@
     @endif
 
     @if($hasQuickCredencial)
-        <div id="quick-credencial-modal" class="fixed inset-0 hidden items-center justify-center px-4 backdrop-blur-sm" style="z-index: 9999; background-color: rgba(0, 0, 0, 0.78);">
+        <div id="quick-credencial-modal" class="fixed inset-0 hidden items-center justify-center px-4 backdrop-blur-sm" style="z-index: 9999; background-color: rgba(0, 0, 0, 0.78); align-items:center;justify-content:center;">
             <div class="w-full rounded-lg bg-white shadow-2xl ring-1 ring-slate-900/10 border-t-4 border-red-600 overflow-hidden" style="max-width: 980px;">
                 <div class="flex items-start justify-between border-b border-slate-200 bg-gradient-to-r from-slate-50 to-white px-6 py-5">
                     <div>

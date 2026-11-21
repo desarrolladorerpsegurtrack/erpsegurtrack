@@ -212,9 +212,10 @@ class TicketsService
         $servicios = DB::table('detallecotizacion as d')
             ->join('almacen as a', 'd.almacen_idalmacen', '=', 'a.idalmacen')
             ->join('tipoelemento as te', 'a.tipoElemento_idtipoElemento', '=', 'te.idtipoElemento')
+            ->leftJoin('plataforma as p', 'p.idplataforma', '=', 'te.plataforma_idplataforma')
             ->whereIn('d.cotizacion_nroCotizacion', $nros)
             ->where('te.nombre', 'not like', '%EQUIP%')
-            ->select('d.*', 'a.detalle as producto', 'a.periodo as periodo', 'te.nombre as tipo_nombre')
+            ->select('d.*', 'a.detalle as producto', 'a.periodo as periodo', 'te.nombre as tipo_nombre', 'p.nombrePlataforma as plataforma')
             ->orderBy('d.iddetalleCotizacion')
             ->get();
 
@@ -242,6 +243,7 @@ class TicketsService
         }
 
         $componentAssignments = $this->buildComponentAssignments($equipamiento, $servicios, $selectedAssignments);
+        $credentialServices = $this->buildCredentialServices($servicios, $selectedAssignments);
         $componentItems = array_merge($componentAssignments['sensors'], $componentAssignments['accessories']);
 
         $deviceIds = collect($equipamiento)
@@ -321,6 +323,7 @@ class TicketsService
         $extraData['cotizacionesComentarios'] = $cotizacionesComentarios;
         $extraData['comentarioTemporal'] = $tempData['comentario'] ?? null;
         $extraData['tempData']          = $tempData;
+        $extraData['credentialServices'] = $credentialServices;
 
         // --- Datos requeridos por las vistas de asignación ---
         if (in_array($vistaId, [1, 2, 3, 4, 5, 6, 7], true)) {
@@ -487,23 +490,32 @@ class TicketsService
             ->where('idtipoOperacion', $ticket->tipoOperacion_idtipoOperacion)
             ->first();
 
-        $esCotizacion = $tipoOp && (
-            trim($tipoOp->nomenclatura ?? '') === 'CT' ||
-            mb_strpos(mb_strtolower($tipoOp->detalle ?? ''), 'cotizaci') !== false
-        );
-
-        if (!$esCotizacion) {
+        if (! $tipoOp) {
             return;
         }
 
-        $ref = $ticket->pedidoReferencia;
+        $ref = (string) $ticket->pedidoReferencia;
+        $isBatchReference = DB::table('cotizacion')->where('batch_id', $ref)->exists();
+        $isQuoteReference = $isBatchReference
+            || DB::table('cotizacion')->where('nroCotizacion', $ref)->exists();
+        $operationCode = trim((string) ($tipoOp->nomenclatura ?? ''));
+        $operationDetail = mb_strtolower((string) ($tipoOp->detalle ?? ''));
+        $isLegacyQuoteOperation = $operationCode === 'CT'
+            || mb_strpos($operationDetail, 'cotizaci') !== false;
+        $isNewOrderQuoteOperation = (
+            $operationCode === 'NP'
+            || mb_strpos($operationDetail, 'nuevo pedido') !== false
+        ) && $isQuoteReference;
+
+        if (! $isLegacyQuoteOperation && ! $isNewOrderQuoteOperation) {
+            return;
+        }
 
         // --- 1. Obtener cotizaciones y equipamiento ---
         $cotizacionesQuery = DB::table('cotizacion as c')
             ->leftJoin('cliente as cli', 'c.cliente_idcliente', '=', 'cli.idcliente')
             ->select('c.*', 'cli.razonSocial', 'cli.nombreComercial', 'cli.idcliente');
 
-        $isBatchReference = DB::table('cotizacion')->where('batch_id', $ref)->exists();
         $cotizaciones = $isBatchReference
             ? $cotizacionesQuery->where('c.batch_id', $ref)->get()
             : $cotizacionesQuery->where('c.nroCotizacion', $ref)->get();
@@ -590,6 +602,10 @@ class TicketsService
         $personalReceptorLabel = $personalReceptorUsuario ? $this->resolveUserDisplayNameFromUsername($personalReceptorUsuario) : null;
         $fechaHoraRecepcion = $tempData['fechaHoraRecepcion'] ?? null;
 
+        $planAssignments = isset($tempData['planes']) && is_array($tempData['planes'])
+            ? $tempData['planes']
+            : $this->buildAutomaticPlanAssignments($equipamiento, $servicios);
+        $credentialServiceIds = [];
         foreach ($equipamiento as $item) {
             $imeisItem  = $tempData['imeis'][$item->iddetalleCotizacion] ?? [];
             $placasItem = $tempData['placas'][$item->iddetalleCotizacion] ?? [];
@@ -741,7 +757,7 @@ class TicketsService
                 }
 
                 // --- 7. Crear ServicioCliente con placa y plan ---
-                $planesArray = $tempData['planes'][$item->iddetalleCotizacion][$idx] ?? [];
+                $planesArray = $planAssignments[$item->iddetalleCotizacion][$idx] ?? [];
 
                 if ($placa && $primeraCot) {
                     if (empty($planesArray)) {
@@ -790,6 +806,7 @@ class TicketsService
                                 'docReferencia'     => mb_substr($idPedido, 0, 15),
                             ];
                             $serviceId = DB::table('serviciocliente')->insertGetId($serviceData);
+                            $credentialServiceIds[(string) $pId] ??= (int) $serviceId;
                             $this->createServiceDeviceDetail($serviceId, (string) $placa, (string) $imei);
                             app(CxcService::class)->crearCobroDesdeServicio(array_merge($serviceData, [
                                 'idservicioCliente' => $serviceId,
@@ -800,9 +817,33 @@ class TicketsService
             }
         }
 
-        $planAssignments = isset($tempData['planes']) && is_array($tempData['planes'])
-            ? $tempData['planes']
-            : $this->buildAutomaticPlanAssignments($equipamiento, $servicios);
+        $temporaryCredentials = $tempData['credenciales'] ?? [];
+        if (is_array($temporaryCredentials) && $temporaryCredentials !== []) {
+            // The client screen defaults to the latest ID, so reverse insertion selects the first plan.
+            foreach (array_reverse($temporaryCredentials, true) as $detailId => $credential) {
+                $detailId = (string) $detailId;
+                if (!isset($credentialServiceIds[$detailId])) {
+                    throw new \RuntimeException('No se pudo vincular la credencial con el servicio del plan correspondiente.');
+                }
+                if (!is_array($credential)
+                    || trim((string) ($credential['usuario'] ?? '')) === ''
+                    || trim((string) ($credential['clave'] ?? '')) === ''
+                    || empty($credential['fechaCreacion'])) {
+                    throw new \RuntimeException('Faltan datos obligatorios para guardar una credencial del cliente.');
+                }
+
+                DB::table('credenciales')->insert([
+                    'cliente_idcliente' => $primeraCot->cliente_idcliente,
+                    'usuario_usuario' => $credential['usuarioUsuario'] ?? $currentUser,
+                    'usuario' => $credential['usuario'],
+                    'clave' => $credential['clave'],
+                    'fechaCreacion' => $credential['fechaCreacion'],
+                    'estadoRecepcion' => '0',
+                    'servicioCliente_idservicioCliente' => $credentialServiceIds[$detailId],
+                ]);
+            }
+        }
+
         $componentAssignments = $this->buildComponentAssignments(
             $equipamiento,
             $servicios,
@@ -869,6 +910,46 @@ class TicketsService
         }
 
         return $assignments;
+    }
+
+    /**
+     * Returns one credential row for each distinct assigned plan product.
+     *
+     * @return array<int, array{detailId:string,label:string}>
+     */
+    private function buildCredentialServices(iterable $servicios, array $assignments): array
+    {
+        $servicesById = collect($servicios)->keyBy(fn ($service) => (string) $service->iddetalleCotizacion);
+        $credentialServices = [];
+        $seenLabels = [];
+
+        foreach ($assignments as $equipmentAssignments) {
+            foreach (is_array($equipmentAssignments) ? $equipmentAssignments : [] as $selectedItems) {
+                foreach (is_array($selectedItems) ? $selectedItems : [] as $selectedId) {
+                    [$detailId] = array_pad(explode('_', (string) $selectedId, 2), 2, '');
+                    $service = $servicesById->get($detailId);
+                    if (!$service || !str_contains(mb_strtolower((string) ($service->tipo_nombre ?? ''), 'UTF-8'), 'plan')) {
+                        continue;
+                    }
+
+                    $period = \App\Support\ServicePeriod::label($service->periodo ?? null);
+                    $label = (string) $service->producto . ($period !== '' ? ' - ' . $period : '');
+                    $labelKey = mb_strtolower(trim($label), 'UTF-8');
+                    if ($labelKey === '' || isset($seenLabels[$labelKey])) {
+                        continue;
+                    }
+
+                    $seenLabels[$labelKey] = true;
+                    $credentialServices[] = [
+                        'detailId' => (string) $detailId,
+                        'label' => $label,
+                        'platform' => trim((string) ($service->plataforma ?? '')) ?: 'No especificada',
+                    ];
+                }
+            }
+        }
+
+        return $credentialServices;
     }
 
     private function buildComponentAssignments(iterable $equipamiento, iterable $servicios, array $assignments): array
@@ -1039,6 +1120,23 @@ class TicketsService
 
             if ($request->has('planes_present') || $request->has('planes')) {
                 $tempData['planes'] = $request->input('planes', []);
+            }
+
+            if ($vistaId === 5 && $request->has('credenciales')) {
+                $savedAt = now()->format('Y-m-d H:i:s');
+                $tempData['credenciales'] = [];
+                foreach ($request->input('credenciales', []) as $detailId => $credential) {
+                    if (!is_array($credential)) {
+                        continue;
+                    }
+
+                    $tempData['credenciales'][(string) $detailId] = [
+                        'usuario' => trim((string) ($credential['usuario'] ?? '')),
+                        'clave' => (string) ($credential['clave'] ?? ''),
+                        'fechaCreacion' => $savedAt,
+                        'usuarioUsuario' => $currentUser,
+                    ];
+                }
             }
 
             if ($request->has('personalReceptor')) {

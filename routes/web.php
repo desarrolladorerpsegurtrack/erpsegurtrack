@@ -48,6 +48,7 @@ Route::middleware(['erp.auth', 'audit.log', 'erp.action'])->group(function () {
     require __DIR__.'/cuentas-por-pagar.php';
     require __DIR__.'/finanzas.php';
     require __DIR__.'/planificacion.php';
+    require __DIR__.'/programaciones.php';
     require __DIR__.'/vehiculos.php';
     require __DIR__.'/almacen.php';
     require __DIR__.'/ventas.php';

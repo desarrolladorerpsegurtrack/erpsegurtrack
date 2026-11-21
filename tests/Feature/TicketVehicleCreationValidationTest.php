@@ -349,8 +349,8 @@ class TicketVehicleCreationValidationTest extends TestCase
         });
 
         DB::table('tipooperacion')->insert([
-            'nomenclatura' => 'CT',
-            'detalle' => 'Cotización',
+            'nomenclatura' => 'NP',
+            'detalle' => 'Nuevo Pedido',
         ]);
         $controller = app(\App\Http\Controllers\CotizacionController::class);
         $createTicket = new \ReflectionMethod(
@@ -360,6 +360,13 @@ class TicketVehicleCreationValidationTest extends TestCase
         $ticketId = $createTicket->invoke($controller, 'Q-100', 'test-user');
 
         $this->assertSame('Pendiente', DB::table('ticket')->where('idticket', $ticketId)->value('estado'));
+        $this->assertSame(
+            'NP',
+            DB::table('tipooperacion')
+                ->join('ticket', 'ticket.tipoOperacion_idtipoOperacion', '=', 'tipooperacion.idtipoOperacion')
+                ->where('ticket.idticket', $ticketId)
+                ->value('tipooperacion.nomenclatura')
+        );
     }
 
     public function test_removing_all_plan_assignments_clears_the_temporary_selection(): void

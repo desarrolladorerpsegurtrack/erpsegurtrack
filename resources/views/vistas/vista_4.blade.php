@@ -18,7 +18,7 @@
     <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-xl font-semibold text-slate-900">
             <span class="h-5 w-1.5 shrink-0 rounded-full bg-danger" aria-hidden="true"></span>
-            <span class="truncate">{{ $title ?? 'Confirmacion de carga en sistema' }}</span>
+            <span class="truncate">{{ $title ?? 'Gestión de programación' }}</span>
         </h1>
         <span class="inline-flex shrink-0 items-center rounded-full border border-danger bg-danger px-2.5 py-1 text-xs font-medium text-white"
             aria-label="Paso {{ $currentStep }} de {{ $totalSteps }}">
@@ -38,13 +38,74 @@
             </form>
         @endif
     </div>
-    <div class="flex justify-center my-4">
-        <img src="{{ asset('images/paginapausa.png') }}" alt="Pagina Pausa" class="h-[42px] w-auto rounded-[4px] bg-white p-0.5">
+    <div class="box box--stacked grid min-w-0 grid-cols-12 gap-6">
+        <div class="col-span-12 min-w-0">
+            <div class="box min-w-0 max-w-full p-5">
+                <h2 class="mb-3 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
+                    <i data-lucide="file-text" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
+                    Información de la Cotización
+                </h2>
+                @if(isset($cotizaciones) && count($cotizaciones) > 0)
+                    @foreach(collect($cotizaciones)->take(1) as $cot)
+                        @php
+                            $fechaEmision = data_get($cot, 'fechaEmision') ?? data_get($cot, 'fechaHoraEmision');
+                            $clienteDocumento = preg_replace('/\D/', '', data_get($cot, 'cliente_idcliente', ''));
+                            $clienteTipo = strlen($clienteDocumento) === 8 ? 'DNI' : (strlen($clienteDocumento) > 8 ? 'RUC' : 'Documento');
+                            $grupoCliente = trim((string) data_get($cot, 'grupo_cliente_label', ''));
+                        @endphp
+                        <div class="mb-4" style="padding: 18px 20px; border: 2px solid #93c5fd; border-radius: 12px; background-color: #eff6ff;">
+                            <h3 class="mb-4 flex items-center gap-3 text-lg font-bold text-slate-900">
+                                <span class="flex h-9 w-9 items-center justify-center rounded-full" style="background-color: #dbeafe; color: #2563eb;">
+                                    <i data-lucide="user" class="h-5 w-5" aria-hidden="true"></i>
+                                </span>
+                                Datos del Cliente
+                            </h3>
+                            <div class="grid grid-cols-1 gap-x-8 gap-y-3 md:grid-cols-3">
+                                <div class="space-y-2 text-sm text-slate-800 md:pr-6 md:border-r md:border-slate-200">
+                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Fecha Emisión:</strong> {{ $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-' }}</div>
+                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Teléfono:</strong> {{ $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono' }}</div>
+                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Dirección:</strong> {{ $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección' }}</div>
+                                </div>
+                                <div class="pl-2 space-y-2 text-sm text-slate-800 md:px-6 md:border-r md:border-slate-200">
+                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Cliente:</strong> {{ $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-' }}</div>
+                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Correo:</strong> {{ $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo' }}</div>
+                                </div>
+                                <div class="pl-2 space-y-2 text-sm text-slate-800 md:pl-6">
+                                    <div class="mb-1"><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong> {{ data_get($cot, 'cliente_idcliente', '-') }}</div>
+                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Grupo Cliente:</strong> {{ $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo' }}</div>
+                                </div>
+                            </div>
+                        </div>
+                    @endforeach
+                @endif
+
+                <h2 class="mb-3 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
+                    <i data-lucide="list-checks" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
+                    Asignación
+                </h2>
+                <div style="padding: 16px 20px; border: 2px solid #fde68a; border-radius: 12px; background-color: #fffbeb;">
+                    <h3 class="mb-5 flex items-center gap-3 text-base font-bold text-slate-900">
+                        <span class="flex h-9 w-9 items-center justify-center rounded-full" style="background-color: #f5e9bc; color: #d97706;">
+                            <i data-lucide="clipboard-list" class="h-5 w-5" aria-hidden="true"></i>
+                        </span>
+                        Asignación
+                    </h3>
+                    <ol class="m-0 space-y-1 pl-5 text-base text-slate-700">
+                        <li class="mb-2 list-decimal">Técnico: -</li>
+                        <li class="mb-2 list-decimal">Fecha: -</li>
+                        <li class="mb-2 list-decimal">Rango de hora: -</li>
+                        <li class="mb-2 list-decimal">Ubicación: -</li>
+                        <li class="mb-2 list-decimal">Placas a atender: -</li>
+                    </ol>
+                </div>
+
+                <form method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista" class="mt-6 flex justify-end gap-3">
+                    @csrf
+                    @include('vistas._actions')
+                </form>
+            </div>
+        </div>
     </div>
-    <form method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista" class="mt-6 flex justify-end">
-        @csrf
-        @include('vistas._actions')
-    </form>
 @endsection
 @push('scripts')
     <script>

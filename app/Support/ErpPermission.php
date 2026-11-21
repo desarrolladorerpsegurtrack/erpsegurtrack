@@ -11,6 +11,7 @@ class ErpPermission
             'almacen.elemento_almacen',
             'almacen.nota_ingreso',
             'almacen.nota_salida',
+            'almacen.despacho',
         ],
         'ventas' => [
             'ventas.planes_servicios',
@@ -21,6 +22,10 @@ class ErpPermission
             'finanzas.estado_cuenta',
             'finanzas.bancos',
             'finanzas.nota_creditos',
+        ],
+        'programaciones' => [
+            'programaciones.operaciones',
+            'programaciones.calendario',
         ],
         'clientes' => [
             'clientes.cliente',
@@ -109,6 +114,7 @@ class ErpPermission
         'nota-salida' => 'almacen.nota_salida',
         'nota_salida' => 'almacen.nota_salida',
         'nota salida' => 'almacen.nota_salida',
+        'despacho' => 'almacen.despacho',
         '' => 'almacen.almacen',
         'index' => 'almacen.almacen',
     ];
@@ -400,6 +406,14 @@ class ErpPermission
             };
         }
 
+        if ($module === 'programaciones') {
+            return match ($resource) {
+                'operaciones', 'operacion' => 'programaciones.operaciones',
+                'calendario' => 'programaciones.calendario',
+                default => 'programaciones',
+            };
+        }
+
         if (isset(self::FIXED_ROUTE_MODULES[$module])) {
             return self::FIXED_ROUTE_MODULES[$module];
         }
@@ -465,6 +479,11 @@ class ErpPermission
             'finanzas.estado_cuenta', 'finanzas.estado-cuenta', 'estado_cuenta', 'estado-cuenta' => 'finanzas.estado_cuenta',
             'finanzas.bancos', 'finanzas.banco', 'bancos', 'banco' => 'finanzas.bancos',
             'finanzas.nota_creditos', 'finanzas.nota-creditos', 'nota_creditos', 'nota-creditos' => 'finanzas.nota_creditos',
+            'programaciones' => 'programaciones',
+            'programaciones.operaciones', 'programaciones.operacion' => 'programaciones.operaciones',
+            'programaciones.calendario' => 'programaciones.calendario',
+            'operacion', 'operaciones' => 'programaciones.operaciones',
+            'calendario' => 'programaciones.calendario',
             'clientes.cliente', 'clientes.clientes', 'clientes.direccion', 'clientes.direcciones', 'clientes.contacto', 'clientes.contactos' => 'clientes.cliente',
             'cliente', 'clientes', 'direccioncliente', 'direccion cliente' => 'clientes',
             'clientes.credenciales', 'clientes.credencial' => 'clientes.credenciales',
@@ -488,6 +507,7 @@ class ErpPermission
             'almacen.elemento_almacen', 'almacen.elementoalmacen', 'almacen.elemento-almacen' => 'almacen.elemento_almacen',
             'almacen.nota_ingreso', 'almacen.nota-ingreso', 'almacen.nota ingreso' => 'almacen.nota_ingreso',
             'almacen.nota_salida', 'almacen.nota-salida', 'almacen.nota salida' => 'almacen.nota_salida',
+            'almacen.despacho' => 'almacen.despacho',
             'configuracion', 'configuración', 'settings', 'setting' => 'configuracion',
             'configuracion.estado', 'configuracion.estados', 'configuracion.estado_cliente', 'configuracion.estado-cliente' => 'configuracion.estado',
             'configuracion.tipo_contacto', 'configuracion.tipos_contacto', 'configuracion.tipo-contacto', 'configuracion.tipos-contacto' => 'configuracion.tipo_contacto',
@@ -718,6 +738,8 @@ class ErpPermission
             'finanzas.nota_creditos' => 'modules.finanzas.nota-creditos.index',
             // Planificación
             'planificacion' => 'modules.planificacion',
+            'programaciones.operaciones' => 'modules.programaciones.operaciones.index',
+            'programaciones.calendario' => 'modules.programaciones.calendario.index',
             // Clientes
             'clientes.cliente' => 'modules.clientes',
             'clientes.credenciales' => 'modules.clientes.credenciales.opciones',
@@ -737,6 +759,7 @@ class ErpPermission
             'almacen.elemento_almacen' => 'modules.almacen.elementos.index',
             'almacen.nota_ingreso' => 'modules.almacen.notas-ingreso.index',
             'almacen.nota_salida' => 'modules.almacen.notas-salida.index',
+            'almacen.despacho' => 'modules.almacen.despacho.index',
             // Configuración
             'configuracion' => 'modules.configuracion', 
             'configuracion.estado' => 'modules.configuracion.estados.index',

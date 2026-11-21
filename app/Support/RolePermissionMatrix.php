@@ -27,6 +27,13 @@ class RolePermissionMatrix
                 'finanzas.nota_creditos' => 'Nota de créditos',
             ],
         ],
+        'programaciones' => [
+            'label' => 'Programaciones',
+            'submodules' => [
+                'programaciones.operaciones' => 'Operaciones',
+                'programaciones.calendario' => 'Calendario',
+            ],
+        ],
         'clientes' => [
             'label' => 'Clientes',
             'submodules' => [
@@ -59,6 +66,7 @@ class RolePermissionMatrix
                 'almacen.elemento_almacen' => 'Elemento de almacén',
                 'almacen.nota_ingreso' => 'Nota de ingreso',
                 'almacen.nota_salida' => 'Nota de salida',
+                'almacen.despacho' => 'Despacho',
             ],
         ],
         'configuracion' => [
@@ -167,8 +175,10 @@ class RolePermissionMatrix
         'lineas_chips.cargar_numeros_solo',
         'lineas_chips.cargar_simcard_solo',
         'configuracion.auditoria',
+        'programaciones.calendario',
         'ventas.personal',
         'sistema.historialflujo',
+        'almacen.despacho',
     ];
 
     public static function modules(): array

@@ -16,9 +16,9 @@ class CotizacionGestionStatusLinkTest extends TestCase
 
     private int $vista1RuleId;
 
-    private int $newOrderOperationId;
+    private int $otherOperationId;
 
-    private int $newOrderVista1RuleId;
+    private int $otherVista1RuleId;
 
     protected function setUp(): void
     {
@@ -118,8 +118,8 @@ class CotizacionGestionStatusLinkTest extends TestCase
             'detalle' => 'Contado',
         ]);
         $this->quotationOperationId = (int) DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'CT',
-            'detalle' => 'Cotización',
+            'nomenclatura' => 'NP',
+            'detalle' => 'Nuevo Pedido',
         ]);
         $flowId = DB::table('flujo')->insertGetId([
             'tipoOperacion_idtipoOperacion' => $this->quotationOperationId,
@@ -131,15 +131,15 @@ class CotizacionGestionStatusLinkTest extends TestCase
             'estado' => '1',
         ]);
 
-        $this->newOrderOperationId = (int) DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'NP',
-            'detalle' => 'Nuevo Pedido',
+        $this->otherOperationId = (int) DB::table('tipooperacion')->insertGetId([
+            'nomenclatura' => 'OT',
+            'detalle' => 'Otra operación',
         ]);
-        $newOrderFlowId = DB::table('flujo')->insertGetId([
-            'tipoOperacion_idtipoOperacion' => $this->newOrderOperationId,
+        $otherFlowId = DB::table('flujo')->insertGetId([
+            'tipoOperacion_idtipoOperacion' => $this->otherOperationId,
         ]);
-        $this->newOrderVista1RuleId = (int) DB::table('flujoregla')->insertGetId([
-            'flujo_idflujo' => $newOrderFlowId,
+        $this->otherVista1RuleId = (int) DB::table('flujoregla')->insertGetId([
+            'flujo_idflujo' => $otherFlowId,
             'vista_idvista' => 1,
             'orden' => 1,
             'estado' => '1',
@@ -187,7 +187,7 @@ class CotizacionGestionStatusLinkTest extends TestCase
     public function test_grouped_approved_quotes_link_when_management_uses_another_operation_type(): void
     {
         $this->createQuote('CT-006', 'GRP-308', CotizacionService::STATE_APROBADO_SP);
-        $ticketId = $this->createTicket('GRP-308', 'pendiente', $this->newOrderOperationId, $this->newOrderVista1RuleId);
+        $ticketId = $this->createTicket('GRP-308', 'pendiente', $this->otherOperationId, $this->otherVista1RuleId);
 
         $row = $this->indexRows($this->authorizedUser())->first();
         $expectedUrl = route('modules.tickets.show.vista', ['ticketId' => $ticketId, 'vistaId' => 1]);
@@ -212,7 +212,7 @@ class CotizacionGestionStatusLinkTest extends TestCase
     public function test_approved_status_is_plain_text_after_vista_one_is_completed(): void
     {
         $this->createQuote('CT-003', 'IND-003', CotizacionService::STATE_APROBADO);
-        $this->createTicket('IND-003', 'completado', $this->newOrderOperationId, $this->newOrderVista1RuleId);
+        $this->createTicket('IND-003', 'completado', $this->otherOperationId, $this->otherVista1RuleId);
 
         $row = $this->indexRows($this->authorizedUser())->first();
 

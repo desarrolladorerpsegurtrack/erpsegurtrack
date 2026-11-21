@@ -342,6 +342,13 @@ class BulkDestroyController extends Controller
                 'redirectRoute' => 'modules.configuracion.cargos.index',
                 'label' => 'cargo',
             ],
+            'modules.programaciones.operaciones.bulk-destroy' => [
+                'table' => 'operacion',
+                'primaryKey' => 'idoperacion',
+                'lockResource' => 'programaciones.operaciones',
+                'redirectRoute' => 'modules.programaciones.operaciones.index',
+                'label' => 'operación',
+            ],
         ];
     }
 

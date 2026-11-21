@@ -10,6 +10,9 @@ Route::middleware('erp.module:vehiculos')->group(function () {
     Route::post('/modulos/vehiculos/export/{format}', [VehiculosController::class, 'export'])->name('modules.vehiculos.export.post')->where('format', 'pdf|xlsx');
     Route::get('/modulos/vehiculos/crear', [VehiculosController::class, 'create'])->name('modules.vehiculos.create');
     Route::post('/modulos/vehiculos', [VehiculosController::class, 'store'])->name('modules.vehiculos.store');
+    Route::get('/modulos/vehiculos/{placa}/componentes/disponibles', [VehiculosController::class, 'availableComponents'])->name('modules.vehiculos.componentes.index');
+    Route::post('/modulos/vehiculos/{placa}/componentes', [VehiculosController::class, 'storeComponent'])->name('modules.vehiculos.componentes.store');
+    Route::post('/modulos/vehiculos/{placa}/componentes/desactivar', [VehiculosController::class, 'deactivateComponent'])->name('modules.vehiculos.componentes.update');
     Route::get('/modulos/vehiculos/{placa}/editar', [VehiculosController::class, 'edit'])->name('modules.vehiculos.edit');
     Route::get('/modulos/vehiculos/{placa}/lock-status', [VehiculosController::class, 'lockStatus'])->name('modules.vehiculos.lock-status');
     Route::post('/modulos/vehiculos/{placa}/lock', [VehiculosController::class, 'acquireLock'])->name('modules.vehiculos.lock');

@@ -25,7 +25,7 @@ trait HandlesResourceLock
         }
     }
 
-    private function publishLockEvent(string $resource, string $id, string $usuario, string $action, ?string $expiresAt): void
+    protected function publishLockEvent(string $resource, string $id, string $usuario, string $action, ?string $expiresAt): void
     {
         $this->publishWebSocketEvent([
             'type' => 'lock.changed',

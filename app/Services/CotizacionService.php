@@ -375,12 +375,13 @@ class CotizacionService
                     ->unique()
                     ->values();
                 $ticketIds = [];
-                $quotationOperationId = DB::table('tipooperacion')
-                    ->where('nomenclatura', 'CT')
+                $quotationOperationIds = DB::table('tipooperacion')
+                    ->whereIn('nomenclatura', ['CT', 'NP'])
                     ->orWhere('detalle', 'like', '%Cotizaci%')
-                    ->value('idtipoOperacion');
+                    ->orWhere('detalle', 'like', '%Nuevo Pedido%')
+                    ->pluck('idtipoOperacion');
 
-                if ($quotationOperationId) {
+                if ($quotationOperationIds->isNotEmpty()) {
                     foreach ($references as $reference) {
                         $hasActiveQuote = DB::table('cotizacion')
                             ->where('estado', '<>', self::STATE_ANULADO)
@@ -396,7 +397,7 @@ class CotizacionService
 
                         $tickets = DB::table('ticket')
                             ->where('pedidoReferencia', $reference)
-                            ->where('tipoOperacion_idtipoOperacion', $quotationOperationId)
+                            ->whereIn('tipoOperacion_idtipoOperacion', $quotationOperationIds)
                             ->where('estado', '<>', 'Resuelto')
                             ->lockForUpdate()
                             ->get(['idticket']);

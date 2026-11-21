@@ -34,7 +34,7 @@ class NotificarServiciosPorVencer extends Command
 
         // 1. Obtener servicios activos que están entre 1 y 5 días de vencer
         $today = Carbon::today();
-        $limitDate = Carbon::today()->addDays(5);
+        $limitDate = Carbon::today()->addDays(8);
 
         $servicios = DB::table('serviciocliente as sc')
             ->leftJoin('cliente as cli', 'cli.idcliente', '=', 'sc.cliente_idcliente')
@@ -78,7 +78,7 @@ class NotificarServiciosPorVencer extends Command
         $this->removeInactiveServiceNotifications($servicios->pluck('idservicioCliente')->map(fn ($id) => (string) $id)->all());
 
         if ($servicios->isEmpty()) {
-            $this->info('No se encontraron servicios próximos a vencer (1-5 días).');
+            $this->info('No se encontraron servicios próximos a vencer (1-8 días).');
             return \Symfony\Component\Console\Command\Command::SUCCESS;
         }
 

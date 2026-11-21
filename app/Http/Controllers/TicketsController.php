@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
@@ -132,8 +133,9 @@ class TicketsController extends Controller
                 })
                 ->where(function ($operationQuery): void {
                     $operationQuery
-                        ->where('quote_operation.nomenclatura', 'CT')
-                        ->orWhere('quote_operation.detalle', 'like', '%Cotizaci%');
+                        ->whereIn('quote_operation.nomenclatura', ['CT', 'NP'])
+                        ->orWhere('quote_operation.detalle', 'like', '%Cotizaci%')
+                        ->orWhere('quote_operation.detalle', 'like', '%Nuevo Pedido%');
                 })
                 ->whereRaw("LOWER(COALESCE(t.estado, '')) = 'resuelto'");
         });
@@ -936,7 +938,7 @@ class TicketsController extends Controller
             'user' => $authData,
             'actionLabel' => $isFinalRule
                 ? 'Finalizar gestión'
-                : ($nextRule ? 'Continuar' : 'Completar vista'),
+                : ($nextRule ? 'Continuar' : 'Guardar'),
             'actionValue' => $isFinalRule ? 'finish' : 'complete',
             'currentStep' => $stepIndex === false ? 1 : $stepIndex + 1,
             'totalSteps' => $reglas->count(),
@@ -1135,6 +1137,58 @@ class TicketsController extends Controller
             $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
             return redirect()->route('modules.tickets.show', ['ticketId' => $ticketId])
                 ->with('error', 'No se puede finalizar hasta completar todas las vistas anteriores.');
+        }
+
+        if ($vistaId === 5) {
+            $vista5Data = $this->ticketsService->buildShowExtraData($ticket, $vistaId, $ticketId);
+            $credentialServices = $vista5Data['credentialServices'] ?? [];
+            $credentialRules = ['credenciales' => ['array']];
+            foreach ($credentialServices as $credentialService) {
+                $detailId = (string) $credentialService['detailId'];
+                $credentialRules["credenciales.{$detailId}.usuario"] = [
+                    'required',
+                    'string',
+                    'min:2',
+                    'max:100',
+                    'regex:' . self::SAFE_TEXT_REGEX,
+                ];
+                $credentialRules["credenciales.{$detailId}.clave"] = [
+                    'required',
+                    'string',
+                    'min:8',
+                    'max:100',
+                ];
+            }
+
+            $credentialValidator = Validator::make(
+                ['credenciales' => $request->input('credenciales', [])],
+                $credentialRules,
+                [
+                    'required' => 'Completa el usuario y la clave de cada plan antes de guardar.',
+                    'min' => 'El usuario debe tener al menos 2 caracteres y la clave al menos 8.',
+                    'max' => 'El usuario o la clave exceden la longitud permitida.',
+                    'regex' => 'El usuario contiene caracteres no permitidos.',
+                ]
+            );
+            if ($credentialValidator->fails()) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                $safeInput = $request->except('credenciales');
+                $safeInput['credenciales'] = [];
+                foreach ($credentialServices as $credentialService) {
+                    $detailId = (string) $credentialService['detailId'];
+                    $safeInput['credenciales'][$detailId]['usuario'] = $request->input("credenciales.{$detailId}.usuario");
+                }
+
+                return redirect()->back()->withErrors($credentialValidator)->withInput($safeInput);
+            }
+
+            $validatedCredentials = $credentialValidator->validated()['credenciales'] ?? [];
+            $credentialsToSave = [];
+            foreach ($credentialServices as $credentialService) {
+                $detailId = (string) $credentialService['detailId'];
+                $credentialsToSave[$detailId] = $validatedCredentials[$detailId];
+            }
+            $request->merge(['credenciales' => $credentialsToSave]);
         }
 
         if (in_array($vistaId, [1, 2, 3, 6, 7], true)) {

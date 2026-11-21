@@ -19,11 +19,15 @@ class ErpPermissionRouteResolutionTest extends TestCase
             'modules.almacen' => 'almacen.almacen',
             'modules.almacen.index' => 'almacen.almacen',
             'modules.almacen.nota-salida.index' => 'almacen.nota_salida',
+            'modules.almacen.despacho.index' => 'almacen.despacho',
             'modules.lineas-chips.plan-telefonico.index' => 'lineas_chips.plan_telefonico',
             'modules.lineas-chips.plan-telefonico.store' => 'lineas_chips.plan_telefonico',
             'modules.vehiculos.index' => 'vehiculos',
             'modules.dispositivo-cliente.index' => 'dispositivo_cliente',
             'modules.vehiculos.edit' => 'vehiculos',
+            'modules.vehiculos.componentes.index' => 'vehiculos',
+            'modules.vehiculos.componentes.store' => 'vehiculos',
+            'modules.vehiculos.componentes.update' => 'vehiculos',
             'modules.cuentasporcobrar.index' => 'cuentasporcobrar',
             'modules.cuentasporpagar.index' => 'cuentasporpagar',
             'modules.finanzas.estado-cuenta.index' => 'finanzas.estado_cuenta',
@@ -61,6 +65,9 @@ class ErpPermissionRouteResolutionTest extends TestCase
         $this->assertSame('exportar', ErpPermission::inferActionFromRouteName('modules.lineas-chips.plan-telefonico.export', 'GET'));
         $this->assertSame('exportar', ErpPermission::inferActionFromRouteName('modules.lineas-chips.plan-telefonico.export.post', 'POST'));
         $this->assertSame('ver', ErpPermission::inferActionFromRouteName('modules.vehiculos.index', 'GET'));
+        $this->assertSame('ver', ErpPermission::inferActionFromRouteName('modules.vehiculos.componentes.index', 'GET'));
+        $this->assertSame('crear', ErpPermission::inferActionFromRouteName('modules.vehiculos.componentes.store', 'POST'));
+        $this->assertSame('editar', ErpPermission::inferActionFromRouteName('modules.vehiculos.componentes.update', 'POST'));
         $this->assertSame(
             'aprobar',
             ErpPermission::inferActionFromRouteName('modules.cuentasporcobrar.quotations.approve', 'POST')
@@ -194,6 +201,10 @@ class ErpPermissionRouteResolutionTest extends TestCase
     public function test_normalizes_almacen_leaf_permission_key(): void
     {
         $this->assertSame('almacen.almacen', ErpPermission::normalizePermissionKey('almacen.almacen'));
+        $this->assertSame('almacen.despacho', ErpPermission::normalizePermissionKey('almacen.despacho'));
+
+        $matrix = \App\Support\RolePermissionMatrix::defaultMatrix();
+        $this->assertSame(['ver' => false, 'exportar' => false], $matrix['almacen.despacho']);
     }
 
     public function test_normalizes_dispositivo_cliente_permission_key(): void

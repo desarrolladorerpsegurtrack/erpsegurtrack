@@ -60,12 +60,12 @@
     </div>
     <div class="box box--stacked grid min-w-0 grid-cols-12 gap-6">
         <div class="col-span-12 min-w-0">
+            <div class="box min-w-0 max-w-full p-5">
             <!-- Confirmación de Vista 1 -->
             @if(isset($cotizaciones) && count($cotizaciones) > 0)
                 @php
                     $cotizacionesToShow = collect($cotizaciones)->take(1);
                 @endphp
-                <div class="box p-5">
                     <h2 class="mb-3 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
                         <i data-lucide="file-text" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
                         Información de la Cotización
@@ -96,45 +96,63 @@
                                 @endif
                                 Completa los datos para poder continuar.
                             </div>
-                        </div>
                     @endif
                     @foreach($cotizacionesToShow as $cot)
                         @php
                             $fechaEmision = data_get($cot, 'fechaEmision') ?? data_get($cot, 'fechaHoraEmision');
                         @endphp
-                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4 bg-slate-50 p-4 rounded-md border">
+                        <div class="mb-4" style="margin: 0 0 16px; padding: 18px 20px; border: 2px solid #93c5fd; border-radius: 12px; background-color: #eff6ff;">
                             @php
                                 $clienteDocumento = preg_replace('/\D/', '', data_get($cot, 'cliente_idcliente', ''));
                                 $clienteTipo = strlen($clienteDocumento) === 8 ? 'DNI' : (strlen($clienteDocumento) > 8 ? 'RUC' : 'Documento');
                                 $grupoCliente = trim((string) data_get($cot, 'grupo_cliente_label', ''));
                                 $comentarioCotizacion = trim((string) data_get($cot, 'comentario', ''));
                             @endphp
-                            <div><strong>N° Pedido:</strong> {{ $cot->nroPedido ?? '-' }}</div>
-                            <div><strong>Cliente:</strong>
-                                {{ $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-' }}</div>
-                            <div><strong>{{ $clienteTipo }}:</strong> {{ data_get($cot, 'cliente_idcliente', '-') }}</div>
-                            <div><strong>Teléfono:</strong> {{ $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono' }}</div>
-                            <div><strong>Correo:</strong> {{ $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo' }}</div>
-                            <div><strong>Grupo Cliente:</strong> {{ $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo' }}</div>
-                            <div class="md:col-span-3"><strong>Dirección:</strong> {{ $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección' }}</div>
+                            <h3 class="mb-4 flex items-center gap-3 text-lg font-bold text-slate-900">
+                                <span class="flex h-9 w-9 items-center justify-center rounded-full" style="background-color: #dbeafe; color: #2563eb;">
+                                    <i data-lucide="user" class="h-5 w-5" aria-hidden="true"></i>
+                                </span>
+                                Datos del Cliente
+                            </h3>
+                            <div class="grid grid-cols-1 gap-x-8 gap-y-3 md:grid-cols-3">
+                                <div class="space-y-2 text-sm text-slate-800 md:pr-6 md:border-r md:border-slate-200">
+                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Fecha Emisión:</strong> {{ $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-' }}</div>
+                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Teléfono:</strong> {{ $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono' }}</div>
+                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Dirección:</strong> {{ $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección' }}</div>
+                                </div>
+                                <div class="pl-2 space-y-2 text-sm text-slate-800 md:px-6 md:border-r md:border-slate-200">
+                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Cliente:</strong>
+                                        {{ $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-' }}</div>
+                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Correo:</strong> {{ $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo' }}</div>
+                                </div>
+                                <div class="pl-2 space-y-2 text-sm text-slate-800 md:pl-6">
+                                    <div class="mb-1"><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong> {{ data_get($cot, 'cliente_idcliente', '-') }}</div>
+                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Grupo Cliente:</strong> {{ $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo' }}</div>
+                                </div>
+                            </div>
                         </div>
 
                         <div class="grid grid-cols-1 md:grid-cols-1 gap-4 mb-4">
-                            <div class="rounded-md border border-slate-200 bg-slate-50 p-4">
-                                <div class="text-sm font-semibold text-slate-700 mb-2">Comentarios de la Cotización:</div>
+                            <div style="margin: 0 0 16px; padding: 16px 20px; border: 2px solid #fde68a; border-radius: 12px; background-color: #fffbeb;">
+                                <h3 class="mb-3 flex items-center gap-3 text-base font-bold text-slate-900">
+                                    <span class="flex h-9 w-9 items-center justify-center rounded-full" style="background-color: #fef3c7; color: #d97706;">
+                                        <i data-lucide="message-circle" class="h-5 w-5" aria-hidden="true"></i>
+                                    </span>
+                                    Comentarios de la Cotización:
+                                </h3>
                                 @php
                                     $cotizacionesComentarios = $cotizacionesComentarios ?? collect([]);
                                 @endphp
                                 @if($cotizacionesComentarios->isNotEmpty())
-                                    <ol class="m-0 pl-4 text-sm text-slate-600 space-y-2">
+                                    <ol class="m-0 space-y-1 pl-5 text-sm text-slate-700">
                                         @foreach($cotizacionesComentarios as $idx => $comentario)
                                             @if(!empty($comentario->comentario))
-                                                <li class="list-decimal list-inside break-words mb-1">{{ $comentario->comentario }}</li>
+                                                <li class="mb-1 list-decimal break-words">{{ $comentario->comentario }}</li>
                                             @endif
                                         @endforeach
                                     </ol>
                                 @else
-                                    <div class="text-sm text-slate-600">No hay comentarios</div>
+                                    <div class="pl-5 text-sm text-slate-600">No hay comentarios</div>
                                 @endif
                             </div>
                         </div>
@@ -280,13 +298,12 @@
                             No hay equipamiento para confirmar.
                         </div>
                     @endif
-                </div>
             @endif
              <!-- Comentario -->
              @if(isset($comentarioTemporal) && $comentarioTemporal)
-                <div class="mb-6 p-4 bg-slate-50 border border-slate-200 rounded-md">
-                    <h4 class="font-medium text-slate-700 mb-1">Comentario del Pedido:</h4>
-                    <p class="text-slate-600">{{ $comentarioTemporal }}</p>
+                <div class="mb-6 p-4 bg-slate-200 border border-slate-200 rounded-md">
+                    <h4 class="font-medium text-slate-800 mb-1">Comentario del Pedido:</h4>
+                    <p class="text-slate-700">{{ $comentarioTemporal }}</p>
                 </div>
             @endif
             <form id="ticket-flow-form" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista">
@@ -310,6 +327,7 @@
                         </div>
                     @endif
             </form>
+            </div>
         </div>
     </div>
 

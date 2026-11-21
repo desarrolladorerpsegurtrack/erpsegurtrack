@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AlmacenController;
+use App\Http\Controllers\AlmacenDespachoController;
 use App\Http\Controllers\AlmacenNotaIngresoController;
 use App\Http\Controllers\AlmacenNotaSalidaController;
 use App\Http\Controllers\BulkDestroyController;
@@ -17,6 +18,13 @@ Route::middleware('erp.module:almacen')->group(function () {
     Route::put('/modulos/almacen/{id}', [AlmacenController::class, 'update'])->name('modules.almacen.update');
     Route::delete('/modulos/almacen/bulk-destroy', [BulkDestroyController::class, 'destroy'])->name('modules.almacen.bulk-destroy');
     Route::delete('/modulos/almacen/{id}', [AlmacenController::class, 'destroy'])->name('modules.almacen.destroy');
+});
+
+Route::middleware('erp.module:almacen.despacho')->group(function () {
+    Route::get('/modulos/almacen/despacho', [AlmacenDespachoController::class, 'index'])->name('modules.almacen.despacho.index');
+    Route::get('/modulos/almacen/despacho/{ticketId}', [AlmacenDespachoController::class, 'detail'])
+        ->whereNumber('ticketId')
+        ->name('modules.almacen.despacho.detail');
 });
 
 Route::middleware('erp.module:almacen.elemento_almacen')->group(function () {

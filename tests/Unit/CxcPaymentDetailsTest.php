@@ -168,6 +168,8 @@ class CxcPaymentDetailsTest extends TestCase
             'descripcion' => 'Otro pago',
             'moneda_idmoneda' => 2,
         ]);
+        DB::table('bancos')->where('idbancos', 5)->update(['fechaRegistro' => '2026-10-07 10:15:01']);
+        DB::table('detallecxc')->where('iddetalleCXC', 4)->update(['fechaPago' => '2026-10-07 10:15:01']);
 
         $data = $this->controller()->getPaymentDetails('1')->getData(true)['data'];
 
@@ -178,6 +180,11 @@ class CxcPaymentDetailsTest extends TestCase
 
         $groupedDetails = $this->controller()->getPaymentDetails('3')->getData(true)['data'];
         $this->assertSame(31.0, (float) $groupedDetails['monto_cancelado']);
+
+        DB::table('detallecxc')->where('iddetalleCXC', 6)->update(['descripcion' => 'Obs: Pago agrupado']);
+        app()->instance('request', Request::create('/?cxc_ids=1,2,3'));
+        $explicitGroupDetails = $this->controller()->getPaymentDetails('1')->getData(true)['data'];
+        $this->assertSame(31.0, (float) $explicitGroupDetails['monto_cancelado']);
     }
 
     public function test_payment_details_return_applied_credit_amounts_in_the_receivable_currency(): void
@@ -323,7 +330,7 @@ class CxcPaymentDetailsTest extends TestCase
             'fechaPago' => '2026-10-08 10:15:00',
             'bancos_idbancos' => 3,
             'estado' => '1',
-            'descripcion' => 'Detracción aplicada: 96.00',
+            'descripcion' => 'Autodetracción aplicada: 96.00',
         ]);
         Storage::disk('public')->put('comprobantes-pago/cxc/autodetraccion.png', 'proof');
         DB::table('evidenciapago')->insert([
@@ -341,6 +348,34 @@ class CxcPaymentDetailsTest extends TestCase
         $this->assertSame('S/ 96.00', $data['withholding_monto_display']);
         $this->assertSame('Ya se hizo la autodetracción', $data['withholding_comment']);
         $this->assertNotEmpty($data['withholding_comprobante_url']);
+    }
+
+    public function test_payment_details_include_legacy_autodetraccion_movements(): void
+    {
+        $this->createSchema();
+        $this->createPaymentFixture();
+        DB::table('bancos')->insert([
+            'idbancos' => 3,
+            'entidadBancaria_identidadBancaria' => 1,
+            'informacion' => 'Autodetracción pagada de CXC #1',
+            'tipoMov' => 'S',
+            'monto' => 96,
+        ]);
+        DB::table('detallecxc')->insert([
+            'iddetalleCXC' => 3,
+            'formaPago_idformaPago' => 2,
+            'cuentasPorCobrar_idcuentasPorCobrar' => 1,
+            'fechaPago' => '2026-10-08 10:15:00',
+            'bancos_idbancos' => 3,
+            'estado' => '1',
+            'descripcion' => 'Detracción aplicada',
+        ]);
+
+        $data = $this->controller()->getPaymentDetails('1')->getData(true)['data'];
+
+        $this->assertTrue($data['withholding_applies']);
+        $this->assertSame('autodetracción', $data['withholding_type']);
+        $this->assertSame('S/ 96.00', $data['withholding_monto_display']);
     }
 
     public function test_grouped_service_withholding_details_return_the_total_amount(): void
@@ -387,11 +422,11 @@ class CxcPaymentDetailsTest extends TestCase
             ]);
         }
 
-        foreach ([[1, 7.15], [2, 50.00], [3, 57.85]] as [$cxcId, $amount]) {
+        foreach ([[1, 7.15, '12:00:00'], [2, 50.00, '12:00:30'], [3, 57.85, '12:01:00']] as [$cxcId, $amount, $time]) {
             $withholdingBankId = DB::table('bancos')->insertGetId([
                 'entidadBancaria_identidadBancaria' => 1,
-                'fechaRegistro' => '2026-10-26 12:00:00',
-                'informacion' => 'Detracción pagada de octubre 2026',
+                'fechaRegistro' => '2026-10-26 ' . $time,
+                'informacion' => 'Detracción pagada de CXC #' . $cxcId . ' del mes octubre 2026',
                 'tipoMov' => 'T',
                 'monto' => $amount,
             ]);
@@ -399,15 +434,17 @@ class CxcPaymentDetailsTest extends TestCase
                 'formaPago_idformaPago' => 2,
                 'cuentasPorCobrar_idcuentasPorCobrar' => $cxcId,
                 'moneda_idmoneda' => 1,
-                'fechaPago' => '2026-10-26 12:00:00',
+                'fechaPago' => '2026-10-26 ' . $time,
                 'bancos_idbancos' => $withholdingBankId,
                 'estado' => '1',
                 'descripcion' => 'Detracción aplicada',
             ]);
         }
 
+        app()->instance('request', Request::create('/?cxc_ids=1,2,3'));
         $data = $this->controller()->getPaymentDetails('1')->getData(true)['data'];
 
+        $this->assertSame('detracción', $data['withholding_type']);
         $this->assertSame('26/10/2026', $data['withholding_fecha']);
         $this->assertSame('S/ 115.00', $data['withholding_monto_display']);
     }

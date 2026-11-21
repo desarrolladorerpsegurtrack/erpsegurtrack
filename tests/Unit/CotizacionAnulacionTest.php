@@ -93,8 +93,8 @@ class CotizacionAnulacionTest extends TestCase
     public function test_anula_generado_y_aprobado_sin_pago_y_resuelve_gestion_del_grupo(): void
     {
         $operationId = DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'CT',
-            'detalle' => 'Cotización',
+            'nomenclatura' => 'NP',
+            'detalle' => 'Nuevo Pedido',
         ]);
         DB::table('cotizacion')->insert([
             ['nroCotizacion' => 'C001', 'batch_id' => 'GRUPO-1', 'estado' => CotizacionService::STATE_GENERADO],
@@ -249,8 +249,8 @@ class CotizacionAnulacionTest extends TestCase
     public function test_conserva_gestion_mientras_un_grupo_tenga_cotizaciones_activas(): void
     {
         $operationId = DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'CT',
-            'detalle' => 'Cotización',
+            'nomenclatura' => 'NP',
+            'detalle' => 'Nuevo Pedido',
         ]);
         DB::table('cotizacion')->insert([
             ['nroCotizacion' => 'C001', 'batch_id' => 'GRUPO-1', 'estado' => CotizacionService::STATE_APROBADO_SP],

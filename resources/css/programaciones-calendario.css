@@ -1,0 +1,224 @@
+/* ========================================================
+   Programaciones · Calendario
+   Mejoras de diseño para las vistas Mes, Semana y Día
+======================================================== */
+
+/* --- Altura mínima de la cuadrícula -------------------- */
+[data-programaciones-calendar] .fc-view-harness {
+    min-height: 34rem;
+}
+@media (max-width: 639px) {
+    [data-programaciones-calendar] .fc-view-harness {
+        min-height: 25rem;
+    }
+}
+
+/* =========================================================
+   SCROLLBAR: eliminar flechas de Windows, estilo moderno
+========================================================= */
+.full-calendar *::-webkit-scrollbar-button,
+[data-programaciones-calendar] *::-webkit-scrollbar-button {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+}
+
+[data-programaciones-calendar] .fc-scroller {
+    scrollbar-width: thin;
+    scrollbar-color: #cbd5e1 transparent;
+}
+[data-programaciones-calendar] .fc-scroller::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+[data-programaciones-calendar] .fc-scroller::-webkit-scrollbar-track {
+    background: transparent;
+}
+[data-programaciones-calendar] .fc-scroller::-webkit-scrollbar-thumb {
+    background-color: #cbd5e1;
+    border-radius: 3px;
+}
+[data-programaciones-calendar] .fc-col-header .fc-scroller,
+[data-programaciones-calendar] .fc-timegrid-axis-chunk .fc-scroller,
+[data-programaciones-calendar] .fc-daygrid-body .fc-scroller,
+[data-programaciones-calendar] .fc-scrollgrid-section-header .fc-scroller,
+[data-programaciones-calendar] .fc-timegrid-all-day .fc-scroller {
+    overflow: hidden !important;
+    scrollbar-width: none !important;
+}
+
+/* =========================================================
+   CABECERA VISTA MES · solo texto del día centrado
+========================================================= */
+[data-programaciones-calendar] .fc-daygrid .fc-col-header-cell-cushion {
+    font-size: 0.75rem !important;
+    font-weight: 600 !important;
+    letter-spacing: 0.05em !important;
+    text-transform: uppercase !important;
+    color: #475569 !important;
+    padding: 0.6rem 0.25rem !important;
+}
+
+/* =========================================================
+   CABECERA VISTA SEMANA / DÍA · estilo Google Calendar
+   nombre del día pequeño arriba + número grande abajo
+========================================================= */
+[data-programaciones-calendar] .fc-timegrid .fc-col-header-cell {
+    border-bottom: 1px solid #e2e8f0;
+    padding: 0 !important;
+}
+[data-programaciones-calendar] .fc-timegrid .fc-col-header-cell-cushion {
+    padding: 0 !important;
+    display: block !important;
+    width: 100%;
+}
+[data-programaciones-calendar] .fc-gcal-header {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 6px 4px 8px;
+    gap: 2px;
+    text-decoration: none !important;
+}
+[data-programaciones-calendar] .fc-gcal-dayname {
+    font-size: 0.65rem;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #64748b;
+    line-height: 1;
+}
+[data-programaciones-calendar] .fc-gcal-daynum {
+    font-size: 1.35rem;
+    font-weight: 400;
+    color: #334155;
+    line-height: 1.2;
+    width: 36px;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+}
+/* Día de hoy → círculo rojo del tema */
+[data-programaciones-calendar] .fc-gcal-daynum.fc-gcal-today {
+    background-color: #a51d24;
+    color: #ffffff;
+    font-weight: 600;
+}
+[data-programaciones-calendar] .fc-col-header-cell.fc-day-today .fc-gcal-dayname {
+    color: #a51d24;
+}
+
+/* =========================================================
+   ETIQUETAS DE HORA · "1 AM", "2 PM" …
+========================================================= */
+[data-programaciones-calendar] .fc-timegrid-slot-label {
+    vertical-align: top;
+    border-top: none;
+}
+[data-programaciones-calendar] .fc-timegrid-slot-label-cushion {
+    font-size: 0.7rem;
+    font-weight: 500;
+    color: #64748b;
+    padding: 0 8px 0 4px !important;
+    white-space: nowrap;
+    text-align: right;
+    line-height: 1;
+    transform: translateY(-50%);
+    display: block;
+    margin-top: 0.5em;
+}
+[data-programaciones-calendar] .fc-timegrid-slot {
+    height: 3rem;
+    border-color: #f1f5f9;
+}
+[data-programaciones-calendar] .fc-timegrid-slot-minor {
+    border-top-style: dashed;
+    border-color: #f1f5f9;
+}
+[data-programaciones-calendar] .fc-timegrid-axis {
+    border-color: #e2e8f0;
+}
+
+/* =========================================================
+   INDICADOR DE HORA ACTUAL (Línea roja horizontal + punto)
+========================================================= */
+[data-programaciones-calendar] {
+    --fc-now-indicator-color: #dc2626;
+}
+
+/* Contenedor del indicador de hora actual */
+.full-calendar .fc-timegrid-now-indicator-container,
+[data-programaciones-calendar] .fc-timegrid-now-indicator-container {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    overflow: visible !important;
+    pointer-events: none !important;
+    z-index: 20 !important;
+}
+
+/* Línea roja horizontal gruesa */
+.full-calendar .fc-timegrid-now-indicator-line,
+[data-programaciones-calendar] .fc-timegrid-now-indicator-line {
+    position: absolute !important;
+    left: 0 !important;
+    right: 0 !important;
+    height: 0 !important;
+    border-top: 2.5px solid #dc2626 !important;
+    border-bottom: none !important;
+    border-left: none !important;
+    border-right: none !important;
+    z-index: 25 !important;
+    display: block !important;
+    box-shadow: 0 0 2px rgba(220, 38, 38, 0.4);
+}
+
+/* Punto circular rojo en el eje */
+.full-calendar .fc-timegrid-now-indicator-arrow,
+[data-programaciones-calendar] .fc-timegrid-now-indicator-arrow {
+    position: absolute !important;
+    left: -5px !important;
+    width: 10px !important;
+    height: 10px !important;
+    background-color: #dc2626 !important;
+    border-radius: 50% !important;
+    border: none !important;
+    margin-top: -5px !important;
+    z-index: 30 !important;
+    display: block !important;
+}
+
+/* =========================================================
+   FILA "TODO EL DÍA"
+========================================================= */
+[data-programaciones-calendar] .fc-timegrid-axis-cushion {
+    font-size: 0.65rem;
+    color: #94a3b8;
+    font-weight: 500;
+}
+[data-programaciones-calendar] .fc-daygrid-day-frame {
+    min-height: unset;
+}
+[data-programaciones-calendar] .fc-timegrid-allday .fc-scroller {
+    overflow: hidden !important;
+}
+
+/* =========================================================
+   FONDO DEL DÍA ACTUAL (cuadrícula)
+========================================================= */
+[data-programaciones-calendar] .fc-day-today {
+    background-color: rgba(254, 240, 138, 0.2) !important;
+}
+
+/* =========================================================
+   BORDE DE LA CUADRÍCULA
+========================================================= */
+[data-programaciones-calendar] .fc-theme-standard .fc-scrollgrid,
+[data-programaciones-calendar] .fc-theme-standard th,
+[data-programaciones-calendar] .fc-theme-standard td {
+    border-color: #e2e8f0;
+}

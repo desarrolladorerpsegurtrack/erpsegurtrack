@@ -12,6 +12,7 @@ export default defineConfig({
                 'resources/js/tailwise.js',
                 'resources/js/dashboard.js',
                 'resources/js/realtime.js',
+                'resources/js/programaciones-calendario.js',
             ],
             refresh: true,
         }),
@@ -24,7 +25,7 @@ export default defineConfig({
                     const normalizedId = id.replace(/\\/g, '/');
                     if (normalizedId.includes('/resources/tailwise/js/vendors/')) {
                         const relative = normalizedId.split('/resources/tailwise/js/vendors/')[1];
-                        return `tailwise-vendor-${relative.replace(/\\/g, '-').replace(/\.js$/, '')}`;
+                        return `tailwise-vendor-${relative.replace(/[\\/]/g, '-').replace(/\.js$/, '')}`;
                     }
                     if (normalizedId.includes('/resources/tailwise/js/components/')) {
                         return 'tailwise-components';

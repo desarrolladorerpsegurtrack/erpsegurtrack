@@ -114,12 +114,6 @@ class ServicioClienteController extends Controller
                     'placeholder' => 'Escribe almacén',
                 ],
                 [
-                    'name' => 'vehiculo',
-                    'type' => 'text',
-                    'label' => 'Vehículo',
-                    'placeholder' => 'Escribe placa, marca o modelo',
-                ],
-                [
                     'name' => 'estado',
                     'type' => 'select',
                     'label' => 'Estado',
@@ -706,7 +700,9 @@ class ServicioClienteController extends Controller
                         'servicioCliente_idservicioCliente' => $serviceId,
                         'fecha_accion' => $fechaServicio,
                         'motivo' => 'Dado de baja',
-                        'descripcion' => $request->input('comentario_baja') ?? 'Servicio dado de baja',
+                        'descripcion' => \App\Services\CxcService::formatDeactivationDescription(
+                            (string) ($request->input('comentario_baja') ?? '')
+                        ),
                         'doc_referencia' => $validated['docReferencia'] ?? null,
                         'dispositivo' => $deviceId,
                         'numerotelefono' => $phoneNumber,
@@ -928,6 +924,7 @@ class ServicioClienteController extends Controller
                         (string) ($record->vehiculo_placa ?? '')
                     ),
                     'componentesTitle' => 'Accesorios',
+                    'componentCardsView' => true,
                 ],
             ],
             [
@@ -1226,6 +1223,8 @@ class ServicioClienteController extends Controller
                 $oldVehicle = $oldRecord->vehiculo_placa ?? null;
                 $oldDevice = $oldRecord->dispositivoCliente_iddispositivoCliente ?? null;
                 $oldServiceWasActive = ($oldRecord->estado ?? null) === 'activo';
+                $isServiceReactivation = $validated['estado'] === 'activo'
+                    && mb_strtolower(trim((string) ($oldRecord->estado ?? '')), 'UTF-8') === 'inactivo';
                 $oldNumero = $oldServiceWasActive ? ($oldRecord->numeroTelefonico_numeroTelefonico ?? null) : null;
                 $isImmediateDeactivation = $validated['estado'] === 'inactivo' && $oldServiceWasActive;
                 $deviceChanged = $oldDevice !== $deviceId;
@@ -1505,6 +1504,7 @@ class ServicioClienteController extends Controller
 
                 if (
                     !$isImmediateDeactivation
+                    && !$isServiceReactivation
                     && (array_key_exists('fechaInicio', $serviceUpdates) || array_key_exists('fecheVencimiento', $serviceUpdates))
                 ) {
                     app(\App\Services\CxcService::class)->synchronizeCurrentServiceChargeDates(
@@ -1515,9 +1515,13 @@ class ServicioClienteController extends Controller
                 }
 
                 if ($validated['estado'] === 'activo' && ($oldRecord->estado ?? null) !== 'activo') {
-                    app(\App\Services\CxcService::class)->crearCobroDesdeServicio(array_merge($validated, [
-                        'idservicioCliente' => $id,
-                    ]));
+                    $cxcData = array_merge($validated, ['idservicioCliente' => $id]);
+                    $cxcService = app(\App\Services\CxcService::class);
+                    if ($isServiceReactivation) {
+                        $cxcService->crearCobroPorReactivacionDesdeServicio($cxcData);
+                    } else {
+                        $cxcService->crearCobroDesdeServicio($cxcData);
+                    }
                 }
 
                 if ($validated['estado'] === 'inactivo' && $oldServiceWasActive) {
@@ -1585,7 +1589,9 @@ class ServicioClienteController extends Controller
                         'servicioCliente_idservicioCliente' => $id,
                         'fecha_accion' => $fechaServicio,
                         'motivo' => 'Dado de baja',
-                        'descripcion' => $request->input('comentario_baja') ?? 'Servicio dado de baja',
+                        'descripcion' => \App\Services\CxcService::formatDeactivationDescription(
+                            (string) ($request->input('comentario_baja') ?? '')
+                        ),
                         'doc_referencia' => $validated['docReferencia'] ?? null,
                         'dispositivo' => $deviceId,
                         'numerotelefono' => $phoneNumber ?? $oldNumero,
@@ -1814,17 +1820,6 @@ class ServicioClienteController extends Controller
             $this->applyServicioFilter($query, $almacenText);
         }
 
-        $vehiculoText = trim((string) $request->input('vehiculo', ''));
-        if ($vehiculoText !== '') {
-            $term = '%' . $vehiculoText . '%';
-            $query->where(function ($builder) use ($term) {
-                $builder
-                    ->where('sc.vehiculo_placa', 'like', $term)
-                    ->orWhere('v.marca', 'like', $term)
-                    ->orWhere('v.modelo', 'like', $term);
-            });
-        }
-
         $estadoFilter = trim((string) $request->input('estado', ''));
         if ($estadoFilter !== '') {
             $query->where('sc.estado', $estadoFilter);
@@ -1837,12 +1832,12 @@ class ServicioClienteController extends Controller
 
         $fechaFrom = $request->input('fechaInicio_from');
         if ($fechaFrom) {
-            $query->whereDate('sc.fechaInicio', '=', $fechaFrom);
+            $query->whereDate('sc.fecheVencimiento', '>=', $fechaFrom);
         }
 
         $fechaTo = $request->input('fecheVencimiento_to', $request->input('fechaInicio_to'));
         if ($fechaTo) {
-            $query->whereDate('sc.fecheVencimiento', '=', $fechaTo);
+            $query->whereDate('sc.fecheVencimiento', '<=', $fechaTo);
         }
 
         return $query;

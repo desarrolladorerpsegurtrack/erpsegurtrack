@@ -13,6 +13,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Response;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
@@ -56,13 +57,15 @@ class CuentasPorCobrarController extends Controller
         });
     }
 
-    public function index(Request $request): View
+    public function index(Request $request): View|Response
     {
-        $entidadBancariaOptions = $this->entidadBancariaOptions();
+        $activeTab = $request->query('tab') === 'servicios' ? 'servicios' : 'cotizaciones';
+        $loadQuoteOptions = !$request->ajax() || $activeTab === 'cotizaciones';
+        $loadServiceOptions = !$request->ajax();
+        $entidadBancariaOptions = $loadServiceOptions ? $this->entidadBancariaOptions() : collect();
         $defaultBank = $entidadBancariaOptions->first(
             fn(array $option): bool => $option['is_bcp']
         );
-        $activeTab = $request->query('tab') === 'servicios' ? 'servicios' : 'cotizaciones';
         $quoteClient = trim((string) $request->query('quote_client', ''));
         $quoteNumber = trim((string) $request->query('quote_number', ''));
         $quotePaymentFormat = trim((string) $request->query('quote_payment_format', ''));
@@ -70,15 +73,17 @@ class CuentasPorCobrarController extends Controller
         $quoteService = trim((string) $request->query('quote_service', ''));
         $quoteDate = trim((string) $request->query('quote_date', ''));
         $quoteStatus = trim((string) $request->query('quote_status', 'all'));
-        $quotationDataLoaded = $activeTab !== 'cotizaciones' || $request->ajax();
-        $quoteValidityOptions = DB::table('vigenciaoferta')
-            ->select('idvigenciaOferta', 'detalle')
-            ->orderBy('detalle')
-            ->get()
-            ->map(fn($row): array => [
-                'value' => (string) $row->idvigenciaOferta,
-                'label' => trim((string) $row->detalle),
-            ]);
+        $quotationDataLoaded = $activeTab === 'cotizaciones' && $request->ajax();
+        $quoteValidityOptions = $loadQuoteOptions
+            ? DB::table('vigenciaoferta')
+                ->select('idvigenciaOferta', 'detalle')
+                ->orderBy('detalle')
+                ->get()
+                ->map(fn($row): array => [
+                    'value' => (string) $row->idvigenciaOferta,
+                    'label' => trim((string) $row->detalle),
+                ])
+            : collect();
 
         $perPage = $this->resolvePerPage($request);
         $cotizacionesPendientes = new LengthAwarePaginator(
@@ -158,11 +163,65 @@ class CuentasPorCobrarController extends Controller
                 ->first();
             $groupCountsQuery = clone $cotizacionesQuery;
 
-            $this->orderQuotationsByStatus($cotizacionesQuery);
-            $cotizacionesPendientes = $cotizacionesQuery
+            $quotePage = LengthAwarePaginator::resolveCurrentPage('quotes_page');
+            $quoteSortRows = (clone $cotizacionesQuery)
+                ->reorder()
+                ->select([
+                    'c.nroCotizacion',
+                    'c.estado',
+                    'c.fechaHoraEmision',
+                ])
                 ->orderByDesc('c.fechaHoraEmision')
                 ->orderBy('c.nroCotizacion')
-                ->paginate($this->resolvePerPage($request), ['*'], 'quotes_page')
+                ->get();
+            $quoteIdsForSorting = $quoteSortRows
+                ->pluck('nroCotizacion')
+                ->map(fn($quoteId): string => (string) $quoteId)
+                ->all();
+            $latestCxcStatuses = $this->latestQuotationCxcStatuses($quoteIdsForSorting);
+            $databaseSortOrder = [];
+            foreach ($quoteSortRows as $index => $sortRow) {
+                $databaseSortOrder[(string) $sortRow->nroCotizacion] = $index;
+            }
+            $quoteSortRows = $quoteSortRows
+                ->sort(function ($left, $right) use ($latestCxcStatuses, $databaseSortOrder): int {
+                    $leftId = (string) $left->nroCotizacion;
+                    $rightId = (string) $right->nroCotizacion;
+                    $rankDifference = $this->quotationStatusSortRank(
+                        $latestCxcStatuses[$leftId] ?? null,
+                        (string) ($left->estado ?? '')
+                    ) <=> $this->quotationStatusSortRank(
+                        $latestCxcStatuses[$rightId] ?? null,
+                        (string) ($right->estado ?? '')
+                    );
+
+                    return $rankDifference !== 0
+                        ? $rankDifference
+                        : (($databaseSortOrder[$leftId] ?? 0) <=> ($databaseSortOrder[$rightId] ?? 0));
+                })
+                ->values();
+            $pageQuoteIds = $quoteSortRows
+                ->slice(($quotePage - 1) * $perPage, $perPage)
+                ->pluck('nroCotizacion')
+                ->map(fn($quoteId): string => (string) $quoteId)
+                ->all();
+            $quoteRowsById = $pageQuoteIds === []
+                ? collect()
+                : (clone $cotizacionesQuery)
+                    ->whereIn('c.nroCotizacion', $pageQuoteIds)
+                    ->get()
+                    ->keyBy('nroCotizacion');
+            $quoteRows = collect($pageQuoteIds)
+                ->map(fn(string $quoteId) => $quoteRowsById->get($quoteId))
+                ->filter()
+                ->values();
+            $cotizacionesPendientes = (new LengthAwarePaginator(
+                $quoteRows,
+                (int) ($quoteStatsRow->total ?? 0),
+                $perPage,
+                $quotePage,
+                ['path' => $request->url(), 'query' => $request->query(), 'pageName' => 'quotes_page']
+            ))
                 ->withQueryString();
             $approvedSpQuoteIds = $cotizacionesPendientes->getCollection()
                 ->filter(fn($row): bool => (string) ($row->estado ?? '') === CotizacionService::STATE_APROBADO_SP)
@@ -491,7 +550,7 @@ class CuentasPorCobrarController extends Controller
 
         $serviceFilters = $this->serviceFiltersFromRequest($request);
 
-        $servicePerPage = $this->resolvePerPage($request);
+        $servicePerPage = $this->resolvePerPage($request, 10);
         $serviceCurrentPage = LengthAwarePaginator::resolveCurrentPage('services_page');
         $serviciosPorVencer = collect();
         $serviciosPorVencerGrouped = new LengthAwarePaginator(
@@ -507,33 +566,41 @@ class CuentasPorCobrarController extends Controller
             ['label' => 'Servicios vencidos', 'value' => 0],
             ['label' => 'Servicios cancelados', 'value' => 0],
         ];
-        $serviceDataLoaded = $activeTab !== 'servicios' || $request->ajax();
+        $serviceDataLoaded = $activeTab === 'servicios' && $request->ajax();
 
         if ($activeTab === 'servicios' && $serviceDataLoaded) {
-            $serviceIndexData = $this->cuentasPorCobrarService->prepareServicesIndex($serviceFilters);
+            $serviceIndexData = $this->cuentasPorCobrarService->prepareServicesIndex(
+                $serviceFilters,
+                [
+                    'page' => $serviceCurrentPage,
+                    'perPage' => $servicePerPage,
+                    'paginate' => true,
+                ]
+            );
             $serviciosPorVencer = $serviceIndexData['serviciosPorVencer'];
-            $serviciosPorVencerGrouped = $serviceIndexData['serviciosPorVencerGrouped'];
-
-            $serviciosPorVencerGrouped = $this->filterServiceGroups($serviciosPorVencerGrouped, $serviceFilters);
-            $serviceGroups = collect($serviciosPorVencerGrouped);
-            $isCancelled = fn(array $group): bool =>
-                mb_strtolower(trim((string) ($group['estado_pago'] ?? ''))) === 'cancelado';
+            $pagination = $serviceIndexData['pagination'] ?? [
+                'current_page' => $serviceCurrentPage,
+                'per_page' => $servicePerPage,
+                'total' => count($serviceIndexData['serviciosPorVencerGrouped'] ?? []),
+            ];
+            $groupStats = $serviceIndexData['serviceStats'] ?? [
+                'total' => count($serviceIndexData['serviciosPorVencerGrouped'] ?? []),
+                'pending' => 0,
+                'overdue' => 0,
+                'cancelled' => 0,
+            ];
             $serviceStats = [
-                ['label' => 'Total de grupos', 'value' => $serviceGroups->count()],
-                ['label' => 'Servicios pendientes', 'value' => $serviceGroups->filter(
-                    fn(array $group): bool => !$isCancelled($group) && ($group['estado_servicio'] ?? '') === 'activo'
-                )->count()],
-                ['label' => 'Servicios vencidos', 'value' => $serviceGroups->filter(
-                    fn(array $group): bool => !$isCancelled($group) && ($group['estado_servicio'] ?? '') === 'vencido'
-                )->count()],
-                ['label' => 'Servicios cancelados', 'value' => $serviceGroups->filter($isCancelled)->count()],
+                ['label' => 'Total de grupos', 'value' => $groupStats['total']],
+                ['label' => 'Servicios pendientes', 'value' => $groupStats['pending']],
+                ['label' => 'Servicios vencidos', 'value' => $groupStats['overdue']],
+                ['label' => 'Servicios cancelados', 'value' => $groupStats['cancelled']],
             ];
 
             $serviciosPorVencerGrouped = new LengthAwarePaginator(
-                array_slice($serviciosPorVencerGrouped, ($serviceCurrentPage - 1) * $servicePerPage, $servicePerPage),
-                count($serviciosPorVencerGrouped),
-                $servicePerPage,
-                $serviceCurrentPage,
+                $serviceIndexData['serviciosPorVencerGrouped'],
+                $pagination['total'],
+                $pagination['per_page'],
+                $pagination['current_page'],
                 [
                     'path' => $request->url(),
                     'query' => $request->query(),
@@ -542,7 +609,7 @@ class CuentasPorCobrarController extends Controller
             );
         }
 
-        return view('cuentasporcobrar.cuentasporcobrar', [
+        $view = view('cuentasporcobrar.cuentasporcobrar', [
             'title' => 'Módulo Cuentas por Cobrar',
             'singularTitle' => 'Cuenta por Cobrar',
             'activeTab' => $activeTab,
@@ -561,10 +628,10 @@ class CuentasPorCobrarController extends Controller
             'columns' => [],
             'stats' => [],
             'filters' => [],
-            'formaPagoOptions' => $this->formaPagoOptions(),
+            'formaPagoOptions' => $loadQuoteOptions ? $this->formaPagoOptions() : collect(),
             'entidadBancariaOptions' => $entidadBancariaOptions,
             'defaultBankId' => $defaultBank['value'] ?? '',
-            'monedasOptions' => $this->monedasOptions(),
+            'monedasOptions' => $loadServiceOptions ? $this->monedasOptions() : collect(),
             'quoteValidityOptions' => $quoteValidityOptions,
             'quoteFilters' => [
                 'quote_client' => $quoteClient,
@@ -589,6 +656,12 @@ class CuentasPorCobrarController extends Controller
             ],
             'identifierKey' => 'idcuentasPorCobrar',
         ]);
+
+        if ($request->ajax()) {
+            return response($view->fragments());
+        }
+
+        return $view;
     }
 
     private function syncApprovedSpReceivables(array $quoteIds): void
@@ -597,17 +670,7 @@ class CuentasPorCobrarController extends Controller
             return;
         }
 
-        $markers = array_map(static fn(string $quoteId): string => 'COTIZACION:' . $quoteId, $quoteIds);
-        $existingMarkers = DB::table('cuentasporcobrar')
-            ->whereIn('descripcion', $markers)
-            ->pluck('descripcion')
-            ->flip();
-
-        foreach ($quoteIds as $quoteId) {
-            if (!$existingMarkers->has('COTIZACION:' . $quoteId)) {
-                $this->cxcService->ensureQuotationReceivable($quoteId);
-            }
-        }
+        $this->cxcService->ensureQuotationReceivables($quoteIds);
     }
 
     protected function serviceGroupPriority(array $group): int
@@ -637,75 +700,6 @@ class CuentasPorCobrarController extends Controller
         }
 
         return $filters;
-    }
-
-    private function filterServiceGroups(array $groups, array $filters): array
-    {
-        usort($groups, function (array $a, array $b): int {
-            $rank = [
-                'facturado' => 0,
-                'pendiente pago parcial' => 1,
-                'pendiente a credito' => 2,
-                'pagocredito' => 3,
-                'pendiente cuota crédito' => 3,
-                'pendiente autodetracción' => 4,
-                'pendiente autoretención' => 5,
-                'pendiente a detracción' => 6,
-                'pendiente a retención' => 7,
-                'pendiente' => 8,
-                'vencido' => 9,
-                'cancelado' => 10,
-            ];
-            $rankA = $rank[strtolower((string) ($a['estado_pago'] ?? ''))] ?? 9;
-            $rankB = $rank[strtolower((string) ($b['estado_pago'] ?? ''))] ?? 9;
-            if ($rankA !== $rankB) {
-                return $rankA <=> $rankB;
-            }
-
-            return strcmp(
-                strtolower((string) ($a['cliente_nombre'] ?? '')),
-                strtolower((string) ($b['cliente_nombre'] ?? ''))
-            );
-        });
-
-        $clientFilter = mb_strtolower($filters['service_client'], 'UTF-8');
-        $documentFilter = mb_strtolower($filters['service_document'], 'UTF-8');
-
-        return array_values(array_filter($groups, function (array $group) use ($filters, $clientFilter, $documentFilter): bool {
-            $clientId = mb_strtolower((string) ($group['cliente_id'] ?? ''), 'UTF-8');
-            $clientName = mb_strtolower((string) ($group['cliente_nombre'] ?? ''), 'UTF-8');
-            $month = mb_strtolower((string) ($group['mes'] ?? ''), 'UTF-8');
-            $document = mb_strtolower((string) ($group['documento'] ?? ''), 'UTF-8');
-            $status = mb_strtolower((string) ($group['estado_pago'] ?? ''), 'UTF-8');
-
-            if ($clientFilter !== '' && !str_contains($clientId, $clientFilter) && !str_contains($clientName, $clientFilter)) {
-                return false;
-            }
-            if ($filters['service_months'] !== [] && !in_array($month, $filters['service_months'], true)) {
-                return false;
-            }
-            if ($filters['service_year'] !== '' && (string) ($group['anio'] ?? '') !== $filters['service_year']) {
-                return false;
-            }
-            if ($documentFilter !== '' && !str_contains($document, $documentFilter)) {
-                return false;
-            }
-            if ($filters['service_date'] !== '' && ($group['fecha_registro_iso'] ?? '') !== $filters['service_date']) {
-                return false;
-            }
-            if ($filters['service_expiration_date'] !== '' && ($group['fecha_fin_iso'] ?? '') !== $filters['service_expiration_date']) {
-                return false;
-            }
-            if ($filters['service_status'] === 'vencido') {
-                if ($status !== 'vencido') {
-                    return false;
-                }
-            } elseif ($filters['service_status'] !== '' && $status !== $filters['service_status']) {
-                return false;
-            }
-
-            return true;
-        }));
     }
 
     public function exportQuotations(Request $request, string $format)
@@ -2021,9 +2015,8 @@ class CuentasPorCobrarController extends Controller
 
         $filters = $this->serviceFiltersFromRequest($request);
         $serviceIndexData = $this->cuentasPorCobrarService->prepareServicesIndex($filters);
-        $groups = $this->filterServiceGroups($serviceIndexData['serviciosPorVencerGrouped'], $filters);
 
-        return $this->exportServiceGroupsXlsx($groups);
+        return $this->exportServiceGroupsXlsx($serviceIndexData['serviciosPorVencerGrouped']);
     }
 
     private function exportServiceGroupsXlsx(array $groups)
@@ -2607,18 +2600,24 @@ class CuentasPorCobrarController extends Controller
             && $cxc->payment_currency_id
             && (int) $cxc->payment_currency_id !== (int) $cxc->moneda_idmoneda
         ) {
-            $cxc->monto_cancelado = round((float) DB::table('detallecxc as payment_detail')
+            $paymentAmountQuery = DB::table('detallecxc as payment_detail')
                 ->join('bancos as payment_bank', 'payment_bank.idbancos', '=', 'payment_detail.bancos_idbancos')
                 ->join('cuentasporcobrar as grouped_cxc', 'grouped_cxc.idcuentasPorCobrar', '=', 'payment_detail.cuentasPorCobrar_idcuentasPorCobrar')
                 ->where('grouped_cxc.cliente_idcliente', $cxc->cliente_idcliente)
                 ->where('payment_detail.descripcion', $cxc->detalle_descripcion)
-                ->where('payment_detail.fechaPago', $cxc->fechaPago)
+                ->whereDate('payment_detail.fechaPago', Carbon::parse((string) $cxc->fechaPago)->toDateString())
                 ->where('payment_detail.moneda_idmoneda', $cxc->payment_currency_id)
-                ->where('payment_bank.fechaRegistro', $cxc->payment_bank_fecha_registro)
+                ->whereDate('payment_bank.fechaRegistro', Carbon::parse((string) $cxc->fechaPago)->toDateString())
                 ->where('payment_bank.entidadBancaria_identidadBancaria', $cxc->entidadBancaria_identidadBancaria)
                 ->where('payment_detail.estado', '1')
-                ->where('payment_bank.tipoMov', 'I')
-                ->sum('payment_bank.monto'), 2);
+                ->where('payment_bank.tipoMov', 'I');
+            if (count($requestedCxcIds) > 1) {
+                $paymentAmountQuery->whereIn(
+                    'payment_detail.cuentasPorCobrar_idcuentasPorCobrar',
+                    $requestedCxcIds
+                );
+            }
+            $cxc->monto_cancelado = round((float) $paymentAmountQuery->sum('payment_bank.monto'), 2);
             $cxc->monto_cancelado_simbolo = $this->currencySymbol($cxc->payment_currency_symbol);
             $cxc->mostrar_monto_cancelado = $cxc->monto_cancelado > 0;
         }
@@ -2656,66 +2655,74 @@ class CuentasPorCobrarController extends Controller
                 ->value('archivoPago');
         }
 
-        $withholding = DB::table('detallecxc as withholding_detail')
+        $requestedWithholdingCxcQuery = DB::table('cuentasporcobrar')
+            ->whereIn('idcuentasPorCobrar', $requestedCxcIds)
+            ->where('cliente_idcliente', $cxc->cliente_idcliente)
+            ->where('moneda_idmoneda', $cxc->moneda_idmoneda);
+        if (trim((string) $cxc->docReferencia) !== '') {
+            $requestedWithholdingCxcQuery->where('docReferencia', $cxc->docReferencia);
+        }
+        $withholdingCxcIds = $requestedWithholdingCxcQuery
+            ->pluck('idcuentasPorCobrar')
+            ->map(fn($cxcId): int => (int) $cxcId)
+            ->all();
+        if (
+            trim((string) $cxc->docReferencia) !== ''
+            && !str_starts_with((string) $cxc->cxc_descripcion, 'COTIZACION:')
+            && $cxc->fechaPago
+            && $cxc->payment_currency_id
+        ) {
+            $withholdingCxcIds = DB::table('cuentasporcobrar as grouped_cxc')
+                ->where('grouped_cxc.cliente_idcliente', $cxc->cliente_idcliente)
+                ->where('grouped_cxc.docReferencia', $cxc->docReferencia)
+                ->where('grouped_cxc.moneda_idmoneda', $cxc->moneda_idmoneda)
+                ->whereExists(function ($query) use ($cxc, $paymentDate): void {
+                    $query->selectRaw('1')
+                        ->from('detallecxc as grouped_payment_detail')
+                        ->join('bancos as grouped_payment_bank', 'grouped_payment_bank.idbancos', '=', 'grouped_payment_detail.bancos_idbancos')
+                        ->whereColumn('grouped_payment_detail.cuentasPorCobrar_idcuentasPorCobrar', 'grouped_cxc.idcuentasPorCobrar')
+                        ->whereDate('grouped_payment_detail.fechaPago', $paymentDate)
+                        ->where('grouped_payment_detail.estado', '1')
+                        ->where('grouped_payment_detail.moneda_idmoneda', $cxc->payment_currency_id)
+                        ->where('grouped_payment_bank.tipoMov', 'I');
+                })
+                ->pluck('grouped_cxc.idcuentasPorCobrar')
+                ->map(fn($cxcId): int => (int) $cxcId)
+                ->merge($withholdingCxcIds)
+                ->unique()
+                ->values()
+                ->all();
+        }
+
+        $withholdingMovements = DB::table('detallecxc as withholding_detail')
             ->join('bancos as withholding_bank', 'withholding_bank.idbancos', '=', 'withholding_detail.bancos_idbancos')
-            ->where('withholding_detail.cuentasPorCobrar_idcuentasPorCobrar', $id)
+            ->whereIn('withholding_detail.cuentasPorCobrar_idcuentasPorCobrar', $withholdingCxcIds)
             ->where('withholding_detail.estado', '1')
             ->whereNotNull('withholding_detail.fechaPago')
-            ->where('withholding_bank.tipoMov', 'T')
+            ->whereIn('withholding_bank.tipoMov', ['T', 'S'])
             ->where(function ($query): void {
                 $query->where('withholding_detail.descripcion', 'like', 'Detracción aplicada%')
+                    ->orWhere('withholding_detail.descripcion', 'like', 'Autodetracción aplicada%')
+                    ->orWhere('withholding_detail.descripcion', 'like', 'Autoretención aplicada%')
                     ->orWhere('withholding_detail.descripcion', 'like', 'Retención aplicada%');
             })
             ->orderByDesc('withholding_detail.iddetalleCXC')
-            ->first([
+            ->get([
                 'withholding_detail.descripcion',
                 'withholding_detail.fechaPago',
                 'withholding_bank.monto',
                 'withholding_bank.idbancos',
                 'withholding_bank.informacion',
-            ]);
+            ])
+            ->unique('idbancos')
+            ->values();
 
-        $withholdingAmount = $withholding ? (float) $withholding->monto : 0.0;
-        if (
-            $withholding
-            && trim((string) $cxc->docReferencia) !== ''
-            && !str_starts_with((string) $cxc->cxc_descripcion, 'COTIZACION:')
-        ) {
-            $groupedWithholdingMovements = DB::table('detallecxc as group_withholding_detail')
-                ->join('bancos as group_withholding_bank', 'group_withholding_bank.idbancos', '=', 'group_withholding_detail.bancos_idbancos')
-                ->join('cuentasporcobrar as grouped_cxc', 'grouped_cxc.idcuentasPorCobrar', '=', 'group_withholding_detail.cuentasPorCobrar_idcuentasPorCobrar')
-                ->where('grouped_cxc.cliente_idcliente', $cxc->cliente_idcliente)
-                ->where('grouped_cxc.docReferencia', $cxc->docReferencia)
-                ->where('group_withholding_detail.fechaPago', $withholding->fechaPago)
-                ->where('group_withholding_detail.moneda_idmoneda', $cxc->moneda_idmoneda)
-                ->where('group_withholding_detail.estado', '1')
-                ->where('group_withholding_bank.tipoMov', 'T')
-                ->where(function ($query): void {
-                    $query->where('group_withholding_detail.descripcion', 'like', 'Detracción aplicada%')
-                        ->orWhere('group_withholding_detail.descripcion', 'like', 'Retención aplicada%');
-                })
-                ->whereExists(function ($query) use ($cxc): void {
-                    $query->selectRaw('1')
-                        ->from('detallecxc as grouped_payment_detail')
-                        ->join('bancos as grouped_payment_bank', 'grouped_payment_bank.idbancos', '=', 'grouped_payment_detail.bancos_idbancos')
-                        ->whereColumn('grouped_payment_detail.cuentasPorCobrar_idcuentasPorCobrar', 'grouped_cxc.idcuentasPorCobrar')
-                        ->where('grouped_payment_detail.fechaPago', $cxc->fechaPago)
-                        ->where('grouped_payment_detail.estado', '1')
-                        ->where('grouped_payment_detail.moneda_idmoneda', $cxc->payment_currency_id)
-                        ->where('grouped_payment_detail.descripcion', $cxc->detalle_descripcion)
-                        ->where('grouped_payment_bank.tipoMov', 'I');
-                })
-                ->select('group_withholding_bank.idbancos', 'group_withholding_bank.monto')
-                ->distinct()
-                ->get();
-            if ($groupedWithholdingMovements->isNotEmpty()) {
-                $withholdingAmount = round((float) $groupedWithholdingMovements->sum('monto'), 2);
-            }
-        }
+        $withholding = $withholdingMovements->first();
+        $withholdingAmount = round((float) $withholdingMovements->sum('monto'), 2);
 
         $withholdingEvidence = $withholding
             ? DB::table('evidenciapago')
-                ->where('bancos_idbancos', $withholding->idbancos)
+                ->whereIn('bancos_idbancos', $withholdingMovements->pluck('idbancos'))
                 ->orderByDesc('idevidenciaPago')
                 ->value('archivo')
             : null;
@@ -4346,7 +4353,7 @@ class CuentasPorCobrarController extends Controller
         $date = trim((string) $request->query('quote_date', ''));
 
         if ($client !== '') {
-            $term = '%' . $client . '%';
+            $term = $client . '%';
             $query->where(function ($builder) use ($term) {
                 $builder->where('c.cliente_idcliente', 'like', $term)
                     ->orWhere('cli.razonSocial', 'like', $term)
@@ -4355,7 +4362,7 @@ class CuentasPorCobrarController extends Controller
         }
 
         if ($number !== '') {
-            $query->where('c.nroCotizacion', 'like', '%' . $number . '%');
+            $query->where('c.nroCotizacion', 'like', $number . '%');
         }
 
         if (ctype_digit($paymentFormat)) {
@@ -4451,31 +4458,87 @@ class CuentasPorCobrarController extends Controller
         }
     }
 
-    private function orderQuotationsByStatus($query): void
+    private function latestQuotationCxcStatuses(array $quoteIds): array
     {
-        $quoteCxcMatch = DB::connection()->getDriverName() === 'sqlite'
-            ? "(quote_sort_cxc.descripcion = 'COTIZACION:' || c.nroCotizacion OR quote_sort_cxc.descripcion LIKE '%' || c.nroCotizacion)"
-            : "(quote_sort_cxc.descripcion = CONCAT('COTIZACION:', c.nroCotizacion) OR quote_sort_cxc.descripcion LIKE CONCAT('%', c.nroCotizacion))";
-        $latestQuoteCxcStatus = DB::table('cuentasporcobrar as quote_sort_cxc')
-            ->whereRaw($quoteCxcMatch)
-            ->orderByDesc('quote_sort_cxc.idcuentasPorCobrar')
-            ->limit(1)
-            ->select('quote_sort_cxc.estado');
+        $quoteIds = array_values(array_unique(array_filter(array_map(
+            static fn($quoteId): string => (string) $quoteId,
+            $quoteIds
+        ))));
+        if ($quoteIds === []) {
+            return [];
+        }
 
-        $query->selectSub($latestQuoteCxcStatus, 'quote_sort_status')
-            ->orderByRaw("
-                CASE
-                WHEN LOWER(COALESCE(quote_sort_status, '')) = 'pendiente a detracción' THEN 1
-                WHEN LOWER(COALESCE(quote_sort_status, '')) = 'pendiente autodetracción' THEN 2
-                WHEN LOWER(COALESCE(quote_sort_status, '')) IN ('pendiente a retención', 'pendiente autoretención') THEN 3
-                WHEN LOWER(COALESCE(quote_sort_status, '')) = 'pendiente pago parcial' THEN 4
-                WHEN LOWER(COALESCE(quote_sort_status, '')) LIKE '%pendiente%credito%'
-                    OR LOWER(COALESCE(quote_sort_status, '')) IN ('pagocredito', 'pendiente cuota crédito') THEN 5
-                WHEN c.estado = '1' THEN 6
-                WHEN c.estado = '2' THEN 7
-                ELSE 8
-            END
-        ");
+        $quoteIdsByNormalizedId = [];
+        $suffixTrie = [];
+        foreach ($quoteIds as $quoteId) {
+            $normalizedId = mb_strtolower($quoteId, 'UTF-8');
+            $quoteIdsByNormalizedId[$normalizedId] = $quoteId;
+            $node = &$suffixTrie;
+            for ($index = strlen($normalizedId) - 1; $index >= 0; $index--) {
+                $character = $normalizedId[$index];
+                if (!isset($node[$character])) {
+                    $node[$character] = [];
+                }
+                $node = &$node[$character];
+            }
+            $node['quote_ids'][] = $quoteId;
+            unset($node);
+        }
+
+        $statuses = [];
+        $receivables = DB::table('cuentasporcobrar')
+            ->whereNotNull('descripcion')
+            ->orderByDesc('idcuentasPorCobrar')
+            ->get(['descripcion', 'estado']);
+
+        foreach ($receivables as $receivable) {
+            $description = mb_strtolower((string) $receivable->descripcion, 'UTF-8');
+            $matchedIds = [];
+            if (str_starts_with($description, 'cotizacion:')) {
+                $exactId = substr($description, strlen('cotizacion:'));
+                if (isset($quoteIdsByNormalizedId[$exactId])) {
+                    $matchedIds[] = $quoteIdsByNormalizedId[$exactId];
+                }
+            }
+
+            $node = $suffixTrie;
+            for ($index = strlen($description) - 1; $index >= 0; $index--) {
+                $character = $description[$index];
+                if (!isset($node[$character])) {
+                    break;
+                }
+                $node = $node[$character];
+                if (isset($node['quote_ids'])) {
+                    array_push($matchedIds, ...$node['quote_ids']);
+                }
+            }
+
+            foreach (array_unique($matchedIds) as $quoteId) {
+                if (!array_key_exists($quoteId, $statuses)) {
+                    $statuses[$quoteId] = (string) ($receivable->estado ?? '');
+                }
+            }
+        }
+
+        return $statuses;
+    }
+
+    private function quotationStatusSortRank(?string $status, string $quoteState): int
+    {
+        $normalizedStatus = Str::ascii(mb_strtolower((string) $status, 'UTF-8'));
+
+        return match (true) {
+            $normalizedStatus === 'pendiente a detraccion' => 1,
+            $normalizedStatus === 'pendiente autodetraccion' => 2,
+            in_array($normalizedStatus, ['pendiente a retencion', 'pendiente autoretencion'], true) => 3,
+            $normalizedStatus === 'pendiente pago parcial' => 4,
+            str_contains($normalizedStatus, 'pendiente')
+                && str_contains($normalizedStatus, 'credito')
+                || in_array($normalizedStatus, ['pagocredito', 'pendiente cuota credito'], true) => 5,
+            $quoteState === '1' => 6,
+            $quoteState === '2' => 7,
+            default => 8,
+        };
     }
 
     private function currencySymbol(?string $currency): string
@@ -4663,7 +4726,14 @@ class CuentasPorCobrarController extends Controller
         if ($cashHeldForWithholding > 0 && (float) ($breakdown['cash_received'] ?? 0) > 0) {
             $parts[] = 'Efectivo recibido: ' . $format($breakdown['cash_received']);
         } elseif ((float) ($breakdown['cash_applied'] ?? 0) > 0) {
-            $parts[] = 'Efectivo aplicado: ' . $format($breakdown['cash_applied']);
+            if (($breakdown['payment_currency_mode'] ?? 'same') === 'other') {
+                $paymentSymbol = $this->currencySymbol((string) ($breakdown['payment_currency_symbol'] ?? ''));
+                $paymentAmount = (float) ($breakdown['cash_applied_payment_currency'] ?? 0);
+                $parts[] = 'Efectivo aplicado: '
+                    . $paymentSymbol . ' ' . number_format($paymentAmount, 2, '.', ',');
+            } else {
+                $parts[] = 'Efectivo aplicado: ' . $format($breakdown['cash_applied']);
+            }
         }
         if ((float) ($breakdown['new_credit'] ?? 0) > 0) {
             $parts[] = 'Nuevo saldo a favor: ' . $format($breakdown['new_credit']);

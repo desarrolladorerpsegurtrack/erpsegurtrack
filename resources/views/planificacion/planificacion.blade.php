@@ -23,6 +23,9 @@
                     {{ $title ?? 'Módulo Planificación' }}
                 </div>
             </div>
+            <div class="flex justify-center my-4">
+                <img src="{{ asset('images/paginapausa.png') }}" alt="Pagina Pausa" class="h-[42px] w-auto rounded-[4px] bg-white p-0.5">
+            </div>
         </div>
     </div>
 @endsection        

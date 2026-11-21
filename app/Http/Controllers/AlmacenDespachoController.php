@@ -1,0 +1,231 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Http\Controllers\Export\ExportableList;
+use App\Services\TicketsService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\View\View;
+
+class AlmacenDespachoController extends Controller
+{
+    use ExportableList;
+
+    public function __construct(private readonly TicketsService $ticketsService)
+    {
+    }
+
+    public function index(Request $request): View
+    {
+        $authData = $request->session()->get('erp_auth', []);
+        $currentUser = (string) ($authData['usuario'] ?? 'anonimo');
+        $roles = collect($authData['roles'] ?? [])
+            ->map(fn ($role) => mb_strtolower(trim((string) $role)));
+        $isAdmin = $roles->contains('admin');
+
+        $latestDispatch = DB::table('historialflujo as dispatch_history')
+            ->select('dispatch_history.ticket_idticket', DB::raw('MAX(dispatch_history.idhistorialflujo) as historial_id'))
+            ->where('dispatch_history.vista_idvista', 2)
+            ->whereIn(DB::raw('LOWER(dispatch_history.resultado)'), ['completado', 'finalizado'])
+            ->groupBy('dispatch_history.ticket_idticket');
+
+        $clientLabel = DB::table('cotizacion as c')
+            ->leftJoin('cliente as cli', 'c.cliente_idcliente', '=', 'cli.idcliente')
+            ->selectRaw("COALESCE(NULLIF(TRIM(cli.razonSocial), ''), NULLIF(TRIM(cli.nombreComercial), ''), c.cliente_idcliente, 'Sin cliente')")
+            ->whereColumn('c.nroCotizacion', 't.pedidoReferencia')
+            ->orWhereColumn('c.batch_id', 't.pedidoReferencia')
+            ->orderBy('c.nroCotizacion')
+            ->limit(1);
+
+        $query = DB::table('ticket as t')
+            ->joinSub($latestDispatch, 'latest_dispatch', function ($join) {
+                $join->on('latest_dispatch.ticket_idticket', '=', 't.idticket');
+            })
+            ->join('historialflujo as dispatch', 'dispatch.idhistorialflujo', '=', 'latest_dispatch.historial_id')
+            ->select(
+                't.idticket',
+                't.pedidoReferencia',
+                't.estado',
+                'dispatch.usuario_usuario',
+                'dispatch.fechaejecucion',
+            )
+            ->selectSub($clientLabel, 'cliente');
+
+        if (!$isAdmin) {
+            $query->where('dispatch.usuario_usuario', $currentUser);
+        }
+
+        $totalDispatches = (clone $query)->count('t.idticket');
+        $search = trim((string) $request->input('q', ''));
+        if ($search !== '') {
+            $like = '%' . $search . '%';
+            $query->where(function ($searchQuery) use ($like) {
+                $searchQuery
+                    ->where('t.idticket', 'like', $like)
+                    ->orWhere('t.pedidoReferencia', 'like', $like)
+                    ->orWhereExists(function ($clientQuery) use ($like) {
+                        $clientQuery->selectRaw('1')
+                            ->from('cotizacion as c')
+                            ->leftJoin('cliente as cli', 'c.cliente_idcliente', '=', 'cli.idcliente')
+                            ->where(function ($referenceQuery) {
+                                $referenceQuery
+                                    ->whereColumn('c.nroCotizacion', 't.pedidoReferencia')
+                                    ->orWhereColumn('c.batch_id', 't.pedidoReferencia');
+                            })
+                            ->where(function ($nameQuery) use ($like) {
+                                $nameQuery
+                                    ->where('cli.razonSocial', 'like', $like)
+                                    ->orWhere('cli.nombreComercial', 'like', $like);
+                            });
+                    });
+            });
+        }
+
+        $statusFilter = trim((string) $request->input('estado', ''));
+        if ($statusFilter !== '') {
+            $query->where('t.estado', $statusFilter);
+        }
+
+        $items = $query
+            ->orderByDesc('dispatch.fechaejecucion')
+            ->orderByDesc('t.idticket')
+            ->paginate($this->resolvePerPage($request))
+            ->withQueryString();
+
+        $items->through(function ($row) {
+            $ticketId = (int) $row->idticket;
+            $detailUrl = e(route('modules.almacen.despacho.detail', ['ticketId' => $ticketId]));
+            $row->ticket_link = '<button type="button" class="font-medium text-slate-700 hover:text-primary hover:underline" data-dispatch-detail data-url="' .
+                $detailUrl . '">#' . e((string) $ticketId) . '</button>';
+            $row->action_link = '<button type="button" data-dispatch-detail data-url="' . $detailUrl .
+                '" aria-label="Ver detalle de la gestión ' . e((string) $ticketId) .
+                '" style="display:inline-flex;align-items:center;gap:6px;background-color: #B41B29; color: #fff ;border-radius:6px;padding:6px 12px;font-weight:600;cursor:pointer;">Ver</button>';
+
+            $status = trim((string) ($row->estado ?? '')) ?: 'Sin estado';
+            $statusColors = match (mb_strtolower($status)) {
+                'pendiente' => ['bg' => '#fef3c7', 'text' => '#b45309'],
+                'en proceso' => ['bg' => '#cffafe', 'text' => '#0e7490'],
+                'resuelto' => ['bg' => '#dcfce7', 'text' => '#15803d'],
+                default => ['bg' => '#f9fafb', 'text' => '#6b7280'],
+            };
+            $row->estado_badge = '<div class="flex justify-center"><span class="inline-flex items-center rounded-md border px-2.5 py-1.5 text-xs font-semibold" style="background-color:' .
+                $statusColors['bg'] . ';color:' . $statusColors['text'] . ';">' .
+                e($status) . '</span></div>';
+
+            return $row;
+        });
+
+        return view('almacen.despacho.index', [
+            'title' => 'Almacén: Despacho',
+            'singularTitle' => 'Despacho',
+            'items' => $items,
+            'columns' => [
+                ['key' => 'ticket_link', 'label' => 'ID Ticket', 'type' => 'custom'],
+                ['key' => 'pedidoReferencia', 'label' => 'Pedido', 'type' => 'text'],
+                ['key' => 'cliente', 'label' => 'Cliente', 'type' => 'text', 'wrap' => true],
+                ['key' => 'estado_badge', 'label' => 'Estado', 'type' => 'custom'],
+                ['key' => 'fechaejecucion', 'label' => 'Fecha de despacho', 'type' => 'date'],
+                ['key' => 'action_link', 'label' => 'Acción', 'type' => 'custom'],
+            ],
+            'identifierKey' => 'idticket',
+            'showActionsColumn' => false,
+            'tableWrapperClass' => 'almacen-despacho-table',
+            'resultsLabel' => 'Despachos',
+            'stats' => [
+                ['label' => 'Tickets atendidos en Vista 2', 'value' => number_format($totalDispatches, 0, ',', '.')],
+            ],
+            'filters' => [
+                [
+                    'name' => 'estado',
+                    'label' => 'Estado',
+                    'type' => 'select',
+                    'options' => [
+                        ['value' => 'Pendiente', 'label' => 'Pendiente'],
+                        ['value' => 'En proceso', 'label' => 'En proceso'],
+                        ['value' => 'Resuelto', 'label' => 'Resuelto'],
+                    ],
+                    'placeholder' => 'Todos los estados',
+                ],
+            ],
+        ]);
+    }
+
+    public function detail(Request $request, int $ticketId): JsonResponse
+    {
+        $authData = $request->session()->get('erp_auth', []);
+        $currentUser = (string) ($authData['usuario'] ?? 'anonimo');
+        $roles = collect($authData['roles'] ?? [])
+            ->map(fn ($role) => mb_strtolower(trim((string) $role)));
+        $isAdmin = $roles->contains('admin');
+
+        $dispatchQuery = DB::table('historialflujo')
+            ->where('ticket_idticket', $ticketId)
+            ->where('vista_idvista', 2)
+            ->whereIn(DB::raw('LOWER(resultado)'), ['completado', 'finalizado']);
+
+        if (!$isAdmin) {
+            $dispatchQuery->where('usuario_usuario', $currentUser);
+        }
+
+        $dispatch = $dispatchQuery->orderByDesc('idhistorialflujo')->first();
+        $ticket = DB::table('ticket')->where('idticket', $ticketId)->first();
+        if (!$dispatch || !$ticket) {
+            abort(404);
+        }
+
+        $extraData = $this->ticketsService->buildShowExtraData($ticket, 2, $ticketId);
+        $tempData = $extraData['tempData'] ?? [];
+        $componentAssignments = $extraData['componentAssignments'] ?? [
+            'sensors' => [],
+            'accessories' => [],
+        ];
+        $equipment = [];
+
+        foreach ($extraData['equipamiento'] ?? [] as $item) {
+            $detailId = (string) $item->iddetalleCotizacion;
+            for ($unitIndex = 0; $unitIndex < (int) $item->cantidad; $unitIndex++) {
+                $equipmentKey = $detailId . '_' . $unitIndex;
+                $componentsForUnit = function (string $category) use ($componentAssignments, $equipmentKey): array {
+                    return collect($componentAssignments[$category] ?? [])
+                        ->filter(fn ($component) => (string) $component['equipmentDetailId'] . '_' . (int) $component['equipmentIndex'] === $equipmentKey)
+                        ->map(fn ($component) => [
+                            'product' => (string) ($component['producto'] ?? ''),
+                            'imei' => trim((string) ($component['selectedImei'] ?? '')),
+                        ])
+                        ->values()
+                        ->all();
+                };
+
+                $equipment[] = [
+                    'product' => (string) ($item->producto ?? ''),
+                    'vehicle' => trim((string) ($tempData['placas'][$detailId][$unitIndex] ?? '')),
+                    'imei' => trim((string) ($tempData['imeis'][$detailId][$unitIndex] ?? '')),
+                    'sensors' => $componentsForUnit('sensors'),
+                    'accessories' => $componentsForUnit('accessories'),
+                ];
+            }
+        }
+
+        $quotation = collect($extraData['cotizaciones'] ?? [])->first();
+        $client = trim((string) (
+            $quotation->razonSocial
+            ?? $quotation->nombreComercial
+            ?? $quotation->cliente_label
+            ?? ''
+        ));
+
+        return response()->json([
+            'ticket' => [
+                'id' => (int) $ticket->idticket,
+                'reference' => (string) ($ticket->pedidoReferencia ?? ''),
+                'client' => $client !== '' ? $client : 'Sin cliente',
+                'status' => (string) ($ticket->estado ?? 'Pendiente'),
+                'warehouseUser' => (string) $dispatch->usuario_usuario,
+                'dispatchedAt' => (string) ($dispatch->fechaejecucion ?? ''),
+            ],
+            'equipment' => $equipment,
+        ]);
+    }
+}

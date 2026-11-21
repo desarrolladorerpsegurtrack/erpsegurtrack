@@ -12,6 +12,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -574,6 +575,15 @@ class VehiculosController extends Controller
             ->get();
         $componentesVehiculo = app(VehicleComponentService::class)->forVehicle($placa);
         $clienteCambioBloqueado = $this->getOwnershipChangeBlockReason($placa);
+        $authData = $request->session()->get('erp_auth', []);
+        $userRoles = collect($authData['roles'] ?? [])
+            ->map(fn ($role) => mb_strtolower(trim((string) $role)))
+            ->filter();
+        $vehiclePermissions = collect($authData['permissions']['vehiculos'] ?? [])
+            ->map(fn ($value) => \App\Support\ErpPermission::normalizeAction((string) $value))
+            ->filter()
+            ->unique();
+        $isAdmin = $userRoles->contains('admin');
 
         return view('vehiculo.vehiculos-form', [
             'title' => 'Editar Vehículo',
@@ -683,10 +693,168 @@ class VehiculosController extends Controller
                     'data' => [
                         'componentesVehiculo' => $componentesVehiculo,
                         'componentesTitle' => 'Accesorios y sensores del vehículo',
+                        'vehicleComponentsView' => true,
+                        'vehiclePlate' => $record->placa,
+                        'availableComponentsUrl' => route('modules.vehiculos.componentes.index', $record->placa),
+                        'storeComponentUrl' => route('modules.vehiculos.componentes.store', $record->placa),
+                        'deactivateComponentUrl' => route('modules.vehiculos.componentes.update', $record->placa),
+                        'canAddVehicleComponent' => $isAdmin || $vehiclePermissions->contains('crear'),
+                        'canDeactivateVehicleComponent' => $isAdmin || $vehiclePermissions->contains('editar'),
                     ],
                 ],
             ],
         ] + $this->prepareLockViewData(self::LOCK_RESOURCE, $record->placa));
+    }
+
+    public function availableComponents(string $placa): JsonResponse
+    {
+        abort_unless(DB::table('vehiculo')->where('placa', $placa)->exists(), 404);
+
+        $components = app(VehicleComponentService::class)->availableForAssignment()
+            ->map(fn ($component) => [
+                'imei' => $component->imei,
+                'label' => $component->categoria . ' - ' . ($component->producto ?: 'Sin nombre') . ' - ' . $component->imei,
+            ])
+            ->values();
+
+        return response()->json($components);
+    }
+
+    public function storeComponent(Request $request, string $placa): JsonResponse
+    {
+        abort_unless(DB::table('vehiculo')->where('placa', $placa)->exists(), 404);
+        if ($response = $this->componentLockConflict($request, $placa)) {
+            return $response;
+        }
+
+        $validated = $request->validate([
+            'imei' => ['required', 'string', 'max:30'],
+            'fechaInstalacion' => ['required', 'date_format:Y-m-d'],
+        ]);
+        $imei = trim($validated['imei']);
+
+        $deviceAction = DB::transaction(function () use ($placa, $imei, $validated) {
+            $component = DB::table('elementoalmacen as ea')
+                ->join('almacen as a', 'a.idalmacen', '=', 'ea.dispositivo_iddispositivo')
+                ->join('tipoelemento as te', 'te.idtipoElemento', '=', 'a.tipoElemento_idtipoElemento')
+                ->leftJoin('modelo as mo', 'mo.idmodelo', '=', 'a.modelo_idmodelo')
+                ->leftJoin('marca as ma', 'ma.idmarca', '=', 'mo.marca_idmarca')
+                ->where('ea.imei', $imei)
+                ->whereIn('ea.estado', [1, 2])
+                ->where(function ($query) {
+                    $query->whereRaw('LOWER(te.nombre) like ?', ['%sensor%'])
+                        ->orWhereRaw('LOWER(te.nombre) like ?', ['%accesorio%']);
+                })
+                ->select([
+                    'ea.estado as estado_almacen',
+                    'ma.nombreMarca as marcaDispositivo',
+                    'mo.nombreModelo as modeloDispositivo',
+                ])
+                ->lockForUpdate()
+                ->first();
+
+            if (!$component) {
+                throw ValidationException::withMessages([
+                    'imei' => 'El IMEI ya no está disponible en almacén o no corresponde a un accesorio o sensor.',
+                ]);
+            }
+
+            $current = DB::table('dispositivocliente')
+                ->where('iddispositivoCliente', $imei)
+                ->lockForUpdate()
+                ->first();
+
+            if ($current && (string) $current->estado !== '0') {
+                throw ValidationException::withMessages([
+                    'imei' => 'El IMEI ya está asignado a un dispositivo cliente activo.',
+                ]);
+            }
+
+            $fechaInstalacion = Carbon::createFromFormat('Y-m-d', $validated['fechaInstalacion'])
+                ->setTime((int) now()->format('H'), (int) now()->format('i'), (int) now()->format('s'))
+                ->format('Y-m-d H:i:s');
+            $deviceData = [
+                'vehiculo_placa' => $placa,
+                'marcaDispositivo' => $component->marcaDispositivo,
+                'modeloDispositivo' => $component->modeloDispositivo,
+                'fechaInstalacion' => $fechaInstalacion,
+                'fechaBaja' => null,
+                'estado' => '1',
+            ];
+
+            if ($current) {
+                DB::table('dispositivocliente')
+                    ->where('iddispositivoCliente', $imei)
+                    ->update($deviceData);
+            } else {
+                DB::table('dispositivocliente')->insert([
+                    'iddispositivoCliente' => $imei,
+                    ...$deviceData,
+                ]);
+            }
+
+            $assignedState = (int) $component->estado_almacen === 1 ? 6 : 3;
+            DB::table('elementoalmacen')->where('imei', $imei)->update(['estado' => $assignedState]);
+
+            return $current ? 'updated' : 'created';
+        });
+
+        $this->publishResourceEvent('dispositivo_cliente', $imei, $deviceAction);
+        $this->publishResourceEvent('almacen.elemento_almacen', $imei, 'updated');
+        $this->publishResourceEvent(self::LOCK_RESOURCE, $placa, 'updated', ['component_imei' => $imei]);
+
+        return response()->json(['message' => 'Accesorio o sensor agregado correctamente.']);
+    }
+
+    public function deactivateComponent(Request $request, string $placa): JsonResponse
+    {
+        abort_unless(DB::table('vehiculo')->where('placa', $placa)->exists(), 404);
+        if ($response = $this->componentLockConflict($request, $placa)) {
+            return $response;
+        }
+
+        $validated = $request->validate([
+            'imei' => ['required', 'string', 'max:30'],
+        ]);
+        $imei = trim($validated['imei']);
+
+        DB::transaction(function () use ($placa, $imei) {
+            $component = DB::table('dispositivocliente as dc')
+                ->join('elementoalmacen as ea', 'ea.imei', '=', 'dc.iddispositivoCliente')
+                ->join('almacen as a', 'a.idalmacen', '=', 'ea.dispositivo_iddispositivo')
+                ->join('tipoelemento as te', 'te.idtipoElemento', '=', 'a.tipoElemento_idtipoElemento')
+                ->where('dc.iddispositivoCliente', $imei)
+                ->where('dc.vehiculo_placa', $placa)
+                ->where('dc.estado', '1')
+                ->where(function ($query) {
+                    $query->whereRaw('LOWER(te.nombre) like ?', ['%sensor%'])
+                        ->orWhereRaw('LOWER(te.nombre) like ?', ['%accesorio%']);
+                })
+                ->select('dc.iddispositivoCliente')
+                ->lockForUpdate()
+                ->first();
+
+            if (!$component) {
+                throw ValidationException::withMessages([
+                    'imei' => 'El accesorio o sensor ya no está activo en este vehículo.',
+                ]);
+            }
+
+            DB::table('dispositivocliente')
+                ->where('iddispositivoCliente', $imei)
+                ->where('vehiculo_placa', $placa)
+                ->where('estado', '1')
+                ->update([
+                    'estado' => '0',
+                    'fechaBaja' => now()->format('Y-m-d H:i:s'),
+                ]);
+
+        });
+
+        $this->publishResourceEvent('dispositivo_cliente', $imei, 'updated');
+        $this->publishResourceEvent(self::LOCK_RESOURCE, $placa, 'updated', ['component_imei' => $imei]);
+
+        return response()->json(['message' => 'Accesorio o sensor desactivado correctamente.']);
     }
 
     public function update(Request $request, string $placa): RedirectResponse
@@ -1007,5 +1175,19 @@ class VehiculosController extends Controller
         return DB::table('tipovehiculo')
             ->orderBy('nombre')
             ->get();
+    }
+
+    private function componentLockConflict(Request $request, string $placa): ?JsonResponse
+    {
+        $lockInfo = ResourceLock::status(self::LOCK_RESOURCE, $placa);
+        $currentUser = $request->session()->get('erp_auth.usuario', 'anonimo');
+
+        if ($lockInfo && $lockInfo['usuario'] !== $currentUser) {
+            return response()->json([
+                'message' => "El vehículo está siendo editado por {$lockInfo['usuario']} y no puede modificarse hasta que se libere.",
+            ], 409);
+        }
+
+        return null;
     }
 }

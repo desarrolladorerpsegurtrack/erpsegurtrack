@@ -102,6 +102,9 @@
                         onclick="this.parentElement.classList.add('hidden');">&times;</button>
                 </div>
                 <div id="tab-cotizaciones" class="tab-panel {{ request('tab') === 'servicios' ? 'hidden' : '' }}">
+                    @if($activeTab === 'cotizaciones')
+                    @fragment('cxc-active-stats')
+                    @endif
                     <div id="quote-stats" class="erp-section-stats {{ $activeTab === 'cotizaciones' && $quotationDataLoaded ? '' : 'hidden' }}">
                         @foreach($quoteStats ?? [] as $stat)
                             <div class="erp-section-stat">
@@ -110,6 +113,9 @@
                             </div>
                         @endforeach
                     </div>
+                    @if($activeTab === 'cotizaciones')
+                    @endfragment
+                    @endif
                     <div class="erp-toolbar">
                         <span class="erp-subtitle">Cotizaciones en estado <strong id="quote-subtitle-status">Aprobado(SP) -
                                 Pendiente</strong></span>
@@ -200,11 +206,31 @@
                         </div>
                     </form>
 
-                    <div id="quote-results" style="min-height:360px">
-                        @if($activeTab !== 'cotizaciones')
-                            <div class="erp-empty-state" aria-live="polite" hidden></div>
-                        @elseif(!$quotationDataLoaded)
-                            <div class="erp-empty-state" aria-live="polite">Cargando cotizaciones...</div>
+                    @if($activeTab === 'cotizaciones')
+                    @fragment('cxc-active-results')
+                    @endif
+                    <div id="quote-results">
+                        @if(!$quotationDataLoaded)
+                            <div class="erp-table-wrap" role="status" aria-label="Cargando cotizaciones" aria-busy="true">
+                                <table class="erp-table erp-quotations-table">
+                                    <thead>
+                                        <tr>
+                                            @foreach(['', 'N° Cotiz', 'Cliente', 'Monto', 'Vigencia de oferta', 'Formato de pago', 'Fecha Emision', 'Grupo', 'Servicio', 'Estado', 'Acción'] as $heading)
+                                                <th>{{ $heading }}</th>
+                                            @endforeach
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @for($row = 0; $row < 8; $row++)
+                                            <tr>
+                                                @foreach(range(1, 11) as $column)
+                                                    <td><span class="erp-initial-skeleton-bar" style="width:{{ $column % 3 === 0 ? '86%' : ($column % 2 === 0 ? '54%' : '72%') }}"></span></td>
+                                                @endforeach
+                                            </tr>
+                                        @endfor
+                                    </tbody>
+                                </table>
+                            </div>
                         @elseif($cotizacionesPendientes->isEmpty())
                             <div class="erp-empty-state">
                                 No se encontraron cotizaciones.
@@ -426,9 +452,15 @@
                             </div>
                         @endif
                     </div>
+                    @if($activeTab === 'cotizaciones')
+                    @endfragment
+                    @endif
                 </div>
 
                 <div id="tab-servicios" class="tab-panel {{ request('tab') === 'servicios' ? '' : 'hidden' }}">
+                    @if($activeTab === 'servicios')
+                    @fragment('cxc-active-stats')
+                    @endif
                     <div id="service-stats" class="erp-section-stats {{ $activeTab === 'servicios' && $serviceDataLoaded ? '' : 'hidden' }}">
                         @foreach($serviceStats ?? [] as $stat)
                             <div class="erp-section-stat">
@@ -437,6 +469,9 @@
                             </div>
                         @endforeach
                     </div>
+                    @if($activeTab === 'servicios')
+                    @endfragment
+                    @endif
                     <div class="erp-toolbar">
                         <div class="flex min-w-0 items-center gap-4">
                             <span id="service-subtitle" class="erp-subtitle font-semibold">Servicios por vencer y
@@ -564,11 +599,31 @@
                         </div>
                     </form>
 
+                    @if($activeTab === 'servicios')
+                    @fragment('cxc-active-results')
+                    @endif
                     <div id="service-results">
                         @if(!$serviceDataLoaded)
-                            <div class="erp-empty-state" aria-live="polite" hidden></div>
-                        @elseif($activeTab !== 'servicios')
-                            <div class="erp-empty-state" aria-live="polite" hidden></div>
+                            <div class="erp-table-wrap erp-staircase-wrap" role="status" aria-label="Cargando servicios" aria-busy="true">
+                                <table class="erp-table erp-staircase-table">
+                                    <thead>
+                                        <tr>
+                                            @foreach(['', 'RUC', 'Cliente', 'N° UNID', 'N° SERV', 'Fecha Registro', 'Fecha Límite', 'Mes', 'Documento', 'Estado', 'Días Serv', 'Monto', 'Acción'] as $heading)
+                                                <th>{{ $heading }}</th>
+                                            @endforeach
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @for($row = 0; $row < 8; $row++)
+                                            <tr>
+                                                @foreach(range(1, 13) as $column)
+                                                    <td><span class="erp-initial-skeleton-bar" style="width:{{ $column % 3 === 0 ? '86%' : ($column % 2 === 0 ? '54%' : '72%') }}"></span></td>
+                                                @endforeach
+                                            </tr>
+                                        @endfor
+                                    </tbody>
+                                </table>
+                            </div>
                         @elseif($serviciosPorVencerGrouped->count() === 0)
                             <div class="erp-empty-state">
                                 No se encontraron servicios por vencer.
@@ -710,46 +765,48 @@
                                                 </td>
                                                 <td class="text-center py-1 px-1">
                                                     <div class="stair-action-group">
-                                                        <button type="button"
-                                                            class="btn-manage-client inline-flex items-center justify-center rounded-md border px-2 py-1 text-[11px] font-bold transition duration-200 text-white"
-                                                            @if($isWithholdingPendingGroup)
-                                                                style="background-color: #b41B29;width:76px;white-space:normal;line-height:1.1;text-align:center;"
-                                                            @else style="background-color: #b41B29;" @endif
-                                                            data-service-ids="{{ $paymentServiceIdsStr }}"
-                                                            data-client-id="{{ $clientId }}"
-                                                            data-client-retention="{{ !empty($clientGroup['es_retencion']) ? '1' : '0' }}"
-                                                            data-client-name="{{ $clientGroup['cliente_nombre'] }}"
-                                                            data-amount="{{ $clientGroup['monto_factura'] ?? $clientGroup['monto_total'] }}"
-                                                            data-withholding-gross="{{ $clientGroup['monto_servicios'] ?? $clientGroup['monto_total'] }}"
-                                                            data-payment-amount="{{ $isWithholdingPendingGroup || mb_strtolower(trim((string) ($clientGroup['cxc_estado'] ?? '')), 'UTF-8') === 'pendiente pago parcial' ? ($clientGroup['monto_saldo'] ?? 0) : ($clientGroup['monto_factura'] ?? $clientGroup['monto_saldo']) }}"
-                                                            data-paid-amount="{{ in_array(($clientGroup['cxc_estado'] ?? ''), ['Cancelado Detracción', 'Pendiente Autodetracción', 'Pendiente Autoretención', 'Pendiente a Detracción', 'Pendiente a Retención'], true) ? ($clientGroup['monto_pagado_periodo'] ?? 0) : (preg_match('/^pendiente a cr[eé]dito/i', trim((string) ($clientGroup['cxc_estado'] ?? ''))) === 1 ? ($clientGroup['monto_pagado'] ?? 0) : max(0, (float) ($clientGroup['monto_servicios'] ?? 0) - (float) ($clientGroup['monto_saldo'] ?? 0))) }}"
-                                                            data-amount-display="{{ $clientGroup['monto_total_display'] }}"
-                                                            data-tipo-cobro-id="{{ $clientGroup['tipo_cobro_id'] ?? '' }}"
-                                                            data-moneda-id="{{ $clientGroup['moneda_idmoneda'] ?? 1 }}"
-                                                            data-currency-symbol="{{ $clientGroup['moneda_simbolo'] ?? '$' }}"
-                                                            data-cxc-id="{{ $clientGroup['cxc_id'] ?? '' }}"
-                                                            data-cxc-ids="{{ implode(',', $clientGroup['cxc_ids'] ?? []) }}"
-                                                            data-payment-detail-cxc-ids="{{ implode(',', $clientGroup['payment_detail_cxc_ids'] ?? []) }}"
-                                                            data-cxc-estado="{{ $clientGroup['cxc_estado'] ?? 'PENDIENTE' }}"
-                                                            data-advance-months="{{ $clientGroup['adelanto_meses'] ?? 0 }}"
-                                                            data-credit-installment="0"
-                                                            data-credit-installment-date=""
-                                                            data-period-end="{{ $clientGroup['fecha_fin_siguiente_iso'] ?? '' }}"
-                                                            data-next-period-end="{{ $clientGroup['fecha_fin_siguiente_iso'] ?? '' }}"
-                                                            data-doc-ref="{{ $clientGroup['cxc_doc'] ?? '' }}"
-                                                            data-credit-target-cxc-id="{{ $clientGroup['credit_target_cxc_id'] ?? '' }}"
-                                                            data-credit-target-amount="{{ $clientGroup['credit_target_amount'] ?? '' }}"
-                                                            data-credit-target-number="{{ $clientGroup['credit_target_number'] ?? '' }}"
-                                                            data-credit-target-date="{{ $clientGroup['credit_target_date'] ?? '' }}"
-                                                            data-credit-plan="{{ !empty($clientGroup['credit_plan_installments']) ? '1' : '0' }}"
-                                                            data-credit-plan-installments="{{ json_encode($clientGroup['credit_plan_installments'] ?? []) }}">
-                                                            @if($isWithholdingPendingGroup)
-                                                                <span>Registrar<br>depósito</span>
-                                                            @else
-                                                                {{ $isCanceladoGroup ? 'Ver' : 'Gestionar' }}
-                                                            @endif
-                                                        </button>
-                                                        @if($isCanceladoGroup && !empty($clientGroup['cxc_id']) && !empty($clientGroup['puede_revertir']))
+                                                        @if($canCreateCxc || ($isCanceladoGroup && !$isWithholdingPendingGroup))
+                                                            <button type="button"
+                                                                class="btn-manage-client inline-flex items-center justify-center rounded-md border px-2 py-1 text-[11px] font-bold transition duration-200 text-white"
+                                                                @if($isWithholdingPendingGroup)
+                                                                    style="background-color: #b41B29;width:76px;white-space:normal;line-height:1.1;text-align:center;"
+                                                                @else style="background-color: #b41B29;" @endif
+                                                                data-service-ids="{{ $paymentServiceIdsStr }}"
+                                                                data-client-id="{{ $clientId }}"
+                                                                data-client-retention="{{ !empty($clientGroup['es_retencion']) ? '1' : '0' }}"
+                                                                data-client-name="{{ $clientGroup['cliente_nombre'] }}"
+                                                                data-amount="{{ $clientGroup['monto_factura'] ?? $clientGroup['monto_total'] }}"
+                                                                data-withholding-gross="{{ $clientGroup['monto_servicios'] ?? $clientGroup['monto_total'] }}"
+                                                                data-payment-amount="{{ $isWithholdingPendingGroup || mb_strtolower(trim((string) ($clientGroup['cxc_estado'] ?? '')), 'UTF-8') === 'pendiente pago parcial' ? ($clientGroup['monto_saldo'] ?? 0) : ($clientGroup['monto_factura'] ?? $clientGroup['monto_saldo']) }}"
+                                                                data-paid-amount="{{ in_array(($clientGroup['cxc_estado'] ?? ''), ['Cancelado Detracción', 'Pendiente Autodetracción', 'Pendiente Autoretención', 'Pendiente a Detracción', 'Pendiente a Retención'], true) ? ($clientGroup['monto_pagado_periodo'] ?? 0) : (preg_match('/^pendiente a cr[eé]dito/i', trim((string) ($clientGroup['cxc_estado'] ?? ''))) === 1 ? ($clientGroup['monto_pagado'] ?? 0) : max(0, (float) ($clientGroup['monto_servicios'] ?? 0) - (float) ($clientGroup['monto_saldo'] ?? 0))) }}"
+                                                                data-amount-display="{{ $clientGroup['monto_total_display'] }}"
+                                                                data-tipo-cobro-id="{{ $clientGroup['tipo_cobro_id'] ?? '' }}"
+                                                                data-moneda-id="{{ $clientGroup['moneda_idmoneda'] ?? 1 }}"
+                                                                data-currency-symbol="{{ $clientGroup['moneda_simbolo'] ?? '$' }}"
+                                                                data-cxc-id="{{ $clientGroup['cxc_id'] ?? '' }}"
+                                                                data-cxc-ids="{{ implode(',', $clientGroup['cxc_ids'] ?? []) }}"
+                                                                data-payment-detail-cxc-ids="{{ implode(',', $clientGroup['payment_detail_cxc_ids'] ?? []) }}"
+                                                                data-cxc-estado="{{ $clientGroup['cxc_estado'] ?? 'PENDIENTE' }}"
+                                                                data-advance-months="{{ $clientGroup['adelanto_meses'] ?? 0 }}"
+                                                                data-credit-installment="0"
+                                                                data-credit-installment-date=""
+                                                                data-period-end="{{ $clientGroup['fecha_fin_siguiente_iso'] ?? '' }}"
+                                                                data-next-period-end="{{ $clientGroup['fecha_fin_siguiente_iso'] ?? '' }}"
+                                                                data-doc-ref="{{ $clientGroup['cxc_doc'] ?? '' }}"
+                                                                data-credit-target-cxc-id="{{ $clientGroup['credit_target_cxc_id'] ?? '' }}"
+                                                                data-credit-target-amount="{{ $clientGroup['credit_target_amount'] ?? '' }}"
+                                                                data-credit-target-number="{{ $clientGroup['credit_target_number'] ?? '' }}"
+                                                                data-credit-target-date="{{ $clientGroup['credit_target_date'] ?? '' }}"
+                                                                data-credit-plan="{{ !empty($clientGroup['credit_plan_installments']) ? '1' : '0' }}"
+                                                                data-credit-plan-installments="{{ json_encode($clientGroup['credit_plan_installments'] ?? []) }}">
+                                                                @if($isWithholdingPendingGroup)
+                                                                    <span>Registrar<br>depósito</span>
+                                                                @else
+                                                                    {{ $isCanceladoGroup ? 'Ver' : 'Gestionar' }}
+                                                                @endif
+                                                            </button>
+                                                        @endif
+                                                        @if($canEditCxc && $isCanceladoGroup && !empty($clientGroup['cxc_id']) && !empty($clientGroup['puede_revertir']))
                                                             <button type="button"
                                                                 class="btn-revert-payment inline-flex items-center justify-center rounded-md border border-amber-500 px-2 py-1 text-[11px] font-bold text-amber-700 transition duration-200 hover:bg-amber-50"
                                                                 data-revert-url="{{ route('modules.cuentasporcobrar.revertir-pago', ['id' => $clientGroup['cxc_id']]) }}"
@@ -789,16 +846,20 @@
                                                                 Tipos de Servicios de {{ $clientGroup['cliente_nombre'] }}
                                                             </span>
                                                             <div class="flex flex-wrap items-center gap-2">
-                                                                <button type="button"
-                                                                    class="btn-manage-selected-vehicles erp-btn-primary px-2 py-1 text-[10px] disabled:cursor-not-allowed disabled:opacity-50"
-                                                                    data-client-id="{{ $groupId }}" disabled>
-                                                                    Gestionar seleccionados (0)
-                                                                </button>
-                                                                <button type="button"
-                                                                    class="btn-annul-selected-vehicles erp-btn-secondary px-2 py-1 text-[10px] disabled:cursor-not-allowed disabled:opacity-50 hidden"
-                                                                    data-client-id="{{ $groupId }}" style="display:none" disabled>
-                                                                    Anular seleccionados (0)
-                                                                </button>
+                                                                @if($canCreateCxc)
+                                                                    <button type="button"
+                                                                        class="btn-manage-selected-vehicles erp-btn-primary px-2 py-1 text-[10px] disabled:cursor-not-allowed disabled:opacity-50"
+                                                                        data-client-id="{{ $groupId }}" disabled>
+                                                                        Gestionar seleccionados (0)
+                                                                    </button>
+                                                                @endif
+                                                                @if($canEditCxc)
+                                                                    <button type="button"
+                                                                        class="btn-annul-selected-vehicles erp-btn-secondary px-2 py-1 text-[10px] disabled:cursor-not-allowed disabled:opacity-50 hidden"
+                                                                        data-client-id="{{ $groupId }}" style="display:none" disabled>
+                                                                        Anular seleccionados (0)
+                                                                    </button>
+                                                                @endif
                                                                 @if($canEditServicePrice)
                                                                     <button type="button"
                                                                         class="btn-edit-selected-service-price px-2 py-1 text-[10px] erp-btn-primary disabled:cursor-not-allowed disabled:opacity-50 hidden" style="background-color: #ffeead; color: #92400e;"
@@ -861,6 +922,7 @@
                                                                         </td>
                                                                         <td class="py-2.5 px-3 text-center">
                                                                             <div class="stair-service-action">
+                                                                                @if($canCreateCxc || ($isTypeCancelled && !$isTypeWithholdingPending))
                                                                                 <button type="button"
                                                                                     class="btn-pay-service-type erp-btn-primary py-1 px-3 text-[11px]"
                                                                                     data-service-ids="{{ $serviceIdsStr }}"
@@ -899,6 +961,7 @@
                                                                                         Gestionar
                                                                                     @endif
                                                                                 </button>
+                                                                                @endif
                                                                                 @unless($isCreditInstallmentType)
                                                                                 <button type="button"
                                                                                     class="stair-toggle-btn stair-toggle-service p-1 text-slate-500 hover:text-slate-800 rounded transition-transform"
@@ -1055,6 +1118,7 @@
                                                                                                                 aria-hidden="true"></i>
                                                                                                         </button>
                                                                                                     @endif
+                                                                                                    @if($canCreateCxc || in_array((string) ($veh['cxc_estado'] ?? ''), ['3', 'CANCELADO'], true))
                                                                                                     <button type="button"
                                                                                                         class="btn-pay-vehicle erp-btn-primary py-0.5 px-2 text-[11px]"
                                                                                                         data-service-id="{{ (int) $veh['idservicioCliente'] > 0 ? $veh['idservicioCliente'] : '' }}"
@@ -1084,7 +1148,8 @@
                                                                                                         data-credit-target-date="{{ $veh['credit_target_date'] ?? '' }}">
                                                                                                         {{ in_array((string) ($veh['cxc_estado'] ?? ''), ['3', 'CANCELADO', 'Pendiente Autodetracción', 'Pendiente Autoretención', 'Pendiente a Detracción', 'Pendiente a Retención', 'Cancelado Detracción'], true) ? 'Ver' : 'Gestionar' }}
                                                                                                     </button>
-                                                                                                    @if(!empty($veh['puede_revertir']) && !empty($veh['cxc_ids'][0]))
+                                                                                                    @endif
+                                                                                                    @if($canEditCxc && !empty($veh['puede_revertir']) && !empty($veh['cxc_ids'][0]))
                                                                                                         <button type="button"
                                                                                                             class="btn-revert-payment inline-flex items-center justify-center rounded-md border border-amber-500 px-2 py-0.5 text-[10px] font-bold text-amber-700 transition duration-200 hover:bg-amber-50"
                                                                                                             data-revert-url="{{ route('modules.cuentasporcobrar.revertir-pago', ['id' => $veh['cxc_ids'][0]]) }}"
@@ -1143,6 +1208,9 @@
                             </div>
                         @endif
                     </div>
+                    @if($activeTab === 'servicios')
+                    @endfragment
+                    @endif
                 </div>
             </div>
         </div>
@@ -1732,6 +1800,28 @@
             table-layout: fixed;
             font-size: 0.95rem;
             color: #334155;
+        }
+
+        .erp-initial-skeleton-bar {
+            display: block;
+            height: 12px;
+            margin: auto;
+            border-radius: 999px;
+            background: linear-gradient(90deg, #e8ebf0 25%, #f5f6f8 50%, #e8ebf0 75%);
+            background-size: 200% 100%;
+            animation: erp-initial-skeleton-shimmer 1.2s ease-in-out infinite;
+        }
+
+        @keyframes erp-initial-skeleton-shimmer {
+            to {
+                background-position: -200% 0;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .erp-initial-skeleton-bar {
+                animation: none;
+            }
         }
 
         .erp-quotations-table {
@@ -3164,60 +3254,16 @@
 
             let cxcRequestController = null;
             let cxcRequestId = 0;
-            let cxcListLoading = false;
-            const cxcControlDisabledStates = new WeakMap();
-            const cxcPaginationLinkStates = new WeakMap();
+            let cxcRequestTab = null;
             let activeCxcTableSkeleton = null;
             let cxcQuery = new URLSearchParams(window.location.search);
             const loadedCxcTab = document.getElementById('cxc-list-wrapper')?.dataset.loadedTab;
+            const initialActiveCxcTab = new URLSearchParams(window.location.search).get('tab') === 'servicios'
+                ? 'servicios'
+                : 'cotizaciones';
             const loadedCxcTabs = new Set([
                 ...(loadedCxcTab ? [loadedCxcTab] : [])
             ]);
-            function setCxcPaginationLinkLoading(link, loading) {
-                if (loading) {
-                    if (!cxcPaginationLinkStates.has(link)) {
-                        cxcPaginationLinkStates.set(link, {
-                            pointerEvents: link.style.pointerEvents,
-                            opacity: link.style.opacity,
-                            ariaDisabled: link.getAttribute('aria-disabled'),
-                            tabIndex: link.getAttribute('tabindex'),
-                        });
-                    }
-                    link.style.pointerEvents = 'none';
-                    link.style.opacity = '0.5';
-                    link.setAttribute('aria-disabled', 'true');
-                    link.setAttribute('tabindex', '-1');
-                } else if (cxcPaginationLinkStates.has(link)) {
-                    const state = cxcPaginationLinkStates.get(link);
-                    link.style.pointerEvents = state.pointerEvents;
-                    link.style.opacity = state.opacity;
-                    if (state.ariaDisabled === null) link.removeAttribute('aria-disabled');
-                    else link.setAttribute('aria-disabled', state.ariaDisabled);
-                    if (state.tabIndex === null) link.removeAttribute('tabindex');
-                    else link.setAttribute('tabindex', state.tabIndex);
-                    cxcPaginationLinkStates.delete(link);
-                }
-            }
-            function setCxcListControlsLoading(loading) {
-                document.querySelectorAll(
-                    '#quote-filter-form input:not([type="hidden"]), #quote-filter-form select, ' +
-                    '#service-filter-form input:not([type="hidden"]), #service-filter-form select, ' +
-                    '#quote-filter-apply-btn, #quote-filter-clear-btn, #service-filter-apply-btn, #service-filter-clear-btn, ' +
-                    '[data-cxc-page-size], .tab-button'
-                ).forEach((control) => {
-                    if (loading) {
-                        if (!cxcControlDisabledStates.has(control)) {
-                            cxcControlDisabledStates.set(control, control.disabled);
-                        }
-                        control.disabled = true;
-                    } else if (cxcControlDisabledStates.has(control)) {
-                        control.disabled = cxcControlDisabledStates.get(control);
-                        cxcControlDisabledStates.delete(control);
-                    }
-                });
-                document.querySelectorAll('[data-cxc-pagination] nav a[href]')
-                    .forEach((link) => setCxcPaginationLinkLoading(link, loading));
-            }
             function setCxcTableSkeletonLoading(tab, loading) {
                 if (loading) {
                     if (activeCxcTableSkeleton) return;
@@ -3316,7 +3362,7 @@
                     overlay.className = 'erp-table-skeleton-overlay';
                     overlay.appendChild(skeleton);
                     parent.appendChild(overlay);
-                    activeCxcTableSkeleton = { table, parent, overlay, previousPosition, previousVisibility, temporaryWrapper };
+                    activeCxcTableSkeleton = { tab, table, parent, overlay, previousPosition, previousVisibility, temporaryWrapper };
                     return;
                 }
 
@@ -3392,33 +3438,45 @@
             }
 
             async function loadCxcResults(url, tab, options = {}) {
-                if (cxcListLoading) return;
-                cxcListLoading = true;
-                setCxcListControlsLoading(true);
-                setCxcTableSkeletonLoading(tab, true);
+                cxcRequestController?.abort();
+                if (activeCxcTableSkeleton && activeCxcTableSkeleton.tab !== tab) {
+                    setCxcTableSkeletonLoading(activeCxcTableSkeleton.tab, false);
+                }
                 const requestId = ++cxcRequestId;
-                cxcRequestController = new AbortController();
+                const requestController = new AbortController();
+                cxcRequestController = requestController;
+                cxcRequestTab = tab;
+                setCxcTableSkeletonLoading(tab, true);
                 const requestUrl = new URL(url, window.location.origin);
                 requestUrl.searchParams.set('tab', tab);
 
                 try {
                     const response = await fetch(requestUrl.pathname + requestUrl.search, {
                         headers: { 'X-Requested-With': 'XMLHttpRequest' },
-                        signal: cxcRequestController.signal
+                        signal: requestController.signal
                     });
                     if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
-                    const documentHtml = new DOMParser().parseFromString(await response.text(), 'text/html');
+                    const responseHtml = await response.text();
                     if (requestId !== cxcRequestId) return;
                     cxcQuery = new URLSearchParams(requestUrl.search);
                     if (tab === 'cotizaciones') refreshQuoteExportUrl();
                     if (tab === 'servicios') refreshServiceExportUrl();
 
+                    const responseTemplate = document.createElement('template');
+                    responseTemplate.innerHTML = responseHtml;
                     const resultId = tab === 'servicios' ? 'service-results' : 'quote-results';
+                    const statsId = tab === 'servicios' ? 'service-stats' : 'quote-stats';
                     const currentResults = document.getElementById(resultId);
-                    const nextResults = documentHtml.getElementById(resultId);
-                    if (!currentResults || !nextResults) throw new Error('No se encontró el bloque de resultados.');
+                    const currentStats = document.getElementById(statsId);
+                    const nextResults = responseTemplate.content.querySelector(`#${resultId}`);
+                    const nextStats = responseTemplate.content.querySelector(`#${statsId}`);
+                    if (!currentResults || !currentStats || !nextResults || !nextStats) {
+                        throw new Error('No se encontró el bloque de resultados o estadísticas.');
+                    }
                     currentResults.replaceWith(nextResults);
+                    currentStats.replaceWith(nextStats);
+                    setCxcTableSkeletonLoading(tab, false);
                     loadedCxcTabs.add(tab);
                     document.getElementById('cxc-list-wrapper')?.setAttribute('data-loaded-tab', tab);
                     if (tab === 'servicios') {
@@ -3426,27 +3484,20 @@
                         bindServiceResultPaymentActions(nextResults);
                     }
 
-                    if (tab === 'cotizaciones') {
-                        const currentStats = document.getElementById('quote-stats');
-                        const nextStats = documentHtml.getElementById('quote-stats');
-                        if (currentStats && nextStats) currentStats.replaceWith(nextStats);
-                    } else {
-                        const currentStats = document.getElementById('service-stats');
-                        const nextStats = documentHtml.getElementById('service-stats');
-                        if (currentStats && nextStats) currentStats.replaceWith(nextStats);
-                    }
-
                     const pageSize = requestUrl.searchParams.get('perPage') || '10';
                     document.querySelectorAll('[data-cxc-page-size]').forEach((select) => {
                         select.value = pageSize;
                     });
                     refreshCxcIcons();
-                    applyCotizacionFilters();
-                    applyServicioSearch();
-                    refreshServiceSelection();
-                    refreshSelectedVehiclePaymentButtons();
-                    refreshBajaBtn();
-                    refreshQuoteAnnulButton();
+                    if (tab === 'servicios') {
+                        applyServicioSearch();
+                        refreshServiceSelection();
+                        refreshSelectedVehiclePaymentButtons();
+                        refreshBajaBtn();
+                    } else {
+                        applyCotizacionFilters();
+                        refreshQuoteAnnulButton();
+                    }
                 } catch (error) {
                     if (error.name !== 'AbortError') {
                         console.error('Error actualizando Cuentas por Cobrar:', error);
@@ -3473,10 +3524,21 @@
                 } finally {
                     if (requestId === cxcRequestId) {
                         cxcRequestController = null;
-                        cxcListLoading = false;
+                        cxcRequestTab = null;
                         setCxcTableSkeletonLoading(tab, false);
-                        setCxcListControlsLoading(false);
                     }
+                }
+            }
+
+            function cancelCxcRequestForTabChange(nextTab) {
+                if (!cxcRequestController || cxcRequestTab === nextTab) return;
+
+                cxcRequestController.abort();
+                cxcRequestController = null;
+                cxcRequestTab = null;
+                cxcRequestId++;
+                if (activeCxcTableSkeleton) {
+                    setCxcTableSkeletonLoading(activeCxcTableSkeleton.tab, false);
                 }
             }
 
@@ -3555,8 +3617,6 @@
                 const activeTab = document.querySelector('.tab-button.active')?.dataset.tab || 'cotizaciones';
                 loadCxcResults(`${window.location.pathname}?${params.toString()}`, activeTab);
             });
-            refreshQuoteAnnulButton();
-
             document.addEventListener('click', function (event) {
                 const link = event.target.closest('[data-cxc-pagination] nav a[href]');
                 if (!link || link.getAttribute('href') === 'javascript:;') return;
@@ -3652,8 +3712,6 @@
                 ];
                 navigateToFilteredPage('cotizaciones', 'quotes_page', filters, options);
             }
-            refreshQuoteExportUrl();
-
             const serviceSearchInput = document.getElementById('service-filter-client');
             const serviceDocumentInput = document.getElementById('service-filter-document');
             const serviceDateInput = document.getElementById('service-filter-date');
@@ -4036,13 +4094,13 @@
                                 paymentCurrencySelect?.selectedOptions?.[0]?.dataset.symbol
                             ) || currentSymbol;
                             updateBalanceAndCreditDisplay(
-                                convertedGross,
+                                convertedCashDue,
                                 Number(paymentConvertedAmountInput?.value || 0),
                                 'payment-balance',
                                 'payment-credit-summary',
                                 paymentSymbol,
                                 convertedCashDue,
-                                Math.max(0, convertedGross - convertedCashDue)
+                                0
                             );
                             return;
                         }
@@ -4590,12 +4648,12 @@
                     if (paymentConvertedAmountInput) paymentConvertedAmountInput.required = isOther;
                     if (isOther) {
                         syncPaymentCurrencyHidden();
-                        updateConvertedPaymentAmount();
                     } else {
                         clearPaymentCurrencyConversion();
                         if (paymentAmount) paymentAmount.value = getPaymentBaseAmount().toFixed(2);
                         if (paymentBalance) paymentBalance.textContent = formatMoney(0, paymentOriginalCurrency?.textContent || 'S/');
                     }
+                    applyDeductionLogic();
                 });
             });
             paymentCurrencySelect?.addEventListener('change', function () {
@@ -5111,7 +5169,7 @@
                     return total + Number(cxc?.montoActual || 0);
                 }, 0);
                 const gross = currentVencidosState.baseAmount + selectedAmount;
-                if (gross >= 700 && !paymentDecision?.value) {
+                if (!usesOtherPaymentCurrency && gross >= 700 && !paymentDecision?.value) {
                     const paymentTotal = Number(paymentAmount?.value || 0);
                     const isTotal = document.querySelector('#service-payment-modal input[name="modo_pago"][value="total"]')?.checked;
                     const selectedNotesAmount = selectedCreditNotesAmount('payment');
@@ -5151,8 +5209,6 @@
                 submitServicePayment();
                 if (omitDefaultPeriodEnd) paymentPeriodEnd.disabled = false;
             });
-            refreshServiceSelection();
-
             // ── Teleport: mover todos los modales al <body> para evitar clipping por overflow/transform ──
             document.querySelectorAll('.erp-modal-backdrop').forEach(function (modal) {
                 document.body.appendChild(modal);
@@ -5314,8 +5370,6 @@
                     submitBajaFinalForm('no');
                 });
             }
-
-            refreshBajaBtn();
 
             // ── Interactividad de Tabla Desplegable en Escalera (Cliente -> Tipo Servicio -> Vehículos) ──
             document.addEventListener('click', function (event) {
@@ -6236,8 +6290,13 @@
                     + monthlyServiceAmount * Math.max(0, advancePeriods - 1);
                 const grossTotal = selectedAmount + invoiceAdvanceTotal;
                 const isRetencion = !!currentVencidosState.esRetencion;
-                const deductionAmount = calculateDeduction(grossTotal, isRetencion);
-                const afterDeduction = calculateNetPayable(grossTotal, isRetencion);
+                const isOtherCurrency = isFacturaTarget
+                    ? document.querySelector('input[name="factura_payment_currency_mode"]:checked')?.value === 'other'
+                    : document.querySelector('input[name="payment_currency_mode"]:checked')?.value === 'other';
+                const deductionAmount = isOtherCurrency ? 0 : calculateDeduction(grossTotal, isRetencion);
+                const afterDeduction = isOtherCurrency
+                    ? grossTotal
+                    : calculateNetPayable(grossTotal, isRetencion);
                 const symbol = currentVencidosState.currencySymbol || 'S/';
                 const useCreditCheckbox = document.getElementById(currentVencidosState.targetModal === 'pay' ? 'payment-use-credit' : 'factura-use-credit');
                 const prefix = currentVencidosState.targetModal === 'pay' ? 'payment' : 'factura';
@@ -7293,15 +7352,14 @@
                     if (currencySelect) currencySelect.required = isOther;
                     if (exchangeRateInput) exchangeRateInput.required = isOther;
                     if (foreignAmountInput) foreignAmountInput.required = isOther;
-                    if (this.value === 'other') {
-                        calcFacturaCurrencyConversion();
-                    } else {
+                    if (this.value !== 'other') {
                         if (currencySelect) currencySelect.value = '';
                         if (exchangeRateInput) exchangeRateInput.value = '';
                         if (foreignAmountInput) foreignAmountInput.value = '';
                         const convertedTotalInput = document.getElementById('factura-payment-converted-total');
                         if (convertedTotalInput) convertedTotalInput.value = '';
                     }
+                    applyDeductionLogic();
                 });
             });
 
@@ -7391,6 +7449,7 @@
                 const totalRadio = document.querySelector('input[name="factura_modo_pago"][value="total"]');
                 const partialRadio = document.querySelector('input[name="factura_modo_pago"][value="parcial"]');
                 const partialField = document.getElementById('factura-partial-payment-field');
+                const isOtherCurrency = document.querySelector('input[name="factura_payment_currency_mode"]:checked')?.value === 'other';
                 const payableAmount = facturaModal?.dataset.payableAmount;
                 const totalAmount = payableAmount !== undefined
                     ? (payableAmount === '' ? NaN : parseFloat(payableAmount))
@@ -7413,19 +7472,13 @@
                     totalEl.value = convertedTotal.toFixed(2);
                     if (convertedReceivedAmount !== null && receivedAmount > 0) {
                         const isTotalPayment = amountsMatchAtCentPrecision(receivedAmount, convertedTotal);
-                        const selectedRadio = isTotalPayment ? totalRadio : partialRadio;
-                        const modeChanged = selectedRadio && !selectedRadio.checked;
                         const amountApplied = isTotalPayment ? totalAmount : convertedReceivedAmount;
                         if (paidAmountEl) paidAmountEl.value = amountApplied.toFixed(2);
                         if (totalRadio) totalRadio.checked = isTotalPayment;
                         if (partialRadio) partialRadio.checked = !isTotalPayment;
                         partialField?.classList.toggle('hidden', isTotalPayment);
-                        if (modeChanged) {
-                            selectedRadio.dispatchEvent(new Event('change'));
-                            return;
-                        }
                         const grossAmount = parseFloat(facturaModal?.dataset.grossAmount || 0);
-                        const deduction = parseFloat(facturaModal?.dataset.deductionAmount || 0);
+                        const deduction = isOtherCurrency ? 0 : parseFloat(facturaModal?.dataset.deductionAmount || 0);
                         const baseGross = grossAmount > 0 ? grossAmount : totalAmount;
                         const paymentGross = convertDebtAmountToPaymentCurrency(
                             baseGross,
@@ -7442,7 +7495,7 @@
                             facturaCurrencySelect
                         );
                         updateBalanceAndCreditDisplay(
-                            paymentGross ?? baseGross,
+                            isOtherCurrency ? (paymentCashDue ?? totalAmount) : (paymentGross ?? baseGross),
                             receivedAmount,
                             'factura-payment-balance',
                             'factura-payment-credit-summary',
@@ -7450,22 +7503,17 @@
                                 || facturaModal?.dataset.currencySymbol
                                 || 'S/',
                             paymentCashDue ?? totalAmount,
-                            paymentGross !== null && paymentCashDue !== null
+                                !isOtherCurrency && paymentGross !== null && paymentCashDue !== null
                                 ? Math.max(0, paymentGross - paymentCashDue)
                                 : deduction
                         );
                     } else {
                         if (paidAmountEl) paidAmountEl.value = '';
-                        const modeChanged = partialRadio && !partialRadio.checked;
                         if (partialRadio) partialRadio.checked = true;
                         if (totalRadio) totalRadio.checked = false;
                         partialField?.classList.remove('hidden');
-                        if (modeChanged) {
-                            partialRadio.dispatchEvent(new Event('change'));
-                            return;
-                        }
                         const grossAmount = parseFloat(facturaModal?.dataset.grossAmount || 0);
-                        const deduction = parseFloat(facturaModal?.dataset.deductionAmount || 0);
+                        const deduction = isOtherCurrency ? 0 : parseFloat(facturaModal?.dataset.deductionAmount || 0);
                         const baseGross = grossAmount > 0 ? grossAmount : totalAmount;
                         const paymentGross = convertDebtAmountToPaymentCurrency(
                             baseGross,
@@ -7482,7 +7530,7 @@
                             facturaCurrencySelect
                         );
                         updateBalanceAndCreditDisplay(
-                            paymentGross ?? baseGross,
+                            isOtherCurrency ? (paymentCashDue ?? totalAmount) : (paymentGross ?? baseGross),
                             0,
                             'factura-payment-balance',
                             'factura-payment-credit-summary',
@@ -7490,7 +7538,7 @@
                                 || facturaModal?.dataset.currencySymbol
                                 || 'S/',
                             paymentCashDue ?? totalAmount,
-                            paymentGross !== null && paymentCashDue !== null
+                                !isOtherCurrency && paymentGross !== null && paymentCashDue !== null
                                 ? Math.max(0, paymentGross - paymentCashDue)
                                 : deduction
                         );
@@ -7498,18 +7546,21 @@
                 } else if (totalEl) {
                     totalEl.value = '';
                     if (paidAmountEl) paidAmountEl.value = '';
-                    const modeChanged = partialRadio && !partialRadio.checked;
                     if (partialRadio) partialRadio.checked = true;
                     if (totalRadio) totalRadio.checked = false;
                     partialField?.classList.remove('hidden');
-                    if (modeChanged) {
-                        partialRadio.dispatchEvent(new Event('change'));
-                        return;
-                    }
                     const grossAmount = parseFloat(facturaModal?.dataset.grossAmount || 0);
-                    const deduction = parseFloat(facturaModal?.dataset.deductionAmount || 0);
+                    const deduction = isOtherCurrency ? 0 : parseFloat(facturaModal?.dataset.deductionAmount || 0);
                     const baseGross = grossAmount > 0 ? grossAmount : totalAmount;
-                    updateBalanceAndCreditDisplay(baseGross, 0, 'factura-payment-balance', 'factura-payment-credit-summary', facturaModal?.dataset.currencySymbol || 'S/', totalAmount, deduction);
+                    updateBalanceAndCreditDisplay(
+                        isOtherCurrency ? totalAmount : baseGross,
+                        0,
+                        'factura-payment-balance',
+                        'factura-payment-credit-summary',
+                        facturaModal?.dataset.currencySymbol || 'S/',
+                        totalAmount,
+                        deduction
+                    );
                 }
             }
             document.getElementById('factura-payment-exchange-rate')?.addEventListener('input', calcFacturaCurrencyConversion);
@@ -7667,13 +7718,14 @@
                     }
 
                     if (isFacturarYCancelar) {
+                        const usesOtherPaymentCurrency = document.querySelector('input[name="factura_payment_currency_mode"]:checked')?.value === 'other';
                         const invoiceAmount = Number(
                             facturaModal?.dataset.grossAmount
                             || document.getElementById('factura-invoice-amount')?.value
                             || 0
                         );
                         const facturaDecision = document.getElementById('factura-withholding-decision');
-                        if (invoiceAmount >= 700 && !facturaDecision?.value) {
+                        if (!usesOtherPaymentCurrency && invoiceAmount >= 700 && !facturaDecision?.value) {
                             event.preventDefault();
                             const totalMode = document.querySelector('input[name="factura_modo_pago"][value="total"]')?.checked;
                             const partialAmountInput = document.getElementById('factura-partial-payment-amount');
@@ -7755,14 +7807,24 @@
                                     .filter(Boolean);
                                 throw new Error(validationMessages.join('\n') || result.message || 'No se pudo registrar la factura y el cobro.');
                             }
-                            sessionStorage.setItem('cxc-pending-success-notice', JSON.stringify({
-                                message: result.message || 'Factura y cobro registrados correctamente.',
-                                tab: 'servicios'
-                            }));
-                            const url = new URL(window.location.href);
-                            url.searchParams.set('tab', 'servicios');
-                            url.hash = '';
-                            window.location.assign(url.toString());
+                            if (facturaSubmitBtn) {
+                                facturaSubmitBtn.disabled = false;
+                                facturaSubmitBtn.textContent = isFacturarYCancelar ? 'Guardar y Cancelar' : 'Guardar Factura';
+                            }
+                            facturaSavingStatus?.classList.remove('is-visible');
+                            closeFacturaModal();
+                            const successMessage = result.message || 'Factura y cobro registrados correctamente.';
+                            showCxcNotice('success', successMessage);
+                            const serviceNotice = document.getElementById('service-inline-message');
+                            if (serviceNotice) {
+                                serviceNotice.textContent = successMessage;
+                                serviceNotice.classList.remove('hidden');
+                            }
+                            const params = new URLSearchParams(cxcQuery);
+                            params.set('tab', 'servicios');
+                            const url = `${window.location.pathname}?${params.toString()}`;
+                            window.history.replaceState(null, '', url);
+                            loadCxcResults(url, 'servicios');
                         })
                         .catch((error) => {
                             if (facturaSubmitBtn) {
@@ -8553,7 +8615,6 @@
                     button.textContent = `Editar precio seleccionados (${selectedCount})`;
                 });
             }
-            refreshSelectedVehiclePaymentButtons();
             document.addEventListener('change', function (event) {
                 if (event.target.matches('.stair-check-client, .stair-check-type, .stair-check-item')) {
                     refreshSelectedVehiclePaymentButtons();
@@ -9258,16 +9319,11 @@
                     { name: 'service_status', value: document.getElementById('service-filter-status')?.value },
                 ]);
             }
-            refreshServiceExportUrl();
-
             document.getElementById('service-filter-apply-btn')?.addEventListener('click', function () {
                 submitServiceFilters();
             });
 
             document.getElementById('service-filter-clear-btn')?.addEventListener('click', function () {
-                if (cxcListLoading) return;
-                setCxcListControlsLoading(true);
-
                 const currentMonth = new Intl.DateTimeFormat('es', { month: 'long' }).format(new Date()).toLowerCase();
                 const currentYear = String(new Date().getFullYear());
                 if (serviceSearchInput) serviceSearchInput.value = '';
@@ -9290,7 +9346,7 @@
                 }
             });
 
-            applyServicioSearch();
+            if (initialActiveCxcTab === 'servicios') applyServicioSearch();
 
             function applyCotizacionFilters() {
                 refreshQuoteAnnulButton();
@@ -9318,7 +9374,7 @@
             const applyFilterBtn = document.getElementById('quote-filter-apply-btn');
             if (applyFilterBtn) {
                 applyFilterBtn.addEventListener('click', function () {
-                    applyCotizacionFilters();
+                    if (initialActiveCxcTab === 'cotizaciones') applyCotizacionFilters();
                     submitQuoteFilters({ updateQuoteStats: true });
                 });
             }
@@ -9412,6 +9468,8 @@
                         const params = new URLSearchParams(cxcQuery);
                         params.set('tab', button.dataset.tab);
                         loadCxcResults(`${window.location.pathname}?${params.toString()}`, button.dataset.tab);
+                    } else {
+                        cancelCxcRequestForTabChange(button.dataset.tab);
                     }
                 });
             });
@@ -10862,6 +10920,7 @@
                 if (gestionSavingStatus) {
                     gestionSavingStatus.innerHTML = '<span class="erp-gestion-spinner" aria-hidden="true"></span>Guardando datos...';
                     gestionSavingStatus.classList.remove('is-visible');
+                    gestionSavingStatus.style.color = '';
                 }
                 gestionAmountManuallyEdited = false;
                 gestionBalanceSummary?.replaceChildren();
@@ -11112,10 +11171,48 @@
                     }
                     if (gestionSavingStatus) {
                         gestionSavingStatus.innerHTML = '<span class="erp-gestion-spinner" aria-hidden="true"></span>Guardando datos...';
+                        gestionSavingStatus.style.color = '';
                         gestionSavingStatus.classList.add('is-visible');
                     }
                     gestionPaymentRequestInProgress = true;
-                    HTMLFormElement.prototype.submit.call(gestionForm);
+                    fetch(gestionForm.action, {
+                        method: 'POST',
+                        headers: {
+                            Accept: 'application/json',
+                            'X-Requested-With': 'XMLHttpRequest'
+                        },
+                        body: new FormData(gestionForm)
+                    })
+                        .then(async (response) => {
+                            if (!response.headers.get('content-type')?.includes('application/json')) {
+                                throw new Error(`El servidor respondió inesperadamente (HTTP ${response.status}).`);
+                            }
+                            const result = await response.json();
+                            if (!response.ok || !result.success) {
+                                throw new Error(result.message || 'No se pudo registrar el pago de la cotización.');
+                            }
+
+                            gestionPaymentRequestInProgress = false;
+                            closeGestionModal();
+                            showCxcNotice('success', result.message);
+
+                            const params = new URLSearchParams(cxcQuery);
+                            params.set('tab', 'cotizaciones');
+                            params.delete('services_page');
+                            loadCxcResults(`${window.location.pathname}?${params.toString()}`, 'cotizaciones');
+                        })
+                        .catch((error) => {
+                            console.error('Error registrando pago de cotización:', error);
+                            if (gestionSavingStatus) {
+                                gestionSavingStatus.textContent = error.message || 'No se pudo registrar el pago de la cotización.';
+                                gestionSavingStatus.style.color = '#b41b29';
+                                gestionSavingStatus.classList.add('is-visible');
+                            }
+                        })
+                        .finally(() => {
+                            gestionPaymentRequestInProgress = false;
+                            if (gestionSaveButton) gestionSaveButton.disabled = false;
+                        });
                 });
             }
         });

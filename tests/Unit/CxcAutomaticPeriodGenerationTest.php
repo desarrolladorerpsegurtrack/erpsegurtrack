@@ -4886,6 +4886,53 @@ class CxcAutomaticPeriodGenerationTest extends TestCase
         $this->assertDatabaseMissing('cuentasporcobrar', ['idcuentasPorCobrar' => $decemberId]);
     }
 
+    public function test_immediate_deactivation_preserves_invoiced_current_cycle_and_removes_next_unbilled_cxc(): void
+    {
+        $this->createSchema();
+        $this->createOctoberService();
+        DB::table('serviciocliente')->where('idservicioCliente', 41)->update([
+            'fecheVencimiento' => '2026-12-31',
+        ]);
+        $octoberId = $this->createCxc('CXC 01/10/2026 a 31/10/2026 SC-41', '3');
+        DB::table('cuentasporcobrar')->where('idcuentasPorCobrar', $octoberId)->update([
+            'docReferencia' => 'FF01-12806',
+            'montoActual' => 0,
+            'fechaCancelacion' => '2026-10-31',
+        ]);
+        $novemberId = $this->createCxc('CXC 01/11/2026 a 30/11/2026 SC-41', 'Pendiente a Detracción');
+        DB::table('cuentasporcobrar')->where('idcuentasPorCobrar', $novemberId)->update([
+            'docReferencia' => 'FF01-13348',
+            'fechaCancelacion' => '2026-11-30',
+        ]);
+        $decemberId = $this->createCxc('CXC 01/12/2026 a 31/12/2026 SC-41', '1');
+        DB::table('cuentasporcobrar')->where('idcuentasPorCobrar', $decemberId)->update([
+            'fechaCancelacion' => '2026-12-31',
+        ]);
+
+        $processed = (new CxcService())->darDeBajaServicios(
+            [41],
+            'ahora',
+            'Baja inmediata.',
+            'si',
+            'usuario-prueba',
+            Carbon::parse('2026-11-18')
+        );
+
+        $this->assertSame(1, $processed);
+        $this->assertSame('inactivo', DB::table('serviciocliente')->where('idservicioCliente', 41)->value('estado'));
+        $this->assertSame('2026-11-30', DB::table('serviciocliente')->where('idservicioCliente', 41)->value('fecheVencimiento'));
+        $this->assertDatabaseHas('cuentasporcobrar', [
+            'idcuentasPorCobrar' => $octoberId,
+            'docReferencia' => 'FF01-12806',
+        ]);
+        $this->assertDatabaseHas('cuentasporcobrar', [
+            'idcuentasPorCobrar' => $novemberId,
+            'docReferencia' => 'FF01-13348',
+            'estado' => 'Pendiente a Detracción',
+        ]);
+        $this->assertDatabaseMissing('cuentasporcobrar', ['idcuentasPorCobrar' => $decemberId]);
+    }
+
     public function test_immediate_deactivation_removes_unbilled_duplicate_with_same_end_as_last_charged_period(): void
     {
         $this->createSchema();
@@ -5399,7 +5446,7 @@ class CxcAutomaticPeriodGenerationTest extends TestCase
         $this->assertSame('F001-0001', $futureCharge->docReferencia);
     }
 
-    public function test_deactivation_is_rejected_when_cxc_has_payment_activity(): void
+    public function test_immediate_deactivation_preserves_current_cxc_with_payment_activity(): void
     {
         $this->createSchema();
         $this->createOctoberService();
@@ -5410,29 +5457,30 @@ class CxcAutomaticPeriodGenerationTest extends TestCase
             $table->integer('bancos_idbancos')->nullable();
         });
         $cxcId = $this->createCxc('CXC 23/09/2026 a 23/10/2026 SC-41', '1');
+        $nextCxcId = $this->createCxc('CXC 23/10/2026 a 23/11/2026 SC-41', '1');
         DB::table('detallecxc')->insert([
             'cuentasPorCobrar_idcuentasPorCobrar' => $cxcId,
             'fechaPago' => '2026-10-01 10:00:00',
             'bancos_idbancos' => 15,
         ]);
+        DB::table('cuentasporcobrar')->where('idcuentasPorCobrar', $nextCxcId)->update([
+            'fechaCancelacion' => '2026-11-23',
+        ]);
 
-        try {
-            (new CxcService())->darDeBajaServicios(
-                [41],
-                'ahora',
-                'Baja inmediata.',
-                'si',
-                'usuario-prueba',
-                Carbon::parse('2026-10-01')
-            );
-            $this->fail('Se esperaba impedir la baja por existir pagos registrados.');
-        } catch (\RuntimeException $exception) {
-            $this->assertStringContainsString('pagos/gestiones registradas', $exception->getMessage());
-        }
+        $processed = (new CxcService())->darDeBajaServicios(
+            [41],
+            'ahora',
+            'Baja inmediata.',
+            'si',
+            'usuario-prueba',
+            Carbon::parse('2026-10-01')
+        );
 
-        $this->assertSame('activo', DB::table('serviciocliente')->where('idservicioCliente', 41)->value('estado'));
+        $this->assertSame(1, $processed);
+        $this->assertSame('inactivo', DB::table('serviciocliente')->where('idservicioCliente', 41)->value('estado'));
         $this->assertSame('1', DB::table('cuentasporcobrar')->where('idcuentasPorCobrar', $cxcId)->value('estado'));
         $this->assertSame('2026-10-01 10:00:00', DB::table('detallecxc')->where('cuentasPorCobrar_idcuentasPorCobrar', $cxcId)->value('fechaPago'));
+        $this->assertDatabaseMissing('cuentasporcobrar', ['idcuentasPorCobrar' => $nextCxcId]);
     }
 
     public function test_unmanaged_overdue_cxc_can_be_deactivated(): void
@@ -5496,7 +5544,7 @@ class CxcAutomaticPeriodGenerationTest extends TestCase
         ]);
     }
 
-    public function test_mixed_multi_service_deactivation_rolls_back_when_one_service_is_invoiced(): void
+    public function test_mixed_multi_service_deactivation_rolls_back_when_one_future_cycle_is_invoiced(): void
     {
         $this->createSchema();
         $this->createOctoberService();
@@ -5514,6 +5562,11 @@ class CxcAutomaticPeriodGenerationTest extends TestCase
         $invoicedCxcId = $this->createCxc('CXC 23/09/2026 a 23/10/2026 SC-42', '1');
         DB::table('cuentasporcobrar')->where('idcuentasPorCobrar', $invoicedCxcId)->update([
             'docReferencia' => 'F001-0002',
+        ]);
+        $futureInvoicedCxcId = $this->createCxc('CXC 23/10/2026 a 23/11/2026 SC-42', '1');
+        DB::table('cuentasporcobrar')->where('idcuentasPorCobrar', $futureInvoicedCxcId)->update([
+            'fechaCancelacion' => '2026-11-23',
+            'docReferencia' => 'F001-0003',
         ]);
 
         try {
@@ -5540,31 +5593,42 @@ class CxcAutomaticPeriodGenerationTest extends TestCase
             'idcuentasPorCobrar' => $invoicedCxcId,
             'docReferencia' => 'F001-0002',
         ]);
+        $this->assertDatabaseHas('cuentasporcobrar', [
+            'idcuentasPorCobrar' => $futureInvoicedCxcId,
+            'docReferencia' => 'F001-0003',
+        ]);
         $this->assertSame(0, DB::table('historial_servicio')->where('motivo', 'Dado de baja')->count());
     }
 
-    public function test_deactivation_is_rejected_for_managed_pending_cxc_states(): void
+    public function test_immediate_deactivation_preserves_current_managed_pending_cxc_and_removes_next_unbilled_cxc(): void
     {
         $this->createSchema();
         $this->createOctoberService();
-        $cxcId = $this->createCxc('CXC 23/09/2026 a 23/10/2026 SC-41', 'Pendiente a Detracción');
+        $currentCxcId = $this->createCxc('CXC 23/09/2026 a 23/10/2026 SC-41', 'Pendiente a Detracción');
+        $nextCxcId = $this->createCxc('CXC 23/10/2026 a 23/11/2026 SC-41', '1');
+        DB::table('cuentasporcobrar')->where('idcuentasPorCobrar', $currentCxcId)->update([
+            'fechaCancelacion' => '2026-10-23',
+        ]);
+        DB::table('cuentasporcobrar')->where('idcuentasPorCobrar', $nextCxcId)->update([
+            'fechaCancelacion' => '2026-11-23',
+        ]);
 
-        try {
-            (new CxcService())->darDeBajaServicios(
-                [41],
-                'ahora',
-                'Baja inmediata.',
-                'si',
-                'usuario-prueba',
-                Carbon::parse('2026-10-01')
-            );
-            $this->fail('Se esperaba impedir la baja por el estado gestionado de la CXC.');
-        } catch (\RuntimeException $exception) {
-            $this->assertStringContainsString('CXC facturada o con pagos/gestiones', $exception->getMessage());
-        }
+        $processed = (new CxcService())->darDeBajaServicios(
+            [41],
+            'ahora',
+            'Baja inmediata.',
+            'si',
+            'usuario-prueba',
+            Carbon::parse('2026-10-01')
+        );
 
-        $this->assertSame('activo', DB::table('serviciocliente')->where('idservicioCliente', 41)->value('estado'));
-        $this->assertSame('Pendiente a Detracción', DB::table('cuentasporcobrar')->where('idcuentasPorCobrar', $cxcId)->value('estado'));
+        $this->assertSame(1, $processed);
+        $this->assertSame('inactivo', DB::table('serviciocliente')->where('idservicioCliente', 41)->value('estado'));
+        $this->assertDatabaseHas('cuentasporcobrar', [
+            'idcuentasPorCobrar' => $currentCxcId,
+            'estado' => 'Pendiente a Detracción',
+        ]);
+        $this->assertDatabaseMissing('cuentasporcobrar', ['idcuentasPorCobrar' => $nextCxcId]);
     }
 
     public function test_immediate_deactivation_without_service_observacion_updates_grouped_current_and_future_cxcs(): void
@@ -5617,7 +5681,10 @@ class CxcAutomaticPeriodGenerationTest extends TestCase
             ->where('servicioCliente_idservicioCliente', 41)
             ->where('motivo', 'Dado de baja')
             ->first();
-        $this->assertSame('Baja inmediata del vehículo. (Mantener SIM/Número: Sí)', $history->descripcion);
+        $this->assertSame(
+            'Baja inmediata del vehículo. (Mantener SIM/Número: Sí) CAMBIO DE NUMERO(DADO DE BAJA)',
+            $history->descripcion
+        );
     }
 
     public function test_immediate_deactivation_keeps_last_charged_period_and_removes_unbilled_current_period(): void
@@ -5901,6 +5968,28 @@ class CxcAutomaticPeriodGenerationTest extends TestCase
         $this->assertSame('CXC 23/09/2026 a 23/10/2026 SC-41', DB::table('cuentasporcobrar')
             ->where('idcuentasPorCobrar', $chargeId)
             ->value('descripcion'));
+    }
+
+    public function test_changing_end_date_removes_duplicate_unpaid_cxc_before_updating_the_period(): void
+    {
+        $this->createSchema();
+        $this->createOctoberService();
+        $firstId = $this->createCxc('CXC 23/09/2026 a 23/10/2026 SC-41', '1');
+        $secondId = $this->createCxc('CXC 23/09/2026 a 23/10/2026 SC-41', '1');
+        $service = DB::table('serviciocliente')->where('idservicioCliente', 41)->first();
+
+        $updated = (new CxcService())->synchronizeCurrentServiceChargeDates(
+            41,
+            $service,
+            ['fecheVencimiento' => '2026-11-23']
+        );
+
+        $this->assertTrue($updated);
+        $this->assertSame(1, DB::table('cuentasporcobrar')->count());
+        $remaining = DB::table('cuentasporcobrar')->first();
+        $this->assertContains((int) $remaining->idcuentasPorCobrar, [$firstId, $secondId]);
+        $this->assertSame('2026-11-23', $remaining->fechaCancelacion);
+        $this->assertSame('CXC 23/09/2026 a 23/11/2026 SC-41', $remaining->descripcion);
     }
 
     public function test_adding_end_date_to_active_service_creates_first_cxc_when_none_exists(): void
@@ -6446,6 +6535,139 @@ class CxcAutomaticPeriodGenerationTest extends TestCase
         $this->assertSame(2, DB::table('cuentasporcobrar')->count());
         $this->assertSame('CXC 23/09/2026 a 23/10/2026 SC-41', DB::table('cuentasporcobrar')->where('idcuentasPorCobrar', $firstId)->value('descripcion'));
         $this->assertSame('CXC 23/09/2026 a 23/10/2026 SC-42', DB::table('cuentasporcobrar')->where('idcuentasPorCobrar', $secondId)->value('descripcion'));
+    }
+
+    public function test_reactivated_service_with_history_creates_one_renewal_and_updates_period_total(): void
+    {
+        $this->createSchema();
+        $this->createOctoberService();
+        DB::table('serviciocliente')->where('idservicioCliente', 41)->update(['monto' => 60]);
+
+        $service = new CxcService();
+        $previousId = $service->crearCobroDesdeServicio([
+            'cliente_idcliente' => 'CLIENTE-1',
+            'monto' => 60,
+            'moneda_idmoneda' => 1,
+            'tipoCobro_idtipoCobros' => 5,
+            'docReferencia' => 'FF01-13348',
+            'fechaInicio' => '2026-09-23',
+            'fecheVencimiento' => '2026-10-23',
+            'idservicioCliente' => 41,
+        ]);
+        DB::table('cuentasporcobrar')->insert([
+            'cliente_idcliente' => 'CLIENTE-1',
+            'tipoCobro_idtipoCobros' => 5,
+            'moneda_idmoneda' => 1,
+            'docReferencia' => null,
+            'descripcion' => 'REN-CXC-900 P 23/10/2026 a 23/11/2026 SC-90,91',
+            'montoOriginal' => 600,
+            'montoActual' => 600,
+            'canCuotas' => null,
+            'fechaRegistro' => null,
+            'fechaCancelacion' => '2026-11-23',
+            'estado' => '1',
+        ]);
+        foreach ([1, 2] as $_) {
+            DB::table('cuentasporcobrar')->insert([
+                'cliente_idcliente' => 'CLIENTE-1',
+                'tipoCobro_idtipoCobros' => 5,
+                'moneda_idmoneda' => 1,
+                'docReferencia' => null,
+                'descripcion' => 'CXC 23/09/2026 a 23/11/2026 SC-41',
+                'montoOriginal' => 60,
+                'montoActual' => 60,
+                'canCuotas' => null,
+                'fechaRegistro' => null,
+                'fechaCancelacion' => '2026-11-23',
+                'estado' => '1',
+            ]);
+        }
+
+        $renewalId = $service->crearCobroPorReactivacionDesdeServicio([
+            'cliente_idcliente' => 'CLIENTE-1',
+            'monto' => 60,
+            'moneda_idmoneda' => 1,
+            'tipoCobro_idtipoCobros' => 5,
+            'docReferencia' => 'FF01-13348',
+            'fechaInicio' => '2026-09-23',
+            'fecheVencimiento' => '2026-11-23',
+            'idservicioCliente' => 41,
+        ]);
+
+        $this->assertNotSame($previousId, $renewalId);
+        $this->assertSame(
+            'REN-CXC-' . $previousId . ' P 23/10/2026 a 23/11/2026 SC-41',
+            DB::table('cuentasporcobrar')->where('idcuentasPorCobrar', $renewalId)->value('descripcion')
+        );
+        $this->assertNull(DB::table('cuentasporcobrar')
+            ->where('idcuentasPorCobrar', $renewalId)
+            ->value('docReferencia'));
+        $this->assertSame('FF01-13348', DB::table('cuentasporcobrar')
+            ->where('idcuentasPorCobrar', $previousId)
+            ->value('docReferencia'));
+        $this->assertSame(660.0, (float) DB::table('cuentasporcobrar')
+            ->whereDate('fechaCancelacion', '2026-11-23')
+            ->sum('montoOriginal'));
+        $this->assertSame(3, DB::table('cuentasporcobrar')->count());
+    }
+
+    public function test_reactivation_without_any_cxc_history_creates_initial_cxc_format(): void
+    {
+        $this->createSchema();
+        $this->createOctoberService();
+
+        $cxcId = (new CxcService())->crearCobroPorReactivacionDesdeServicio([
+            'cliente_idcliente' => 'CLIENTE-1',
+            'monto' => 45,
+            'moneda_idmoneda' => 1,
+            'tipoCobro_idtipoCobros' => 5,
+            'fechaInicio' => '2026-09-23',
+            'fecheVencimiento' => '2026-10-23',
+            'idservicioCliente' => 41,
+        ]);
+
+        $this->assertSame('CXC 23/09/2026 a 23/10/2026 SC-41', DB::table('cuentasporcobrar')
+            ->where('idcuentasPorCobrar', $cxcId)
+            ->value('descripcion'));
+        $this->assertSame(1, DB::table('cuentasporcobrar')->count());
+    }
+
+    public function test_duplicate_unpaid_service_cxcs_are_removed_but_invoiced_duplicate_is_kept(): void
+    {
+        $this->createSchema();
+        $this->createOctoberService();
+
+        $unpaidId = $this->createCxc('CXC 23/09/2026 a 23/10/2026 SC-41', '1');
+        $invoiceId = DB::table('cuentasporcobrar')->insertGetId([
+            'cliente_idcliente' => 'CLIENTE-1',
+            'tipoCobro_idtipoCobros' => 5,
+            'moneda_idmoneda' => 1,
+            'docReferencia' => 'FAC-123',
+            'descripcion' => 'CXC 23/09/2026 a 23/10/2026 SC-41',
+            'montoOriginal' => 45,
+            'montoActual' => 45,
+            'canCuotas' => null,
+            'fechaRegistro' => null,
+            'fechaCancelacion' => '2026-10-23',
+            'estado' => '2',
+        ]);
+
+        $resultId = (new CxcService())->crearCobroDesdeServicio([
+            'cliente_idcliente' => 'CLIENTE-1',
+            'monto' => 45,
+            'moneda_idmoneda' => 1,
+            'tipoCobro_idtipoCobros' => 5,
+            'fechaInicio' => '2026-09-23',
+            'fecheVencimiento' => '2026-10-23',
+            'idservicioCliente' => 41,
+        ]);
+
+        $this->assertSame($invoiceId, $resultId);
+        $this->assertDatabaseMissing('cuentasporcobrar', ['idcuentasPorCobrar' => $unpaidId]);
+        $this->assertSame(1, DB::table('cuentasporcobrar')->count());
+        $this->assertSame('FAC-123', DB::table('cuentasporcobrar')
+            ->where('idcuentasPorCobrar', $invoiceId)
+            ->value('docReferencia'));
     }
 
     private function createSchema(bool $serviceExpirationDateTime = false): void

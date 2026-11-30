@@ -4,6 +4,7 @@ namespace App\Services;
 
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class TicketsService
 {
@@ -229,6 +230,7 @@ class TicketsService
         }
 
         $tempData = is_array($decodedTempData) ? $decodedTempData : [];
+        $reservedResources = $this->getReservedTempResources($ticketId);
 
         $planesPorEquipo = $this->buildAutomaticPlanAssignments($equipamiento, $servicios);
         $hasStoredPlanAssignments = array_key_exists('planes', $tempData);
@@ -276,7 +278,10 @@ class TicketsService
                 ->orderBy('imei')
                 ->get(['dispositivo_iddispositivo', 'imei'])
                 ->groupBy('dispositivo_iddispositivo')
-                ->map(fn($rows) => $rows->pluck('imei')->values()->all());
+                ->map(fn($rows) => $rows->pluck('imei')
+                    ->reject(fn($imei) => isset($reservedResources['imeis'][mb_strtoupper(trim((string) $imei))]))
+                    ->values()
+                    ->all());
         }
 
         foreach ($componentItems as $index => $component) {
@@ -321,9 +326,28 @@ class TicketsService
         $extraData['cotizaciones']      = $cotizaciones;
         $extraData['equipamiento']      = $equipamiento;
         $extraData['cotizacionesComentarios'] = $cotizacionesComentarios;
-        $extraData['comentarioTemporal'] = $tempData['comentario'] ?? null;
+        $storedComments = $tempData['comentarios'] ?? [];
+        if (!is_array($storedComments)) {
+            $storedComments = [];
+        }
+        if (!isset($storedComments[1]) && trim((string) ($tempData['comentario'] ?? '')) !== '') {
+            $storedComments[1] = $tempData['comentario'];
+        }
+        ksort($storedComments);
+        $extraData['comentariosTicket'] = collect($storedComments)
+            ->filter(fn ($comment) => is_string($comment) && trim($comment) !== '')
+            ->map(fn ($comment, $number) => [
+                'numero' => (int) $number,
+                'comentario' => trim($comment),
+            ])
+            ->values()
+            ->all();
+        $extraData['comentarioTemporal'] = $storedComments[1] ?? $tempData['comentario'] ?? null;
         $extraData['tempData']          = $tempData;
         $extraData['credentialServices'] = $credentialServices;
+        if ($vistaId === 6) {
+            $extraData = array_merge($extraData, $this->programmedAssignmentsForTicket($ticketId));
+        }
 
         // --- Datos requeridos por las vistas de asignación ---
         if (in_array($vistaId, [1, 2, 3, 4, 5, 6, 7], true)) {
@@ -442,7 +466,9 @@ class TicketsService
                 })
                 ->select('nt.numeroTelefonico')
                 ->distinct()
-                ->get();
+                ->get()
+                ->reject(fn($row) => isset($reservedResources['numbers'][mb_strtoupper(trim((string) $row->numeroTelefonico))]))
+                ->values();
 
             $extraData['vehiculos']      = $vehiculos;
             $extraData['clientes']       = $clientes;
@@ -457,6 +483,209 @@ class TicketsService
         }
 
         return $extraData;
+    }
+
+    /**
+     * @return array{programmedOperation: array<string, mixed>|null, programmedAssignments: array<int, array<string, mixed>>}
+     */
+    public function programmedAssignmentsForTicket(int $ticketId): array
+    {
+        $operation = DB::table('operacion')
+            ->where('ticket_idticket', $ticketId)
+            ->first(['idoperacion', 'estado']);
+
+        if (! $operation || ! in_array((string) $operation->estado, ['1', '2'], true)) {
+            return [
+                'programmedOperation' => null,
+                'programmedAssignments' => [],
+            ];
+        }
+
+        $rows = DB::table('detalleOperacion as detail')
+            ->leftJoin('detallecotizacion as quoteDetail', 'quoteDetail.iddetalleCotizacion', '=', 'detail.detalleCotizacion_iddetalleCotizacion')
+            ->leftJoin('almacen as service', 'service.idalmacen', '=', 'quoteDetail.almacen_idalmacen')
+            ->leftJoin('personal as technician', 'technician.dniPersonal', '=', 'detail.tecnico')
+            ->leftJoin('vehiculo', 'vehiculo.placa', '=', 'detail.vehiculo_placa')
+            ->where('detail.operacion_idoperacion', $operation->idoperacion)
+            ->whereNotNull('detail.detalleCotizacion_iddetalleCotizacion')
+            ->whereNotNull('detail.vehiculo_placa')
+            ->orderBy('detail.fechaHoraInicio')
+            ->get([
+                'detail.iddetalleOperacion as detailId',
+                'detail.detalleCotizacion_iddetalleCotizacion as serviceId',
+                'detail.vehiculo_placa as plate',
+                'detail.locacion as location',
+                'detail.ubicacionDispositivo as coordinates',
+                'detail.fechaHoraInicio as start',
+                'detail.fechaHoraFin as end',
+                'detail.estado',
+                'detail.observacion as observation',
+                'service.detalle as serviceName',
+                'vehiculo.marca as vehicleBrand',
+                'vehiculo.modelo as vehicleModel',
+                'technician.dniPersonal as technicianId',
+                'technician.nombre as technicianName',
+                'technician.apellido as technicianSurname',
+            ]);
+
+        if ($rows->isEmpty()) {
+            return [
+                'programmedOperation' => [
+                    'id' => (int) $operation->idoperacion,
+                    'status' => (string) $operation->estado,
+                    'status_label' => (string) $operation->estado === '2' ? 'Finalizado' : 'Programado',
+                ],
+                'programmedAssignments' => [],
+            ];
+        }
+
+        $devicesByDetail = DB::table('complementoOperacion')
+            ->whereIn('detalleOperacion_iddetalleOperacion', $rows->pluck('detailId')->unique())
+            ->get([
+                'detalleOperacion_iddetalleOperacion as detailId',
+                'marca',
+                'modelo',
+                'identificador',
+            ])
+            ->groupBy('detailId');
+        $deviceTypesByIdentifier = collect();
+        $deviceIdentifiers = $devicesByDetail->flatten(1)
+            ->pluck('identificador')
+            ->map(fn ($identifier): string => trim((string) $identifier))
+            ->filter()
+            ->unique()
+            ->values();
+
+        if (
+            $deviceIdentifiers->isNotEmpty()
+            && Schema::hasTable('elementoalmacen')
+            && Schema::hasTable('almacen')
+            && Schema::hasTable('tipoelemento')
+        ) {
+            $deviceTypesByIdentifier = DB::table('elementoalmacen as stockDevice')
+                ->join('almacen as deviceProduct', 'deviceProduct.idalmacen', '=', 'stockDevice.dispositivo_iddispositivo')
+                ->join('tipoelemento as deviceType', 'deviceType.idtipoElemento', '=', 'deviceProduct.tipoElemento_idtipoElemento')
+                ->whereIn('stockDevice.imei', $deviceIdentifiers)
+                ->get([
+                    'stockDevice.imei as identifier',
+                    'deviceType.nombre as type',
+                    'deviceProduct.detalle as product',
+                ])
+                ->mapWithKeys(fn (object $device): array => [
+                    mb_strtoupper(trim((string) $device->identifier)) => [
+                        'type' => (string) ($device->type ?? ''),
+                        'product' => (string) ($device->product ?? ''),
+                    ],
+                ]);
+        }
+
+        $assignments = $rows
+            ->groupBy(fn (object $row): string => (int) $row->serviceId.'|'.mb_strtoupper(trim((string) $row->plate)))
+            ->map(function (Collection $details) use ($devicesByDetail, $deviceTypesByIdentifier): array {
+                $first = $details->first();
+                $devices = $details->flatMap(fn (object $detail) => $devicesByDetail->get($detail->detailId, collect()))
+                    ->unique(fn (object $device): string => implode('|', [
+                        mb_strtoupper(trim((string) ($device->marca ?? ''))),
+                        mb_strtoupper(trim((string) ($device->modelo ?? ''))),
+                        mb_strtoupper(trim((string) ($device->identificador ?? ''))),
+                    ]))
+                    ->map(fn (object $device): array => [
+                        'brand' => (string) ($device->marca ?? ''),
+                        'model' => (string) ($device->modelo ?? ''),
+                        'identifier' => (string) ($device->identificador ?? ''),
+                        'type' => (string) ($deviceTypesByIdentifier->get(
+                            mb_strtoupper(trim((string) ($device->identificador ?? '')))
+                        )['type'] ?? ''),
+                        'product' => (string) ($deviceTypesByIdentifier->get(
+                            mb_strtoupper(trim((string) ($device->identificador ?? '')))
+                        )['product'] ?? ''),
+                    ])
+                    ->values()
+                    ->all();
+
+                return [
+                    'detail_id' => (int) $first->detailId,
+                    'service_id' => (int) $first->serviceId,
+                    'service_name' => trim((string) ($first->serviceName ?? '')) ?: 'Servicio del ticket',
+                    'plate' => (string) $first->plate,
+                    'vehicle_brand' => (string) ($first->vehicleBrand ?? ''),
+                    'vehicle_model' => (string) ($first->vehicleModel ?? ''),
+                    'start' => $details->min('start'),
+                    'end' => $details->max('end'),
+                    'location' => (string) ($first->location ?? ''),
+                    'coordinates' => (string) ($first->coordinates ?? ''),
+                    'observation' => (string) ($details->first(fn (object $detail): bool => trim((string) ($detail->observation ?? '')) !== '')->observation ?? ''),
+                    'status' => $details->every(fn (object $detail): bool => (string) $detail->estado === '1')
+                        ? 'Finalizado'
+                        : 'En proceso',
+                    'technicians' => $details->map(fn (object $detail): array => [
+                        'id' => (string) ($detail->technicianId ?? ''),
+                        'name' => trim((string) ($detail->technicianName ?? '').' '.(string) ($detail->technicianSurname ?? '')),
+                    ])->filter(fn (array $technician): bool => $technician['name'] !== '')
+                        ->unique('id')
+                        ->values()
+                        ->all(),
+                    'devices' => $devices,
+                ];
+            })
+            ->values()
+            ->all();
+        $allFinished = collect($assignments)->every(fn (array $assignment): bool => $assignment['status'] === 'Finalizado');
+
+        return [
+            'programmedOperation' => [
+                'id' => (int) $operation->idoperacion,
+                'status' => $allFinished ? '2' : (string) $operation->estado,
+                'status_label' => $allFinished ? 'Finalizado' : 'Programado',
+            ],
+            'programmedAssignments' => $assignments,
+        ];
+    }
+
+    /**
+     * @return array{imeis: array<string, true>, numbers: array<string, true>}
+     */
+    private function getReservedTempResources(int $currentTicketId): array
+    {
+        $reserved = [
+            'imeis' => [],
+            'numbers' => [],
+        ];
+
+        $tickets = DB::table('ticket')
+            ->where('idticket', '<>', $currentTicketId)
+            ->whereNotNull('temp_data')
+            ->whereNotIn(DB::raw("LOWER(COALESCE(estado, ''))"), ['resuelto', 'cancelado', 'anulado'])
+            ->get(['temp_data']);
+
+        foreach ($tickets as $ticket) {
+            $tempData = json_decode((string) ($ticket->temp_data ?? ''), true);
+            if (!is_array($tempData)) {
+                continue;
+            }
+
+            foreach (['imeis' => ['imeis', 'component_imeis'], 'numbers' => ['numeros']] as $resourceType => $fields) {
+                foreach ($fields as $field) {
+                    $values = $tempData[$field] ?? [];
+                    if (!is_array($values)) {
+                        continue;
+                    }
+
+                    foreach (collect($values)->flatten() as $value) {
+                        if (!is_scalar($value)) {
+                            continue;
+                        }
+
+                        $normalized = mb_strtoupper(trim((string) $value));
+                        if ($normalized !== '') {
+                            $reserved[$resourceType][$normalized] = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        return $reserved;
     }
 
     // =========================================================================
@@ -1068,6 +1297,53 @@ class TicketsService
     // ADVANCE — PERSISTIR DATOS TEMPORALES EN BD POR VISTA
     // =========================================================================
 
+    public function ensureOperationForCompletedVista3(int $ticketId): ?int
+    {
+        return DB::transaction(function () use ($ticketId): ?int {
+            $ticket = DB::table('ticket')
+                ->where('idticket', $ticketId)
+                ->lockForUpdate()
+                ->first(['idticket', 'pedidoReferencia']);
+
+            if (!$ticket) {
+                throw new \RuntimeException('No se encontró la gestión para crear su operación.');
+            }
+
+            $vista3Completed = DB::table('historialflujo')
+                ->where('ticket_idticket', $ticketId)
+                ->where('vista_idvista', 3)
+                ->whereIn('resultado', ['completado', 'finalizado'])
+                ->exists();
+
+            if (!$vista3Completed) {
+                return null;
+            }
+
+            $existingOperationId = DB::table('operacion')
+                ->where('ticket_idticket', $ticketId)
+                ->value('idoperacion');
+
+            if ($existingOperationId !== null) {
+                return (int) $existingOperationId;
+            }
+
+            $pedidoReferencia = trim((string) ($ticket->pedidoReferencia ?? ''));
+            if ($pedidoReferencia === '' || mb_strlen($pedidoReferencia) > 15) {
+                $pedidoReferencia = null;
+            }
+
+            return (int) DB::table('operacion')->insertGetId([
+                'ticket_idticket' => $ticketId,
+                'pedidoReferencia' => $pedidoReferencia,
+                'coordinador' => null,
+                'fechaHoraInicio' => null,
+                'fechaHoraFin' => null,
+                'estado' => '0',
+                'detalle' => null,
+            ]);
+        });
+    }
+
     /**
      * Lee los inputs del request y persiste en la BD los datos relevantes
      * según la vista que se está avanzando.
@@ -1107,7 +1383,22 @@ class TicketsService
             }
 
             if ($request->has('comentario')) {
-                $tempData['comentario'] = $request->input('comentario');
+                $commentNumber = match ($vistaId) {
+                    2 => 1,
+                    5 => 2,
+                    6 => 3,
+                    default => null,
+                };
+                if ($commentNumber !== null) {
+                    $comment = trim((string) $request->input('comentario'));
+                    $tempData['comentarios'] = is_array($tempData['comentarios'] ?? null)
+                        ? $tempData['comentarios']
+                        : [];
+                    $tempData['comentarios'][$commentNumber] = $comment;
+                    if ($commentNumber === 1) {
+                        $tempData['comentario'] = $comment;
+                    }
+                }
             }
 
             if ($request->has('placas')) {
@@ -1389,6 +1680,7 @@ class TicketsService
             'activo'                         => 'Activo',
             'en proceso', 'en progreso'      => 'En proceso',
             'resuelto', 'cancelado'          => 'Resuelto',
+            'anulado'                        => 'Anulado',
             default                          => 'Pendiente',
         };
     }

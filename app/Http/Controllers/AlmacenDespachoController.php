@@ -25,11 +25,20 @@ class AlmacenDespachoController extends Controller
             ->map(fn ($role) => mb_strtolower(trim((string) $role)));
         $isAdmin = $roles->contains('admin');
 
+        $latestVista1 = DB::table('historialflujo as vista1_history')
+            ->select('vista1_history.ticket_idticket', DB::raw('MAX(vista1_history.idhistorialflujo) as historial_id'))
+            ->where('vista1_history.vista_idvista', 1)
+            ->groupBy('vista1_history.ticket_idticket');
+
         $latestDispatch = DB::table('historialflujo as dispatch_history')
             ->select('dispatch_history.ticket_idticket', DB::raw('MAX(dispatch_history.idhistorialflujo) as historial_id'))
             ->where('dispatch_history.vista_idvista', 2)
-            ->whereIn(DB::raw('LOWER(dispatch_history.resultado)'), ['completado', 'finalizado'])
             ->groupBy('dispatch_history.ticket_idticket');
+
+        $latestVista3 = DB::table('historialflujo as vista3_history')
+            ->select('vista3_history.ticket_idticket', DB::raw('MAX(vista3_history.idhistorialflujo) as historial_id'))
+            ->where('vista3_history.vista_idvista', 3)
+            ->groupBy('vista3_history.ticket_idticket');
 
         $clientLabel = DB::table('cotizacion as c')
             ->leftJoin('cliente as cli', 'c.cliente_idcliente', '=', 'cli.idcliente')
@@ -40,24 +49,43 @@ class AlmacenDespachoController extends Controller
             ->limit(1);
 
         $query = DB::table('ticket as t')
-            ->joinSub($latestDispatch, 'latest_dispatch', function ($join) {
+            ->joinSub($latestVista1, 'latest_vista1', function ($join) {
+                $join->on('latest_vista1.ticket_idticket', '=', 't.idticket');
+            })
+            ->join('historialflujo as vista1', 'vista1.idhistorialflujo', '=', 'latest_vista1.historial_id')
+            ->leftJoinSub($latestDispatch, 'latest_dispatch', function ($join) {
                 $join->on('latest_dispatch.ticket_idticket', '=', 't.idticket');
             })
-            ->join('historialflujo as dispatch', 'dispatch.idhistorialflujo', '=', 'latest_dispatch.historial_id')
+            ->leftJoin('historialflujo as dispatch', 'dispatch.idhistorialflujo', '=', 'latest_dispatch.historial_id')
+            ->leftJoinSub($latestVista3, 'latest_vista3', function ($join) {
+                $join->on('latest_vista3.ticket_idticket', '=', 't.idticket');
+            })
+            ->leftJoin('historialflujo as vista3', 'vista3.idhistorialflujo', '=', 'latest_vista3.historial_id')
             ->select(
                 't.idticket',
                 't.pedidoReferencia',
                 't.estado',
                 'dispatch.usuario_usuario',
-                'dispatch.fechaejecucion',
+                'dispatch.resultado as despacho_resultado',
+                'vista3.resultado as vista3_resultado',
+                DB::raw('COALESCE(dispatch.fechaejecucion, vista1.fechaejecucion) as fechaejecucion'),
             )
             ->selectSub($clientLabel, 'cliente');
 
         if (!$isAdmin) {
-            $query->where('dispatch.usuario_usuario', $currentUser);
+            $query->where(function ($visibilityQuery) use ($currentUser) {
+                $visibilityQuery
+                    ->where('dispatch.usuario_usuario', $currentUser)
+                    ->orWhereNull('dispatch.idhistorialflujo')
+                    ->orWhereIn(DB::raw('LOWER(dispatch.resultado)'), ['pendiente', 'atendiendo']);
+            });
         }
 
-        $totalDispatches = (clone $query)->count('t.idticket');
+        $query->whereIn(DB::raw('LOWER(vista1.resultado)'), ['completado', 'finalizado']);
+
+        $totalDispatches = (clone $query)
+            ->whereIn(DB::raw('LOWER(dispatch.resultado)'), ['completado', 'finalizado'])
+            ->count('t.idticket');
         $search = trim((string) $request->input('q', ''));
         if ($search !== '') {
             $like = '%' . $search . '%';
@@ -97,11 +125,26 @@ class AlmacenDespachoController extends Controller
         $items->through(function ($row) {
             $ticketId = (int) $row->idticket;
             $detailUrl = e(route('modules.almacen.despacho.detail', ['ticketId' => $ticketId]));
-            $row->ticket_link = '<button type="button" class="font-medium text-slate-700 hover:text-primary hover:underline" data-dispatch-detail data-url="' .
-                $detailUrl . '">#' . e((string) $ticketId) . '</button>';
-            $row->action_link = '<button type="button" data-dispatch-detail data-url="' . $detailUrl .
-                '" aria-label="Ver detalle de la gestión ' . e((string) $ticketId) .
-                '" style="display:inline-flex;align-items:center;gap:6px;background-color: #B41B29; color: #fff ;border-radius:6px;padding:6px 12px;font-weight:600;cursor:pointer;">Ver</button>';
+            $dispatchComplete = \in_array(mb_strtolower(trim((string) ($row->despacho_resultado ?? ''))), ['completado', 'finalizado'], true);
+            $vista3Complete = \in_array(mb_strtolower(trim((string) ($row->vista3_resultado ?? ''))), ['completado', 'finalizado'], true);
+            $row->ticket_link = $dispatchComplete && $vista3Complete
+                ? '<button type="button" class="font-medium text-slate-700 hover:text-primary hover:underline" data-dispatch-detail data-url="' .
+                    $detailUrl . '">#' . e((string) $ticketId) . '</button>'
+                : '<span class="font-medium text-slate-700">#' . e((string) $ticketId) . '</span>';
+            if (!$vista3Complete) {
+                $attendUrl = e(route('modules.tickets.show.vista', [
+                    'ticketId' => $ticketId,
+                    'vistaId' => $dispatchComplete ? 3 : 2,
+                    'return_to' => 'dispatch',
+                ]));
+                $row->action_link = '<a href="' . $attendUrl .
+                    '" aria-label="Atender la gestión ' . e((string) $ticketId) .
+                    '" style="display:inline-flex;align-items:center;gap:6px;background-color:#B41B29;color:#fff;border-radius:6px;padding:6px 12px;font-weight:600;">Atender</a>';
+            } else {
+                $row->action_link = '<button type="button" data-dispatch-detail data-url="' . $detailUrl .
+                    '" aria-label="Ver detalle de la gestión ' . e((string) $ticketId) .
+                    '" style="display:inline-flex;align-items:center;gap:6px;background-color:#B41B29;color:#fff;border-radius:6px;padding:6px 12px;font-weight:600;cursor:pointer;">Ver</button>';
+            }
 
             $status = trim((string) ($row->estado ?? '')) ?: 'Sin estado';
             $statusColors = match (mb_strtolower($status)) {
@@ -122,7 +165,7 @@ class AlmacenDespachoController extends Controller
             'singularTitle' => 'Despacho',
             'items' => $items,
             'columns' => [
-                ['key' => 'ticket_link', 'label' => 'ID Ticket', 'type' => 'custom'],
+                ['key' => 'ticket_link', 'label' => 'Gestion', 'type' => 'custom'],
                 ['key' => 'pedidoReferencia', 'label' => 'Pedido', 'type' => 'text'],
                 ['key' => 'cliente', 'label' => 'Cliente', 'type' => 'text', 'wrap' => true],
                 ['key' => 'estado_badge', 'label' => 'Estado', 'type' => 'custom'],
@@ -162,8 +205,7 @@ class AlmacenDespachoController extends Controller
 
         $dispatchQuery = DB::table('historialflujo')
             ->where('ticket_idticket', $ticketId)
-            ->where('vista_idvista', 2)
-            ->whereIn(DB::raw('LOWER(resultado)'), ['completado', 'finalizado']);
+            ->where('vista_idvista', 2);
 
         if (!$isAdmin) {
             $dispatchQuery->where('usuario_usuario', $currentUser);
@@ -171,7 +213,18 @@ class AlmacenDespachoController extends Controller
 
         $dispatch = $dispatchQuery->orderByDesc('idhistorialflujo')->first();
         $ticket = DB::table('ticket')->where('idticket', $ticketId)->first();
-        if (!$dispatch || !$ticket) {
+        if (!$dispatch
+            || !\in_array(mb_strtolower(trim((string) $dispatch->resultado)), ['completado', 'finalizado'], true)
+            || !$ticket) {
+            abort(404);
+        }
+        $latestVista3 = DB::table('historialflujo')
+            ->where('ticket_idticket', $ticketId)
+            ->where('vista_idvista', 3)
+            ->orderByDesc('idhistorialflujo')
+            ->first();
+        if (!$latestVista3
+            || !\in_array(mb_strtolower(trim((string) $latestVista3->resultado)), ['completado', 'finalizado'], true)) {
             abort(404);
         }
 

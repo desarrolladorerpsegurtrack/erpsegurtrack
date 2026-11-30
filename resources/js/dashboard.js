@@ -21,6 +21,9 @@ import '../tailwise/js/components/base/tom-select.js';
 import '../tailwise/js/components/base/tiny-slider.js';
 import '../tailwise/js/components/base/tippy.js';
 
+import '../css/tipo-cambio.css';
+import './tipo-cambio.js';
+
 import '../tailwise/js/utils/colors.js';
 import '../tailwise/js/utils/helper.js';
 

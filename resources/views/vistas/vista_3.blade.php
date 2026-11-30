@@ -36,7 +36,7 @@
         $hasMissingVista1Data = $hasMissingPlacas || $hasMissingNumeros;
     @endphp
     <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-xl font-semibold text-slate-900">
+        <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-2xl font-semibold text-slate-900">
             <span class="h-5 w-1.5 shrink-0 rounded-full bg-danger" aria-hidden="true"></span>
             <span class="truncate">Confirmación de Equipamiento</span>
         </h1>
@@ -73,7 +73,7 @@
                     @if($hasMissingVista1Data || $hasMissingImeis)
                         <div class="alert alert-danger mb-5 flex items-center rounded-md p-4 bg-danger text-white" role="alert">
                             <i data-lucide="alert-circle" class="mr-3 h-6 w-6 shrink-0"></i>
-                            <div>
+                            <div class="text-base">
                                 <strong>¡Atención!</strong>
                                 @if($hasMissingVista1Data)
                                     Faltan
@@ -96,6 +96,7 @@
                                 @endif
                                 Completa los datos para poder continuar.
                             </div>
+                        </div>
                     @endif
                     @foreach($cotizacionesToShow as $cot)
                         @php
@@ -138,7 +139,7 @@
                                     <span class="flex h-9 w-9 items-center justify-center rounded-full" style="background-color: #fef3c7; color: #d97706;">
                                         <i data-lucide="message-circle" class="h-5 w-5" aria-hidden="true"></i>
                                     </span>
-                                    Comentarios de la Cotización:
+                                    Comentarios de la Cotización
                                 </h3>
                                 @php
                                     $cotizacionesComentarios = $cotizacionesComentarios ?? collect([]);
@@ -147,7 +148,7 @@
                                     <ol class="m-0 space-y-1 pl-5 text-sm text-slate-700">
                                         @foreach($cotizacionesComentarios as $idx => $comentario)
                                             @if(!empty($comentario->comentario))
-                                                <li class="mb-1 list-decimal break-words">{{ $comentario->comentario }}</li>
+                                                <li class="mb-2 list-decimal break-words">{{ $comentario->comentario }}</li>
                                             @endif
                                         @endforeach
                                     </ol>
@@ -193,7 +194,7 @@
                                 $assignmentCategoryDefinitions,
                                 $usedAssignmentCategories
                             );
-                            $summaryTableWidth = 760;
+                            $summaryTableWidth = 980;
                             foreach ($visibleAssignmentCategories as $categoryDefinition) {
                                 $summaryTableWidth += $categoryDefinition['width'];
                             }
@@ -206,6 +207,7 @@
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 300px;">Producto / IMEI</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 220px;">Placa / Vehículo</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 240px;">Número Telefónico</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: 220px;">Plataforma</th>
                                             @foreach($visibleAssignmentCategories as $definition)
                                                 <th class="whitespace-nowrap px-4 py-3" style="width: {{ $definition['width'] }}px;">{{ $definition['label'] }}</th>
                                             @endforeach
@@ -243,6 +245,7 @@
                                                         $assignment = [
                                                             'producto' => (string) $service->producto . ($period !== '' ? ' - ' . $period : ''),
                                                             'imei' => null,
+                                                            'plataforma' => $category === 'plan' ? trim((string) ($service->plataforma ?? '')) : '',
                                                         ];
 
                                                         if (in_array($category, ['sensor', 'accesorio'], true)) {
@@ -260,6 +263,12 @@
 
                                                         $assignedByCategory[$category][] = $assignment;
                                                     }
+
+                                                    $platforms = collect($assignedByCategory['plan'])
+                                                        ->pluck('plataforma')
+                                                        ->filter()
+                                                        ->unique()
+                                                        ->values();
                                                 @endphp
                                                 <tr class="border-t border-slate-300 bg-white">
                                                     <td class="px-4 py-4 text-slate-900">
@@ -268,6 +277,17 @@
                                                     </td>
                                                     <td class="px-4 py-4 text-slate-900">{{ $placaRaw !== '' ? $placaRaw : 'Falta placa' }}</td>
                                                     <td class="px-4 py-4 text-slate-900">{{ $numeroRaw !== '' ? $numeroRaw : 'Sin número' }}</td>
+                                                    <td class="px-4 py-4 align-top text-slate-900">
+                                                        @if($platforms->isEmpty())
+                                                            <span class="text-slate-500">Sin plataforma</span>
+                                                        @else
+                                                            <ul class="m-0 list-none space-y-1 p-0">
+                                                                @foreach($platforms as $platform)
+                                                                    <li class="break-words font-bold mb-1">{{ $platform }}</li>
+                                                                @endforeach
+                                                            </ul>
+                                                        @endif
+                                                    </td>
                                                     @foreach($visibleAssignmentCategories as $category => $definition)
                                                         <td class="px-4 py-4 align-top">
                                                             @if($assignedByCategory[$category] === [])
@@ -275,7 +295,7 @@
                                                             @else
                                                                 <ul class="m-0 list-none space-y-1 p-0">
                                                                     @foreach($assignedByCategory[$category] as $assignment)
-                                                                        <li class="mb-1 break-words text-slate-700">
+                                                                        <li class="mb-2 break-words text-slate-700">
                                                                             <div class="font-semibold">{{ $assignment['producto'] }}</div>
                                                                             @if($assignment['imei'] !== null)
                                                                                 <div class="text-sm text-slate-900">IMEI: {{ $assignment['imei'] }}</div>
@@ -301,8 +321,8 @@
             @endif
              <!-- Comentario -->
              @if(isset($comentarioTemporal) && $comentarioTemporal)
-                <div class="mb-6 p-4 bg-slate-200 border border-slate-200 rounded-md">
-                    <h4 class="font-medium text-slate-800 mb-1">Comentario del Pedido:</h4>
+                <div class="mb-6 p-4 bg-white border border-slate-300 rounded-md">
+                    <h4 class="font-medium text-slate-800 text-base mb-2">Comentario del Pedido:</h4>
                     <p class="text-slate-700">{{ $comentarioTemporal }}</p>
                 </div>
             @endif
@@ -314,11 +334,16 @@
 
                     @if($hasMissingVista1Data || $hasMissingImeis)
                         <input type="hidden" name="action" value="{{ $hasMissingVista1Data ? 'back_to_1' : 'back_to_2' }}">
-                        <div class="mt-6 flex justify-end">
+                        <div class="mt-6 flex justify-end gap-3">
+                            <button type="submit" formaction="{{ $cancelUrl }}" formnovalidate
+                                onclick="document.getElementById('form-action-input').name='';"
+                                class="inline-flex items-center justify-center rounded-md duration-200 border shadow-sm py-2 px-3 rounded-md font-medium cursor-pointer focus:ring-4 focus:ring-primary focus:ring-opacity-20 focus-visible:outline-none dark:focus:ring-slate-700 dark:focus:ring-opacity-50 [&:hover:not(:disabled)]:bg-opacity-90 [&:hover:not(:disabled)]:border-opacity-90 [&:not(button)]:text-center disabled:opacity-70 disabled:cursor-not-allowed border-secondary text-slate-500 dark:border-darkmode-100/40 dark:text-slate-300 [&:hover:not(:disabled)]:bg-secondary/20 [&:hover:not(:disabled)]:dark:bg-darkmode-100/10 border border-slate-600 px-4 py-2 text-sm font-semibold text-slate-600 transition duration-200 hover:bg-slate-100"> 
+                                Cancelar
+                            </button>
                             <button type="submit"
                                 class="inline-flex items-center justify-center rounded-md border border-primary bg-primary px-4 py-2 font-semibold text-white">
                                 <i data-lucide="corner-up-left" class="mr-2 h-4 w-4"></i>
-                                {{ $hasMissingVista1Data ? 'Regresar a completar Vista 1' : 'Regresar a completar IMEIs' }}
+                                Devolver
                             </button>
                         </div>
                     @else

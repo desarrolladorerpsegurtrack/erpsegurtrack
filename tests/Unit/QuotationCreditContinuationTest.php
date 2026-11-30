@@ -91,6 +91,130 @@ class QuotationCreditContinuationTest extends TestCase
         $this->assertSame(550.0, (float) $submittedPayment['montoPago']);
     }
 
+    public function test_quotation_autodetraccion_saves_only_an_entered_comment_as_comment(): void
+    {
+        config(['locks.enabled' => false]);
+        $this->createSchema();
+
+        DB::table('cliente')->insert([
+            'idcliente' => 'CLIENTE-1',
+            'razonSocial' => 'Cliente de prueba',
+        ]);
+        DB::table('entidadbancaria')->insert([
+            'identidadBancaria' => 1,
+            'razonSocial' => 'Banco de la Nación',
+        ]);
+        DB::table('moneda')->insert([
+            'idmoneda' => 1,
+            'detalle' => 'Sol',
+            'simbolo' => 'S/',
+        ]);
+        $cxcService = new CxcService();
+
+        foreach ([
+            1 => 'Comentario real | con separador',
+            2 => '',
+        ] as $id => $comment) {
+            DB::table('cuentasporcobrar')->insert([
+                'idcuentasPorCobrar' => $id,
+                'cliente_idcliente' => 'CLIENTE-1',
+                'tipoCobro_idtipoCobros' => 1,
+                'moneda_idmoneda' => 1,
+                'descripcion' => 'COTIZACION:CT-AUTO-' . $id,
+                'montoOriginal' => 1000,
+                'montoActual' => 88,
+                'estado' => 'Pendiente Autodetracción',
+            ]);
+            DB::table('detallecxc')->insert([
+                'formaPago_idformaPago' => 1,
+                'cuentasPorCobrar_idcuentasPorCobrar' => $id,
+                'moneda_idmoneda' => 1,
+                'descripcion' => 'Detracción pendiente: 88.00',
+                'estado' => '0',
+            ]);
+
+            $cxcService->registrarDetraccionPendiente($id, null, null, $comment, '2026-11-06');
+
+            $movementInformation = (string) DB::table('bancos')
+                ->where('idbancos', DB::table('detallecxc')
+                    ->where('cuentasPorCobrar_idcuentasPorCobrar', $id)
+                    ->value('bancos_idbancos'))
+                ->value('informacion');
+            if ($comment !== '') {
+                $this->assertStringEndsWith('Comentario: ' . $comment, $movementInformation);
+            } else {
+                $this->assertStringNotContainsString(' | Comentario:', $movementInformation);
+            }
+        }
+    }
+
+    public function test_completing_quotation_autodetraccion_passes_the_submitted_comment_to_storage(): void
+    {
+        config(['locks.enabled' => false]);
+        $this->createSchema();
+
+        DB::table('cliente')->insert([
+            'idcliente' => 'CLIENTE-1',
+            'razonSocial' => 'Cliente de prueba',
+        ]);
+        DB::table('entidadbancaria')->insert([
+            'identidadBancaria' => 1,
+            'razonSocial' => 'Banco de la Nación',
+        ]);
+        DB::table('moneda')->insert([
+            'idmoneda' => 1,
+            'detalle' => 'Sol',
+            'simbolo' => 'S/',
+        ]);
+        DB::table('cotizacion')->insert([
+            'nroCotizacion' => 'CT-AUTO-COMMENT',
+            'estado' => '1',
+            'cliente_idcliente' => 'CLIENTE-1',
+            'moneda_idmoneda' => 1,
+            'formaPago_idformaPago' => 1,
+            'total' => 1000,
+        ]);
+        DB::table('cuentasporcobrar')->insert([
+            'idcuentasPorCobrar' => 1,
+            'cliente_idcliente' => 'CLIENTE-1',
+            'tipoCobro_idtipoCobros' => 1,
+            'moneda_idmoneda' => 1,
+            'descripcion' => 'COTIZACION:CT-AUTO-COMMENT',
+            'montoOriginal' => 1000,
+            'montoActual' => 88,
+            'estado' => 'Pendiente Autodetracción',
+        ]);
+        DB::table('detallecxc')->insert([
+            'formaPago_idformaPago' => 1,
+            'cuentasPorCobrar_idcuentasPorCobrar' => 1,
+            'moneda_idmoneda' => 1,
+            'descripcion' => 'Detracción pendiente: 88.00',
+            'estado' => '0',
+        ]);
+
+        $request = Request::create('/modulos/cuentas-por-cobrar/cotizacion/CT-AUTO-COMMENT/aprobar', 'POST', [
+            'completar_deduccion_pendiente' => '1',
+            'descripcion' => 'Comentario escrito por el usuario',
+            'fecha_pago' => '2026-11-25',
+        ], [], [], [
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest',
+        ]);
+
+        $response = (new CuentasPorCobrarController(
+            new CxcService(),
+            new CuentasPorCobrarService(),
+            new CotizacionService()
+        ))->approveQuotation($request, 'CT-AUTO-COMMENT');
+
+        $this->assertSame(200, $response->getStatusCode());
+        $movementInformation = (string) DB::table('bancos')->value('informacion');
+        $this->assertStringEndsWith(
+            'Comentario: Comentario escrito por el usuario',
+            $movementInformation
+        );
+    }
+
     public function test_partial_quotation_withholding_stays_pending_until_remaining_cash_is_paid(): void
     {
         config(['locks.enabled' => false]);
@@ -379,7 +503,7 @@ class QuotationCreditContinuationTest extends TestCase
             $table->increments('idbancos');
             $table->integer('entidadBancaria_identidadBancaria');
             $table->dateTime('fechaRegistro');
-            $table->string('informacion', 100);
+            $table->string('informacion', 250);
             $table->decimal('monto', 20, 2);
             $table->string('tipoMov', 1);
         });

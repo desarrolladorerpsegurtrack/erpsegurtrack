@@ -222,3 +222,325 @@
 [data-programaciones-calendar] .fc-theme-standard td {
     border-color: #e2e8f0;
 }
+
+/* Texto de las programaciones */
+[data-programaciones-calendar] .fc-event,
+[data-programaciones-calendar] .fc-event .fc-event-main,
+[data-programaciones-calendar] .fc-event .fc-event-title,
+[data-programaciones-calendar] .fc-event .fc-event-time {
+    color: #111827 !important;
+}
+
+[data-programaciones-calendar] .fc-event {
+    cursor: pointer;
+}
+
+.programaciones-upcoming-event {
+    display: flex;
+    width: 100%;
+    flex-direction: column;
+    align-items: flex-start;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    text-align: left;
+}
+
+.programaciones-upcoming-event:hover .programaciones-upcoming-event__title {
+    color: #a51d24;
+}
+
+.programaciones-upcoming-event__title {
+    color: #334155;
+    font-weight: 600;
+}
+
+.programaciones-upcoming-event__time,
+.programaciones-upcoming-event__location {
+    margin-top: 0.25rem;
+    color: #64748b;
+    font-size: 0.75rem;
+}
+
+.programaciones-event-modal[hidden] {
+    display: none;
+}
+
+.programaciones-event-modal {
+    position: fixed;
+    z-index: 2147483000;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 1rem;
+}
+
+.programaciones-event-modal__backdrop {
+    position: absolute;
+    inset: 0;
+    background: #000000c4;
+}
+
+.programaciones-event-modal__dialog {
+    position: relative;
+    z-index: 1;
+    width: min(100%, 58rem);
+    max-height: min(92vh, 54rem);
+    overflow-y: auto;
+    border: 1px solid #e1e5eb;
+    border-radius: 1rem;
+    background: #ffffff;
+    padding: 1.35rem 1.55rem;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+}
+
+.programaciones-event-modal__header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    padding-bottom: 1rem;
+}
+
+.programaciones-event-modal__eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.45rem;
+    color: #64748b;
+    font-size: 0.68rem;
+}
+
+.programaciones-event-modal__ticket {
+    border-radius: 999px;
+    background: #e8efff;
+    padding: 0.2rem 0.55rem;
+    color: #1d4ed8;
+    font-weight: 600;
+}
+
+.programaciones-event-modal__header h2 {
+    margin: 0;
+    color: #0f172a;
+    font-size: 1.35rem;
+    font-weight: 700;
+    line-height: 1.35;
+}
+
+.programaciones-event-modal__service-title {
+    margin: 0.2rem 0 0;
+    color: #334155;
+    font-size: 0.85rem;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.programaciones-event-modal__close {
+    display: inline-flex;
+    width: 2rem;
+    height: 2rem;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid #cbd5e1;
+    border-radius: 0.5rem;
+    background: #ffffff;
+    color: #475569;
+    font-size: 1.25rem;
+}
+
+.programaciones-event-modal__schedule {
+    display: grid;
+    grid-template-columns: minmax(5rem, 0.7fr) minmax(10rem, 2fr) minmax(6rem, 0.8fr) auto minmax(6rem, 0.8fr);
+    align-items: center;
+    gap: 0.85rem;
+    margin-bottom: 1.1rem;
+    border-radius: 0.75rem;
+    background: #f1f4f8;
+    padding: 0.85rem;
+}
+
+.programaciones-event-modal__schedule-item {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 0.18rem;
+}
+
+.programaciones-event-modal__schedule-item strong {
+    color: #0f172a;
+    font-size: 0.78rem;
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: pre-line;
+}
+
+.programaciones-event-modal__schedule-item .programaciones-event-modal__plate {
+    display: inline-flex;
+    align-self: flex-start;
+    border: 1.5px solid #1e293b;
+    border-radius: 0.45rem;
+    background: #ffffff;
+    padding: 0.12rem 0.5rem;
+    font-size: 1rem;
+    letter-spacing: 0.04em;
+}
+
+.programaciones-event-modal__label,
+.programaciones-event-modal__details dt,
+.programaciones-event-modal__contact dt {
+    color: #64748b;
+    font-size: 0.62rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.programaciones-event-modal__details .programaciones-event-modal__detail-label {
+    color: #000000;
+    font-size: 0.75rem;
+    font-weight: 700;
+}
+
+
+.programaciones-event-modal__details {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.95rem 1.25rem;
+    margin: 0;
+    padding: 0.15rem 0 1rem;
+}
+
+.programaciones-event-modal__details > div {
+    min-width: 0;
+}
+
+.programaciones-event-modal__details .is-wide {
+    grid-column: 1 / -1;
+}
+
+.programaciones-event-modal__details dd {
+    margin: 0.2rem 0 0;
+    color: #172554;
+    font-size: 0.78rem;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+.programaciones-event-modal__technicians {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+}
+
+.programaciones-event-modal__technician {
+    border-radius: 999px;
+    background: #fee2e2;
+    padding: 0.18rem 0.55rem;
+    color: #000000;
+    font-size: 0.7rem;
+}
+
+.programaciones-event-modal__contact {
+    border-top: 1px solid #e2e8f0;
+    padding: 0.85rem 0 0.95rem;
+}
+
+.programaciones-event-modal__contact h3 {
+    margin: 0 0 0.55rem;
+    color: #172554;
+    font-size: 0.78rem;
+    font-weight: 700;
+}
+
+.programaciones-event-modal__contact dl {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.75rem 1rem;
+    margin: 0;
+}
+
+.programaciones-event-modal__contact dd {
+    margin: 0.2rem 0 0;
+    color: #334155;
+    font-size: 0.76rem;
+    overflow-wrap: anywhere;
+}
+
+.programaciones-event-modal__observation {
+    border-radius: 0.7rem;
+    background: #fff6df;
+    padding: 0.7rem 0.85rem;
+}
+
+.programaciones-event-modal__observation .programaciones-event-modal__label {
+    color: #a16207;
+}
+
+.programaciones-event-modal__observation p {
+    margin: 0.22rem 0 0;
+    color: #713f12;
+    font-size: 0.76rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+}
+
+.programaciones-event-modal__components {
+    margin-top: 0.7rem;
+}
+
+.programaciones-event-modal__component-section {
+    padding: 0.55rem 0;
+}
+
+.programaciones-event-modal__component-section h3 {
+    margin: 0 0 0.4rem;
+    color: #172554;
+    font-size: 0.76rem;
+    font-weight: 700;
+}
+
+.programaciones-event-modal__component-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 1rem;
+    border: 1px solid #d8e0ea;
+    border-radius: 0.55rem;
+    padding: 0.5rem 0.7rem;
+    color: #1e293b;
+    font-size: 0.72rem;
+}
+
+.programaciones-event-modal__component-row span:last-child {
+    overflow-wrap: anywhere;
+    text-align: right;
+    color: #64748b;
+}
+
+@media (max-width: 639px) {
+    .programaciones-event-modal__dialog {
+        padding: 1rem;
+    }
+
+    .programaciones-event-modal__schedule {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+
+    .programaciones-event-modal__details {
+        grid-template-columns: 1fr;
+    }
+
+    .programaciones-event-modal__details .is-wide {
+        grid-column: auto;
+    }
+
+    .programaciones-event-modal__contact dl {
+        grid-template-columns: 1fr;
+    }
+
+    .programaciones-event-modal__component-row {
+        grid-template-columns: 1fr;
+        gap: 0.15rem;
+    }
+}

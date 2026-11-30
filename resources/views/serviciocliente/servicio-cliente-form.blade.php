@@ -41,9 +41,12 @@
 				const flag = clienteMeta[value];
 				return serverIsIntegrador || (!!value && (flag === true || flag === 1 || flag === '1' || flag === 'true' || flag === 'si' || flag === 'yes'));
 			};
-			const isCurrentServiceWiatag = () => {
+			const isCurrentServiceOptionalPhone = () => {
 				const detail = servicioMeta[readServicioValue()]?.detalle || '';
-				return String(detail).trim().replace(/\s+/g, ' ').toUpperCase() === 'SERVICIO DE APP WIATAG';
+				const normalizedDetail = String(detail).trim().replace(/\s+/g, ' ').toUpperCase();
+				return normalizedDetail === 'SERVICIO DE APP WIATAG'
+					|| normalizedDetail === 'SERVICIO DE COPILOTO VIRTUAL APP'
+					|| normalizedDetail === 'SERVICIO DE ALOJAMIENTO COPILOTO';
 			};
 
 			if (isEdit) {
@@ -135,7 +138,7 @@
 
 				numeroSelect.disabled = false;
 				const requiresPhone = !isIntegrador
-					&& !isCurrentServiceWiatag()
+					&& !isCurrentServiceOptionalPhone()
 					&& (!isEdit || getTomValue(estadoSelect) === 'activo');
 				if (requiresPhone) {
 					numeroSelect.setAttribute('required', 'required');

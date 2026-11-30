@@ -74,7 +74,7 @@
             'cuentasporpagar' => ['title' => 'Cuentas por Pagar', 'route' => 'modules.cuentasporpagar', 'icon' => 'credit-card'],
             'finanzas' => ['title' => 'Banco / Caja', 'route' => 'modules.finanzas.bancos.index', 'icon' => 'landmark'],
             'planificacion' => ['title' => 'Planificación', 'route' => 'modules.planificacion', 'icon' => 'layout'],
-            'programaciones' => ['title' => 'Programaciones', 'route' => 'modules.programaciones.operaciones.index', 'icon' => 'calendar-days'],
+            'programaciones' => ['title' => 'Programacion', 'route' => 'modules.programaciones.operaciones.index', 'icon' => 'calendar-days'],
             'clientes' => ['title' => 'Clientes', 'route' => 'modules.clientes', 'icon' => 'building-2'],
             'lineas_chips' => ['title' => 'Lineas y Chips', 'route' => 'modules.lineas-chips', 'icon' => 'smartphone'],
             'vehiculos' => ['title' => 'Vehículos', 'route' => 'modules.vehiculos', 'icon' => 'truck'],
@@ -242,6 +242,11 @@
             $userModuleActions->contains('ver')
             && $userModuleActions->contains('editar')
         );
+        $canAccessTipoCambio = $hasAnyAction('tipo_cambio');
+        $tipoCambioActions = collect($permissions->get('tipo_cambio', []));
+        $canCreateTipoCambio = $isAdmin || $tipoCambioActions->contains('crear');
+        $canEditTipoCambio = $isAdmin || $tipoCambioActions->contains('editar');
+        $tipoCambioCurrentUser = trim((string) ($authData['usuario'] ?? ''));
     @endphp
 
     <div
@@ -307,6 +312,13 @@
 
                             <div class="flex flex-1 items-center">
                                 <div class="ml-auto flex items-center gap-1">
+                                    @if($canAccessTipoCambio)
+                                        <button type="button" class="rounded-full p-2 hover:bg-slate-100"
+                                            data-tw-toggle="modal" data-tw-target="#tipo-cambio-modal"
+                                            aria-label="Tipo cambio" title="Tipo cambio">
+                                            <i data-lucide="circle-dollar-sign" class="stroke-[1] h-[18px] w-[18px]"></i>
+                                        </button>
+                                    @endif
                                     <a class="request-full-screen rounded-full p-2 hover:bg-slate-100"
                                         href="javascript:;" aria-label="Pantalla completa" title="Pantalla completa">
                                         <i data-lucide="expand" class="stroke-[1] h-[18px] w-[18px]"></i>
@@ -1420,6 +1432,165 @@
                     </div>
                 </div>
             </div>
+
+            @if($canAccessTipoCambio)
+                <div data-tw-backdrop="static" tabindex="-1" id="tipo-cambio-modal" aria-hidden="true"
+                    class="tipo-cambio-modal modal group fixed inset-0 z-[70] flex h-screen w-screen items-center justify-center overflow-y-auto p-4 opacity-0 invisible transition-[visibility,opacity] [&.show]:visible [&.show]:opacity-100 sm:p-6"
+                    data-tw-keyboard="false"
+                    data-index-url="{{ route('modules.tipo-cambio.index') }}"
+                    data-store-url="{{ route('modules.tipo-cambio.store') }}"
+                    data-sync-today-url="{{ route('modules.tipo-cambio.sync-today') }}"
+                    data-update-base-url="{{ url('/modules/tipo-cambio') }}"
+                    data-can-create="{{ $canCreateTipoCambio ? 'true' : 'false' }}"
+                    data-can-edit="{{ $canEditTipoCambio ? 'true' : 'false' }}"
+                    data-today="{{ today()->toDateString() }}"
+                    data-current-user="{{ $tipoCambioCurrentUser }}">
+                    <div class="tipo-cambio-dialog">
+                        <section class="tipo-cambio-dialog__surface" role="dialog" aria-modal="true"
+                            aria-labelledby="tipo-cambio-modal-title">
+                            <header class="tipo-cambio-header">
+                                <div class="tipo-cambio-heading">
+                                    <span class="tipo-cambio-heading__icon">
+                                        <i data-lucide="circle-dollar-sign" class="h-5 w-5 stroke-[1.7]"></i>
+                                    </span>
+                                    <div class="tipo-cambio-heading__copy">
+                                        <div class="tipo-cambio-heading__title-row">
+                                            <h2 id="tipo-cambio-modal-title">Tipo de Cambio</h2>
+                                            <span data-tipo-cambio-header-badge hidden>Vista dividida · Edición</span>
+                                        </div>
+                                        <p>Consulta de registros históricos y mantenimiento diario (USD / PEN)</p>
+                                    </div>
+                                </div>
+                                <button type="button" data-tw-dismiss="modal" aria-label="Cerrar" class="tipo-cambio-close">
+                                    <i data-lucide="x" class="h-5 w-5"></i>
+                                </button>
+                            </header>
+
+                            <div class="tipo-cambio-modal__body">
+                                <div data-tipo-cambio-layout class="tipo-cambio-layout">
+                                    <section class="tipo-cambio-history">
+                                        <div class="tipo-cambio-toolbar">
+                                            <label class="tipo-cambio-search">
+                                                <i data-lucide="search" aria-hidden="true"></i>
+                                                <input type="search" data-tipo-cambio-search
+                                                    placeholder="Buscar por valor, usuario...">
+                                            </label>
+                                            <div class="tipo-cambio-date-filters">
+                                                <label>
+                                                    <span>Desde</span>
+                                                    <input type="date" data-tipo-cambio-from
+                                                        aria-label="Filtrar desde la fecha">
+                                                </label>
+                                                <label>
+                                                    <span>Hasta</span>
+                                                    <input type="date" data-tipo-cambio-to
+                                                        aria-label="Filtrar hasta la fecha">
+                                                </label>
+                                            </div>
+                                            <button type="button" data-tipo-cambio-filter class="tipo-cambio-button tipo-cambio-button--filter">
+                                                <i data-lucide="filter" class="h-4 w-4"></i>
+                                                Filtrar
+                                            </button>
+                                            @if($canCreateTipoCambio)
+                                                <button type="button" data-tipo-cambio-sync-today hidden
+                                                    class="tipo-cambio-button tipo-cambio-button--sync">
+                                                    <i data-lucide="refresh-cw" class="h-4 w-4"></i>
+                                                    <span>Actualizar hoy</span>
+                                                </button>
+                                            @endif
+                                            @if($canCreateTipoCambio)
+                                                <button type="button" data-tipo-cambio-create class="tipo-cambio-button tipo-cambio-button--primary">
+                                                    <i data-lucide="plus" class="h-4 w-4"></i>
+                                                    Crear
+                                                </button>
+                                            @endif
+                                        </div>
+
+                                        <p data-tipo-cambio-error role="alert" class="tipo-cambio-notice" hidden></p>
+
+                                        <div class="tipo-cambio-table-wrap">
+                                            <table class="tipo-cambio-table">
+                                                <thead>
+                                                    <tr>
+                                                        <th>Fecha</th>
+                                                        <th>Valor (S/)</th>
+                                                        <th>Tipo</th>
+                                                        <th>Estado</th>
+                                                        <th>Actualización / Usuario</th>
+                                                        @if($canEditTipoCambio)
+                                                            <th class="tipo-cambio-action-heading">Acción</th>
+                                                        @endif
+                                                    </tr>
+                                                </thead>
+                                                <tbody data-tipo-cambio-rows>
+                                                    <tr>
+                                                        <td colspan="{{ $canEditTipoCambio ? 6 : 5 }}"
+                                                            class="tipo-cambio-empty">
+                                                            Cargando tipos de cambio...
+                                                        </td>
+                                                    </tr>
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                        <div class="tipo-cambio-table-footer">
+                                            <span data-tipo-cambio-count>Mostrando 0 registros</span>
+                                            <span class="tipo-cambio-legend">
+                                                <span><i class="tipo-cambio-legend__dot tipo-cambio-legend__dot--active"></i>Activo</span>
+                                                <span><i class="tipo-cambio-legend__dot tipo-cambio-legend__dot--past"></i>Pasado</span>
+                                            </span>
+                                        </div>
+                                    </section>
+
+                                    @if($canCreateTipoCambio || $canEditTipoCambio)
+                                        <section data-tipo-cambio-form-panel class="tipo-cambio-form-panel" hidden>
+                                            <div class="tipo-cambio-form-heading">
+                                                <div class="tipo-cambio-form-title">
+                                                    <p data-tipo-cambio-form-mode></p>
+                                                    <h3 data-tipo-cambio-form-title></h3>
+                                                    <p data-tipo-cambio-form-description></p>
+                                                </div>
+                                                <button type="button" data-tipo-cambio-cancel aria-label="Cerrar formulario" class="tipo-cambio-close tipo-cambio-close--light">
+                                                        <i data-lucide="x" class="h-4 w-4"></i>
+                                                </button>
+                                            </div>
+
+                                            <form data-tipo-cambio-form>
+                                                <div class="tipo-cambio-form-fields">
+                                                    <label>
+                                                        <span>Fecha <b>*</b></span>
+                                                        <input name="fecha" type="date" required>
+                                                    </label>
+                                                    <label>
+                                                        <span>Valor (DECIMAL 5,2) <b>*</b></span>
+                                                        <div class="tipo-cambio-value-input">
+                                                            <span>S/</span>
+                                                            <input name="valor" type="number" min="0.01" max="999.99" step="0.01"
+                                                                required placeholder="0.00">
+                                                        </div>
+                                                    </label>
+                                                </div>
+                                                <div data-tipo-cambio-form-meta class="tipo-cambio-form-meta">
+                                                    <div><span>Usuario responsable</span><strong data-tipo-cambio-meta-user></strong></div>
+                                                    <div data-tipo-cambio-meta-updated-row><span>Última actualización</span><strong data-tipo-cambio-meta-updated></strong></div>
+                                                </div>
+                                                <p data-tipo-cambio-form-error role="alert" class="tipo-cambio-notice" hidden></p>
+                                                <div class="tipo-cambio-form-actions">
+                                                    <button type="button" data-tipo-cambio-cancel class="tipo-cambio-button tipo-cambio-button--secondary">
+                                                        Cancelar
+                                                    </button>
+                                                    <button type="submit" data-tipo-cambio-save class="tipo-cambio-button tipo-cambio-button--primary">
+                                                        Guardar
+                                                    </button>
+                                                </div>
+                                            </form>
+                                        </section>
+                                    @endif
+                                </div>
+                            </div>
+                        </section>
+                    </div>
+                </div>
+            @endif
 
             <div data-tw-backdrop="" tabindex="-1" id="notifications-panel"
                 class="modal group transition-[visibility,opacity] w-screen h-screen fixed left-0 top-0 [&:not(.show)]:duration-[0s,0.2s] [&:not(.show)]:delay-[0.2s,0s] [&:not(.show)]:invisible [&:not(.show)]:opacity-0 [&.show]:visible [&.show]:opacity-100 [&.show]:duration-[0s,0.4s]">

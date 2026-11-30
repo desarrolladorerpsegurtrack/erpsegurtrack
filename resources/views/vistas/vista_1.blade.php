@@ -17,7 +17,7 @@
 
 @section('content')
     <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-xl font-semibold text-slate-900">
+        <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-2xl font-semibold text-slate-900">
             <span class="h-5 w-1.5 shrink-0 rounded-full bg-danger" aria-hidden="true"></span>
             <span class="truncate">{{ $title ?? 'Asignación de Placas y Servicios' }}</span>
         </h1>
@@ -26,6 +26,11 @@
             Fase {{ $currentStep }} de {{ $totalSteps }}
         </span>
     </div>
+    @if(session('error'))
+        <div class="mb-4 rounded-md border border-danger/20 bg-danger/10 px-4 py-3 text-sm text-danger" role="alert">
+            {{ session('error') }}
+        </div>
+    @endif
     <div class="box box--stacked grid grid-cols-12">
         <div class="col-span-12 box min-w-0 max-w-full p-5">
             <h2 class="mb-3 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
@@ -82,7 +87,7 @@
                                     <span class="flex h-9 w-9 items-center justify-center rounded-full" style="background-color: #fef3c7; color: #d97706;">
                                         <i data-lucide="message-circle" class="h-5 w-5" aria-hidden="true"></i>
                                     </span>
-                                    Comentarios de la Cotización:
+                                    Comentarios de la Cotización
                                 </h3>
                                 @php
                                     $cotizacionesComentarios = $cotizacionesComentarios ?? collect([]);
@@ -91,7 +96,7 @@
                                     <ol class="m-0 space-y-1 pl-5 text-sm text-slate-700">
                                         @foreach($cotizacionesComentarios as $idx => $comentario)
                                             @if(!empty($comentario->comentario))
-                                                <li class="list-decimal break-words">{{ $comentario->comentario }}</li>
+                                                <li class="list-decimal break-words mb-2">{{ $comentario->comentario }}</li>
                                             @endif
                                         @endforeach
                                     </ol>
@@ -119,7 +124,7 @@
                                             ? \App\Support\ServicePeriod::label($srv->periodo ?? null)
                                             : '';
                                     @endphp
-                                    <li class="list-disc marker:text-red-600">
+                                    <li class="list-disc marker:text-red-600 mb-2">
                                         <strong>{{ (int) $srv->cantidad }}x</strong> {{ $srv->producto }}
                                         @if($periodoPlan !== '')
                                             - {{ $periodoPlan }}
@@ -139,16 +144,33 @@
                                 los equipos mostrados abajo.</p>
                         </div>
                     @endif
+                    @php
+                        $selectedContactoId = old('contacto_idcontacto', $ticket->contacto_idcontacto ?? '');
+                        $selectedContacto = collect($contactosCliente ?? [])
+                            ->firstWhere('id', (int) $selectedContactoId);
+                    @endphp
                     <div class="flex flex-col gap-3 border-b pb-2 mb-4 md:flex-row md:items-center md:justify-between">
                         <h2 class="flex items-center gap-2 text-base font-semibold text-slate-800">
                             <i data-lucide="car-front" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
                             Asignación por Equipo
                         </h2>
-                        <button type="button"
-                            class="inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-semibold text-white transition duration-200 bg-danger" onclick="abrirModalPlaca()">
-                            <i data-lucide="plus" class="w-4 h-4 mr-1"></i>
-                            <span>Añadir Placa / Vehículo</span>
-                        </button>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <button type="button"
+                                class="inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-semibold text-white transition duration-200 bg-danger" onclick="abrirModalPlaca()">
+                                <i data-lucide="plus" class="w-4 h-4 mr-1"></i>
+                                <span>Añadir Placa / Vehículo</span>
+                            </button>
+                            <button type="button" id="abrir-modal-contacto"
+                                class="inline-flex items-center justify-center rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition duration-200 hover:bg-slate-50"
+                                @disabled(empty($clienteId))>
+                                <i data-lucide="contact" class="mr-1 h-4 w-4"></i>
+                                <span>Contacto</span>
+                            </button>
+                            <span id="contacto-seleccionado-label" class="text-xs text-slate-900">
+                                {{ $selectedContacto['label'] ?? ($selectedContactoId ? 'Contacto seleccionado' : 'Sin contacto seleccionado') }}
+                            </span>
+
+                        </div>
                     </div>
 
                     <form id="asignacion-form" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista">
@@ -156,6 +178,7 @@
                         <input type="hidden" name="current_vista_id" value="{{ $vista->idvista ?? '' }}">
                         <input type="hidden" name="action" value="{{ $actionValue ?? 'save' }}">
                         <input type="hidden" name="planes_present" value="1">
+                        <input type="hidden" id="contacto_idcontacto" name="contacto_idcontacto" value="{{ $selectedContactoId }}">
                         <input type="hidden" id="erp-lock-resource" value="{{ $lockResource ?? 'ticket.vista' }}">
                         <input type="hidden" id="erp-lock-id" value="{{ $lockId ?? ($ticket->idticket ?? '') }}">
 
@@ -178,7 +201,7 @@
                                     ->unique()
                                     ->all();
                                 $categoriasAsignacion = array_intersect_key($categoriasAsignacion, array_flip($categoriasDisponibles));
-                                $tablaMinWidth = 950 + (count($categoriasAsignacion) * 360);
+                                $tablaMinWidth = 1170 + (count($categoriasAsignacion) * 360);
                             @endphp
                             <div id="form-validation-error" class="hidden mb-4 rounded-md border border-danger/20 bg-danger/10 px-4 py-3 text-sm text-danger"></div>
                             <div class="overflow-visible rounded-3xl border border-slate-300 bg-slate-50 shadow-sm mb-6">
@@ -190,6 +213,7 @@
                                             <th class="px-4 py-3" style="width: 280px;">Producto</th>
                                             <th class="px-4 py-3" style="width: 180px;">Placa / Vehículo</th>
                                             <th class="px-4 py-3" style="width: 200px;">Número Telefónico</th>
+                                            <th class="px-4 py-3" style="width: 220px;">Plataforma</th>
                                             @foreach($categoriasAsignacion as $categoriaLabel)
                                                 <th class="px-4 py-3" style="width: 320px;">{{ $categoriaLabel }}</th>
                                             @endforeach
@@ -205,7 +229,9 @@
                                                 @endphp
                                                 <tr class="planes-container border-t border-slate-300 bg-white"
                                                     data-input-name="planes[{{ $item->iddetalleCotizacion }}][{{ $i }}][]"
-                                                    data-row-id="{{ $item->iddetalleCotizacion }}_{{ $i }}">
+                                                    data-row-id="{{ $item->iddetalleCotizacion }}_{{ $i }}"
+                                                    data-detail-id="{{ $item->iddetalleCotizacion }}"
+                                                    data-product-key="{{ $item->almacen_idalmacen }}">
                                                     <td data-label="Producto" class="px-4 py-4 text-slate-900 vertical-align-middle">
                                                         <div class="w-full">
                                                             <div class="font-medium truncate" title="{{ $item->producto }}">
@@ -221,7 +247,7 @@
                                                         <div class="w-full">
                                                             <select name="placas[{{ $item->iddetalleCotizacion }}][]"
                                                                 class="tom-select placa-select w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-primary focus:ring-1 focus:ring-primary"
-                                                                data-placeholder="Selecciona una placa">
+                                                                data-placeholder="Selecciona placa">
                                                                 <option value="">Selecciona placa</option>
                                                                 @if($selectedPlaca && !collect($vehiculos ?? [])->pluck('placa')->contains($selectedPlaca))
                                                                     <option value="{{ $selectedPlaca }}" selected>{{ $selectedPlaca }}</option>
@@ -232,7 +258,7 @@
                                                                     @endforeach
                                                                 @endif
                                                             </select>
-                                                            <div class="placa-error text-danger text-xs mt-2 hidden">Placa duplicada o inválida.</div>
+                                                            <div class="placa-error text-danger text-xs mt-2 hidden">Placa duplicada.</div>
                                                         </div>
                                                     </td>
 
@@ -257,6 +283,12 @@
                                                             </select>
                                                             <div class="numero-error text-danger text-xs mt-2 hidden">Número duplicado o inválido.</div>
                                                         </div>
+                                                    </td>
+
+                                                    <td data-label="Plataforma" class="px-4 py-4 align-top">
+                                                        <ul class="platform-summary m-0 w-full list-none space-y-1 p-0 text-xs text-slate-700" aria-live="polite">
+                                                            <li class="text-slate-500">Sin plataforma</li>
+                                                        </ul>
                                                     </td>
 
                                                     @foreach($categoriasAsignacion as $categoria => $categoriaLabel)
@@ -304,10 +336,685 @@
             @endif
         </div>
     </div>
+
+    @if(!empty($clienteId))
+        <style>
+            #modal-contacto-vista1 {
+                position: fixed !important;
+                inset: 0 !important;
+                z-index: 2147483647 !important;
+                display: none !important;
+                align-items: center;
+                justify-content: center;
+                padding: 16px;
+                background: rgb(0 0 0 / 71%);
+                font: 14px/1.45 "Inter", "Segoe UI", system-ui, sans-serif;
+                color: #172033;
+            }
+
+            #modal-contacto-vista1.is-open {
+                display: flex !important;
+            }
+
+            #modal-contacto-vista1,
+            #modal-contacto-vista1 *,
+            #modal-contacto-vista1 *::before,
+            #modal-contacto-vista1 *::after {
+                box-sizing: border-box;
+            }
+
+            #modal-contacto-vista1 button,
+            #modal-contacto-vista1 input,
+            #modal-contacto-vista1 select {
+                font: inherit;
+                color: inherit;
+            }
+
+            #modal-contacto-vista1 .contacto-modal {
+                display: flex;
+                flex-direction: column;
+                width: min(960px, 100%);
+                max-height: min(720px, 100%);
+                overflow: hidden;
+                border: 1px solid #e1e5ea;
+                border-radius: 16px;
+                background: #fff;
+                box-shadow: 0 24px 60px rgba(20, 28, 45, .18);
+            }
+
+            #modal-contacto-vista1 .contacto-header {
+                display: flex;
+                flex: none;
+                align-items: flex-start;
+                justify-content: space-between;
+                gap: 16px;
+                padding: 22px 26px 18px;
+                border-bottom: 1px solid #dfe3e8;
+            }
+
+            #modal-contacto-vista1 .contacto-header h2 {
+                margin: 0 0 4px;
+                color: #172033;
+                font-size: 19px;
+                font-weight: 700;
+                line-height: 1.25;
+                letter-spacing: -.02em;
+            }
+
+            #modal-contacto-vista1 .contacto-header p {
+                margin: 0;
+                color: #667085;
+                font-size: 13.5px;
+            }
+
+            #modal-contacto-vista1 .contacto-close {
+                display: grid;
+                width: 36px;
+                height: 36px;
+                flex: none;
+                place-items: center;
+                border: 1px solid #dfe3e8;
+                border-radius: 9px;
+                background: #fff;
+                color: #64748b;
+                cursor: pointer;
+                font-size: 19px;
+            }
+
+            #modal-contacto-vista1 .contacto-body {
+                display: grid;
+                grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+                flex: 1;
+                min-height: 0;
+            }
+
+            #modal-contacto-vista1 .contacto-section {
+                display: flex;
+                min-width: 0;
+                min-height: 0;
+                flex-direction: column;
+                padding: 22px 26px;
+            }
+
+            #modal-contacto-vista1 .contacto-left {
+                border-right: 1px solid #dfe3e8;
+                background: #f7f8fa;
+            }
+
+            #modal-contacto-vista1 .contacto-section-heading {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 10px;
+                margin-bottom: 14px;
+            }
+
+            #modal-contacto-vista1 .contacto-section-heading h3 {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                margin: 0;
+                color: #172033;
+                font-size: 14px;
+                font-weight: 700;
+            }
+
+            #modal-contacto-vista1 .contacto-count {
+                padding: 2px 8px;
+                border-radius: 999px;
+                background: #e9edf2;
+                color: #64748b;
+                font-size: 12px;
+            }
+
+            #modal-contacto-vista1 .contacto-clear {
+                padding: 0;
+                border: 0;
+                background: none;
+                color: #e31e2f;
+                cursor: pointer;
+                font-size: 12.5px;
+                text-decoration: underline;
+            }
+
+            #modal-contacto-vista1 .contacto-clear:disabled {
+                color: #98a2b3;
+                cursor: not-allowed;
+            }
+
+            #modal-contacto-vista1 .contacto-search {
+                position: relative;
+                margin-bottom: 14px;
+            }
+
+            #modal-contacto-vista1 .contacto-search svg {
+                position: absolute;
+                top: 50%;
+                left: 13px;
+                width: 16px;
+                height: 16px;
+                transform: translateY(-50%);
+                color: #7a8798;
+            }
+
+            #modal-contacto-vista1 .contacto-input {
+                display: block;
+                width: 100%;
+                height: 42px;
+                padding: 0 13px;
+                border: 1px solid #d8dee6;
+                border-radius: 9px;
+                outline: none;
+                background: #fff;
+                color: #172033;
+                font-size: 13px;
+            }
+
+            #modal-contacto-vista1 .contacto-search .contacto-input {
+                padding-left: 40px;
+            }
+
+            #modal-contacto-vista1 .contacto-input:focus,
+            #modal-contacto-vista1 .contacto-pick:focus-visible,
+            #modal-contacto-vista1 .contacto-btn:focus-visible {
+                border-color: #e31e2f;
+                outline: none;
+                box-shadow: 0 0 0 3px rgba(227, 30, 47, .1);
+            }
+
+            #modal-contacto-vista1 .contacto-input::placeholder {
+                color: #8a94a6;
+                opacity: 1;
+            }
+
+            #modal-contacto-vista1 .contacto-list {
+                display: flex;
+                min-height: 0;
+                flex: 1;
+                flex-direction: column;
+                gap: 9px;
+                overflow: auto;
+            }
+
+            #modal-contacto-vista1 .contacto-card {
+                display: flex;
+                align-items: center;
+                gap: 12px;
+                padding: 11px 12px;
+                border: 1px solid #dfe4ea;
+                border-radius: 10px;
+                background: #fff;
+                transition: border-color .15s ease, box-shadow .15s ease, background .15s ease;
+            }
+
+            #modal-contacto-vista1 .contacto-card:hover {
+                border-color: #cbd3dd;
+                box-shadow: 0 3px 10px rgba(15, 23, 42, .05);
+            }
+
+            #modal-contacto-vista1 .contacto-card.is-selected {
+                border-color: #e31e2f;
+                background: #fff1f2;
+                box-shadow: 0 0 0 1px rgba(227, 30, 47, .05);
+            }
+
+            #modal-contacto-vista1 .contacto-avatar {
+                display: grid;
+                width: 39px;
+                height: 39px;
+                flex: none;
+                place-items: center;
+                border: 1px solid #dfe4ea;
+                border-radius: 50%;
+                background: #f0f2f5;
+                color: #475467;
+                font-size: 13px;
+                font-weight: 700;
+            }
+
+            #modal-contacto-vista1 .is-selected .contacto-avatar {
+                border-color: #e31e2f;
+                background: #e31e2f;
+                color: #fff;
+            }
+
+            #modal-contacto-vista1 .contacto-info {
+                min-width: 0;
+                flex: 1;
+            }
+
+            #modal-contacto-vista1 .contacto-name {
+                overflow: hidden;
+                color: #172033;
+                font-size: 13px;
+                font-weight: 700;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+
+            #modal-contacto-vista1 .contacto-meta {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                margin-top: 3px;
+                color: #667085;
+                font-size: 12.5px;
+            }
+
+            #modal-contacto-vista1 .contacto-tag {
+                padding: 2px 8px;
+                border: 1px solid #e0e5eb;
+                border-radius: 999px;
+                background: #eef1f5;
+                color: #667085;
+                font-size: 11.5px;
+                font-weight: 600;
+            }
+
+            #modal-contacto-vista1 .contacto-pick {
+                height: 34px;
+                flex: none;
+                padding: 0 14px;
+                border: 1px solid #d7dde5;
+                border-radius: 8px;
+                background: #fff;
+                color: #334155;
+                cursor: pointer;
+                font-size: 12.5px;
+                font-weight: 700;
+            }
+
+            #modal-contacto-vista1 .is-selected .contacto-pick {
+                border-color: #e31e2f;
+                background: #e31e2f;
+                color: #fff;
+            }
+
+            #modal-contacto-vista1 .contacto-empty {
+                padding: 28px 8px;
+                color: #667085;
+                text-align: center;
+            }
+
+            #modal-contacto-vista1 .contacto-right {
+                background: #fff;
+            }
+
+            #modal-contacto-vista1 .contacto-form {
+                display: flex;
+                min-height: 0;
+                flex: 1;
+                flex-direction: column;
+            }
+
+            #modal-contacto-vista1 .contacto-fields {
+                min-height: 0;
+                flex: 1;
+                overflow: auto;
+                padding: 2px 4px 4px 2px;
+                margin: 0 -4px 0 -2px;
+            }
+
+            #modal-contacto-vista1 fieldset {
+                padding: 0;
+                margin: 0 0 21px;
+                border: 0;
+            }
+
+            #modal-contacto-vista1 legend {
+                display: flex;
+                width: 100%;
+                align-items: center;
+                gap: 10px;
+                padding: 0;
+                margin-bottom: 11px;
+                color: #667085;
+                font-size: 12.5px;
+                font-weight: 700;
+            }
+
+            #modal-contacto-vista1 legend::after {
+                height: 1px;
+                flex: 1;
+                background: #dfe3e8;
+                content: "";
+            }
+
+            #modal-contacto-vista1 .contacto-grid {
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+                gap: 14px;
+            }
+
+            #modal-contacto-vista1 .contacto-full {
+                grid-column: 1 / -1;
+            }
+
+            #modal-contacto-vista1 .contacto-field label {
+                display: block;
+                margin-bottom: 6px;
+                color: #172033;
+                font-size: 12.8px;
+                font-weight: 650;
+            }
+
+            #modal-contacto-vista1 .contacto-required {
+                color: #e31e2f;
+            }
+
+            #modal-contacto-vista1 .contacto-hint {
+                margin-left: 4px;
+                color: #7a8798;
+                font-size: 11.5px;
+                font-weight: 400;
+            }
+
+            #modal-contacto-vista1 select.contacto-input {
+                appearance: none;
+                padding-right: 40px;
+                background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23667085' stroke-width='2'%3E%3Cpath d='m1 1 5 5 5-5'/%3E%3C/svg%3E");
+                background-repeat: no-repeat;
+                background-position: right 13px center;
+            }
+
+            #modal-contacto-vista1 .contacto-type-picker {
+                position: relative;
+            }
+
+            #modal-contacto-vista1 .contacto-type-native {
+                position: absolute;
+                width: 1px;
+                height: 1px;
+                padding: 0;
+                overflow: hidden;
+                clip: rect(0, 0, 0, 0);
+                white-space: nowrap;
+                border: 0;
+            }
+
+            #modal-contacto-vista1 .contacto-type-trigger {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                text-align: left;
+                cursor: pointer;
+            }
+
+            #modal-contacto-vista1 .contacto-type-trigger svg {
+                width: 16px;
+                height: 16px;
+                flex: none;
+                color: #667085;
+                transition: transform .15s ease;
+            }
+
+            #modal-contacto-vista1 .contacto-type-picker.is-open .contacto-type-trigger svg {
+                transform: rotate(180deg);
+            }
+
+            #modal-contacto-vista1 .contacto-type-options {
+                position: absolute;
+                z-index: 20;
+                top: calc(100% + 4px);
+                right: 0;
+                left: 0;
+                display: none;
+                max-height: 232px;
+                overflow-y: auto;
+                padding: 4px;
+                border: 1px solid #d8dee6;
+                border-radius: 9px;
+                background: #fff;
+                box-shadow: 0 8px 20px rgba(20, 28, 45, .14);
+                overscroll-behavior: contain;
+            }
+
+            #modal-contacto-vista1 .contacto-type-picker.is-open .contacto-type-options {
+                display: block;
+            }
+
+            #modal-contacto-vista1 .contacto-type-option {
+                display: block;
+                width: 100%;
+                min-height: 32px;
+                padding: 7px 10px;
+                border: 0;
+                border-radius: 6px;
+                background: #fff;
+                color: #172033;
+                cursor: pointer;
+                text-align: left;
+                font-size: 13px;
+            }
+
+            #modal-contacto-vista1 .contacto-type-option:hover,
+            #modal-contacto-vista1 .contacto-type-option:focus-visible {
+                outline: none;
+                background: #f1f5f9;
+            }
+
+            #modal-contacto-vista1 .contacto-type-option.is-selected {
+                background: #e31e2f;
+                color: #fff;
+            }
+
+            #modal-contacto-vista1 .contacto-feedback {
+                padding: 8px 10px;
+                margin: 0 0 10px;
+                border-radius: 6px;
+                font-size: 12px;
+            }
+
+            #modal-contacto-vista1 .contacto-feedback:empty {
+                display: none;
+            }
+
+            #modal-contacto-vista1 .contacto-feedback.success {
+                background: #ecfdf3;
+                color: #117a4d;
+            }
+
+            #modal-contacto-vista1 .contacto-feedback.error {
+                background: #fef3f2;
+                color: #c0262d;
+            }
+
+            #modal-contacto-vista1 .contacto-footer {
+                display: flex;
+                align-items: center;
+                justify-content: flex-end;
+                gap: 12px;
+                padding-top: 15px;
+                margin-top: auto;
+                border-top: 1px solid #dfe3e8;
+            }
+
+            #modal-contacto-vista1 .contacto-btn {
+                height: 40px;
+                padding: 0 18px;
+                border: 1px solid #d7dde5;
+                border-radius: 9px;
+                background: #fff;
+                cursor: pointer;
+                font-size: 13px;
+                font-weight: 700;
+            }
+
+            #modal-contacto-vista1 .contacto-btn-primary {
+                min-width: 150px;
+                border-color: #e31e2f;
+                background: #e31e2f;
+                color: #fff;
+            }
+
+            #modal-contacto-vista1 .contacto-btn-primary:hover {
+                border-color: #c91828;
+                background: #c91828;
+            }
+
+            @media (max-width: 760px) {
+                #modal-contacto-vista1 {
+                    align-items: stretch;
+                    padding: 0;
+                }
+
+                #modal-contacto-vista1 .contacto-modal {
+                    width: 100%;
+                    max-height: 100vh;
+                    border: 0;
+                    border-radius: 0;
+                }
+
+                #modal-contacto-vista1 .contacto-body {
+                    display: block;
+                    overflow: auto;
+                }
+
+                #modal-contacto-vista1 .contacto-section {
+                    overflow: visible;
+                    padding: 18px;
+                }
+
+                #modal-contacto-vista1 .contacto-left {
+                    border-right: 0;
+                    border-bottom: 1px solid #dfe3e8;
+                }
+
+                #modal-contacto-vista1 .contacto-list,
+                #modal-contacto-vista1 .contacto-fields {
+                    overflow: visible;
+                }
+
+                #modal-contacto-vista1 .contacto-grid {
+                    grid-template-columns: 1fr;
+                }
+
+                #modal-contacto-vista1 .contacto-full {
+                    grid-column: auto;
+                }
+
+                #modal-contacto-vista1 .contacto-footer {
+                    flex-direction: column;
+                    align-items: stretch;
+                }
+            }
+
+            @media (prefers-reduced-motion: reduce) {
+                #modal-contacto-vista1 *,
+                #modal-contacto-vista1 *::before,
+                #modal-contacto-vista1 *::after {
+                    transition: none !important;
+                }
+            }
+        </style>
+        <div id="modal-contacto-vista1" class="contacto-overlay"
+            role="dialog" aria-modal="true" aria-labelledby="modal-contacto-title" aria-hidden="true">
+            <div class="contacto-modal">
+                <header class="contacto-header">
+                    <div>
+                        <h2 id="modal-contacto-title">Seleccionar o crear contacto</h2>
+                        <p>Elige un contacto existente o créalo sin salir del formulario.</p>
+                    </div>
+                    <button type="button" id="cerrar-modal-contacto" aria-label="Cerrar"
+                        class="contacto-close">
+                        &times;
+                    </button>
+                </header>
+                <div class="contacto-body">
+                    <section class="contacto-section contacto-left" aria-label="Contactos existentes">
+                        <div class="contacto-section-heading">
+                            <h3>Contactos <span id="contacto-count" class="contacto-count">0</span></h3>
+                            <button type="button" id="contacto-quitar-seleccion" class="contacto-clear">Quitar selección</button>
+                        </div>
+                        <div class="contacto-search">
+                            <i data-lucide="search" aria-hidden="true"></i>
+                            <input id="contacto-buscar" type="search" placeholder="Buscar por nombre o número"
+                                aria-label="Buscar contacto" class="contacto-input">
+                        </div>
+                        <div id="contacto-lista" class="contacto-list"></div>
+                    </section>
+                    <section class="contacto-section contacto-right" aria-label="Crear contacto rápido">
+                        <div class="contacto-section-heading">
+                            <h3>Crear contacto rápido</h3>
+                            <span class="contacto-hint"><span class="contacto-required">*</span> Obligatorio</span>
+                        </div>
+                        <form id="contacto-crear-form" class="contacto-form">
+                            <div class="contacto-fields">
+                                <fieldset>
+                                    <legend>Datos del contacto</legend>
+                                    <div class="contacto-grid">
+                                        <div class="contacto-field contacto-full">
+                                            <label for="contacto-tipo">Tipo de contacto <span class="contacto-required">*</span></label>
+                                            <div id="contacto-type-picker" class="contacto-type-picker">
+                                                <button type="button" id="contacto-type-trigger" class="contacto-input contacto-type-trigger"
+                                                    aria-haspopup="listbox" aria-expanded="false" aria-controls="contacto-type-options">
+                                                    <span id="contacto-type-value">Selecciona tipo</span>
+                                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                                        <path d="m6 9 6 6 6-6"></path>
+                                                    </svg>
+                                                </button>
+                                                <select id="contacto-tipo" name="tipoContacto_idtipoContacto" class="contacto-type-native" tabindex="-1" aria-hidden="true">
+                                                    <option value="">Selecciona tipo</option>
+                                                    @foreach($contactoTipos ?? [] as $tipo)
+                                                        <option value="{{ $tipo['id'] }}">{{ $tipo['label'] }}</option>
+                                                    @endforeach
+                                                </select>
+                                                <div id="contacto-type-options" class="contacto-type-options" role="listbox" aria-label="Tipo de contacto"></div>
+                                            </div>
+                                        </div>
+                                        <div class="contacto-field">
+                                            <label for="contacto-nombre">Nombre y apellido <span class="contacto-required">*</span><span class="contacto-hint">mín. 5 caracteres</span></label>
+                                            <input id="contacto-nombre" name="nombreApellido" type="text" minlength="5" maxlength="100" required class="contacto-input">
+                                        </div>
+                                        <div class="contacto-field">
+                                            <label for="contacto-cargo">Cargo</label>
+                                            <input id="contacto-cargo" name="cargo" type="text" minlength="2" maxlength="50" class="contacto-input">
+                                        </div>
+                                    </div>
+                                </fieldset>
+                                <fieldset>
+                                    <legend>Correo electrónico</legend>
+                                    <div class="contacto-grid">
+                                        <div class="contacto-field">
+                                            <label for="contacto-correo">Correo <span class="contacto-required">*</span></label>
+                                            <input id="contacto-correo" name="correo" type="email" maxlength="100" required placeholder="nombre@empresa.com" class="contacto-input">
+                                        </div>
+                                        <div class="contacto-field">
+                                            <label for="contacto-correo2">Correo alterno</label>
+                                            <input id="contacto-correo2" name="correo2" type="email" maxlength="100" class="contacto-input">
+                                        </div>
+                                    </div>
+                                </fieldset>
+                                <fieldset>
+                                    <legend>Teléfono</legend>
+                                    <div class="contacto-grid">
+                                        <div class="contacto-field">
+                                            <label for="contacto-numero">Número <span class="contacto-required">*</span><span class="contacto-hint">9 dígitos</span></label>
+                                            <input id="contacto-numero" name="numero" type="tel" inputmode="numeric" pattern="[0-9]{9}" minlength="9" maxlength="9" required placeholder="999 999 999" class="contacto-input">
+                                        </div>
+                                        <div class="contacto-field">
+                                            <label for="contacto-numero2">Número alterno</label>
+                                            <input id="contacto-numero2" name="numero2" type="tel" inputmode="numeric" pattern="[0-9]{9}" minlength="9" maxlength="9" class="contacto-input">
+                                        </div>
+                                    </div>
+                                </fieldset>
+                            </div>
+                            <p id="contacto-feedback" class="contacto-feedback" role="status" aria-live="polite"></p>
+                            <footer class="contacto-footer">
+                                <button type="button" id="cancelar-modal-contacto" class="contacto-btn">Cancelar</button>
+                                <button type="submit" id="guardar-contacto-vista1" class="contacto-btn contacto-btn-primary">Guardar contacto</button>
+                            </footer>
+                        </form>
+                    </section>
+                </div>
+            </div>
+        </div>
+    @endif
+
      <!-- Modal para Nueva Placa -->
     <div id="modalNuevaPlaca" class="fixed inset-0 hidden items-center justify-center px-4 py-6 backdrop-blur-sm"
         role="dialog" aria-modal="true"
-        style="position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 2147483647 !important; background-color: rgba(0, 0, 0, 0.82) !important;">
+        style="position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 2147483647 !important; background-color: rgb(0 0 0 / 71%);">
         <div class="w-full rounded-lg bg-white shadow-2xl ring-1 ring-slate-900/10 border-t-4 border-red-600 overflow-hidden modal-dialog"
             style="max-width: 980px; max-height: calc(100vh - 3rem); position: relative; z-index: 2147483647 !important;">
             <div
@@ -341,9 +1048,9 @@
                 </div>
                 <div>
                     <label for="nuevo-cliente-select"
-                        class="mb-2 block text-sm font-medium text-slate-700">Cliente <span class="text-red-600">*</span></label>
+                        class="mb-4 block text-sm font-medium text-slate-700">Cliente <span class="text-red-600">*</span></label>
                     <select id="nuevo-cliente-select" name="cliente_idcliente"
-                        class="tom-select w-full rounded-lg border border-slate-300 px-4 py-2.5 text-sm transition duration-200 focus:border-red-600 focus:ring-2 focus:ring-red-500/20"
+                        class="tom-select tom-select--compact w-full rounded-lg border border-slate-300 px-2 py-2 text-sm transition duration-200 focus:border-red-600 focus:ring-2 focus:ring-red-500/20"
                         data-placeholder="Selecciona cliente..." required>
                         <option value="">Selecciona cliente...</option>
                         @foreach($clientes as $cliente)
@@ -452,6 +1159,214 @@
 
 @push('scripts')
     <script>
+        (function () {
+            const modal = document.getElementById('modal-contacto-vista1');
+            const openButton = document.getElementById('abrir-modal-contacto');
+            if (!modal || !openButton) return;
+            if (modal.parentElement !== document.body) {
+                document.body.appendChild(modal);
+            }
+
+            const list = document.getElementById('contacto-lista');
+            const count = document.getElementById('contacto-count');
+            const search = document.getElementById('contacto-buscar');
+            const form = document.getElementById('contacto-crear-form');
+            const feedback = document.getElementById('contacto-feedback');
+            const submitButton = document.getElementById('guardar-contacto-vista1');
+            const selectedInput = document.getElementById('contacto_idcontacto');
+            const selectedLabel = document.getElementById('contacto-seleccionado-label');
+            const clearSelectionButton = document.getElementById('contacto-quitar-seleccion');
+            const typePicker = document.getElementById('contacto-type-picker');
+            const typeSelect = document.getElementById('contacto-tipo');
+            const typeTrigger = document.getElementById('contacto-type-trigger');
+            const typeValue = document.getElementById('contacto-type-value');
+            const typeOptions = document.getElementById('contacto-type-options');
+            let contacts = @json($contactosCliente ?? []);
+
+            const closeTypeOptions = () => {
+                typePicker.classList.remove('is-open');
+                typeTrigger.setAttribute('aria-expanded', 'false');
+            };
+
+            const renderTypeOptions = () => {
+                typeOptions.replaceChildren();
+                Array.from(typeSelect.options).forEach(option => {
+                    if (!option.value) return;
+                    const item = document.createElement('button');
+                    item.type = 'button';
+                    item.className = 'contacto-type-option' +
+                        (option.value === typeSelect.value ? ' is-selected' : '');
+                    item.textContent = option.textContent;
+                    item.setAttribute('role', 'option');
+                    item.setAttribute('aria-selected', option.value === typeSelect.value ? 'true' : 'false');
+                    item.addEventListener('click', () => {
+                        typeSelect.value = option.value;
+                        typeValue.textContent = option.textContent;
+                        feedback.textContent = '';
+                        feedback.className = 'contacto-feedback';
+                        closeTypeOptions();
+                        renderTypeOptions();
+                    });
+                    typeOptions.appendChild(item);
+                });
+            };
+
+            typeTrigger.addEventListener('click', () => {
+                if (typePicker.classList.contains('is-open')) {
+                    closeTypeOptions();
+                    return;
+                }
+                renderTypeOptions();
+                typePicker.classList.add('is-open');
+                typeTrigger.setAttribute('aria-expanded', 'true');
+            });
+
+            document.addEventListener('click', event => {
+                if (!typePicker.contains(event.target)) closeTypeOptions();
+            });
+
+            const renderContacts = () => {
+                clearSelectionButton.disabled = !selectedInput.value;
+                const term = String(search.value || '').trim().toLocaleLowerCase('es');
+                const filtered = contacts.filter(contact =>
+                    [contact.nombreApellido, contact.numero, contact.tipoDetalle, contact.label]
+                        .some(value => String(value || '').toLocaleLowerCase('es').includes(term))
+                );
+                count.textContent = String(contacts.length);
+                list.replaceChildren();
+
+                if (filtered.length === 0) {
+                    const empty = document.createElement('p');
+                    empty.className = 'contacto-empty';
+                    empty.textContent = contacts.length === 0
+                        ? 'No hay contactos registrados.'
+                        : 'No se encontraron contactos.';
+                    list.appendChild(empty);
+                    return;
+                }
+
+                filtered.forEach(contact => {
+                    const row = document.createElement('div');
+                    const isSelected = String(selectedInput.value) === String(contact.id);
+                    row.className = 'contacto-card' + (isSelected ? ' is-selected' : '');
+                    const initials = String(contact.nombreApellido || contact.label || '?')
+                        .trim()
+                        .split(/\s+/)
+                        .slice(0, 2)
+                        .map(part => part.charAt(0).toLocaleUpperCase('es'))
+                        .join('');
+                    const avatar = document.createElement('span');
+                    avatar.className = 'contacto-avatar';
+                    avatar.textContent = initials || '?';
+                    const details = document.createElement('div');
+                    details.className = 'contacto-info';
+                    const name = document.createElement('p');
+                    name.className = 'contacto-name';
+                    name.textContent = String(contact.nombreApellido || contact.label || '');
+                    details.appendChild(name);
+                    const subline = document.createElement('div');
+                    subline.className = 'contacto-meta';
+                    if (contact.tipoDetalle) {
+                        const type = document.createElement('span');
+                        type.className = 'contacto-tag';
+                        type.textContent = String(contact.tipoDetalle);
+                        subline.appendChild(type);
+                    }
+                    if (contact.numero) {
+                        const number = document.createElement('span');
+                        number.className = 'contacto-number';
+                        number.textContent = String(contact.numero);
+                        subline.appendChild(number);
+                    }
+                    details.appendChild(subline);
+                    const select = document.createElement('button');
+                    select.type = 'button';
+                    select.className = 'contacto-pick';
+                    select.textContent = isSelected ? 'Seleccionado' : 'Seleccionar';
+                    select.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+                    select.addEventListener('click', () => {
+                        selectedInput.value = String(contact.id);
+                        selectedLabel.textContent = String(contact.label || '');
+                        renderContacts();
+                        closeModal();
+                    });
+                    row.append(avatar, details, select);
+                    list.appendChild(row);
+                });
+            };
+
+            const closeModal = () => {
+                modal.classList.remove('is-open');
+                modal.setAttribute('aria-hidden', 'true');
+                document.body.style.overflow = '';
+            };
+
+            openButton.addEventListener('click', () => {
+                search.value = '';
+                feedback.textContent = '';
+                feedback.className = 'contacto-feedback';
+                renderContacts();
+                modal.classList.add('is-open');
+                modal.setAttribute('aria-hidden', 'false');
+                document.body.style.overflow = 'hidden';
+            });
+            document.getElementById('cerrar-modal-contacto').addEventListener('click', closeModal);
+            document.getElementById('cancelar-modal-contacto').addEventListener('click', closeModal);
+            search.addEventListener('input', renderContacts);
+            clearSelectionButton.addEventListener('click', () => {
+                selectedInput.value = '';
+                selectedLabel.textContent = 'Sin contacto seleccionado';
+                renderContacts();
+            });
+
+            form.addEventListener('submit', async event => {
+                event.preventDefault();
+                if (!typeSelect.value) {
+                    feedback.textContent = 'Selecciona un tipo de contacto.';
+                    feedback.className = 'contacto-feedback error';
+                    typeTrigger.focus();
+                    return;
+                }
+                if (!form.reportValidity()) return;
+
+                feedback.textContent = 'Guardando contacto...';
+                feedback.className = 'contacto-feedback';
+                submitButton.disabled = true;
+                try {
+                    const response = await fetch(@json(route('modules.tickets.contactos.store', ['ticketId' => $ticket->idticket])), {
+                        method: 'POST',
+                        headers: {
+                            'Accept': 'application/json',
+                            'Content-Type': 'application/json',
+                            'X-CSRF-TOKEN': @json(csrf_token()),
+                        },
+                        body: JSON.stringify(Object.fromEntries(new FormData(form).entries())),
+                    });
+                    const payload = await response.json();
+                    if (!response.ok || !payload.ok || !payload.data) {
+                        const errors = payload.errors ? Object.values(payload.errors).flat().join(' ') : '';
+                        throw new Error(errors || payload.message || 'No se pudo guardar el contacto.');
+                    }
+
+                    contacts = contacts.filter(contact => String(contact.id) !== String(payload.data.id));
+                    contacts.unshift(payload.data);
+                    form.reset();
+                    typeSelect.value = '';
+                    typeValue.textContent = 'Selecciona tipo';
+                    closeTypeOptions();
+                    renderTypeOptions();
+                    renderContacts();
+                    feedback.textContent = 'Contacto guardado en el cliente. Selecciónalo en la lista si deseas asociarlo a esta gestión.';
+                    feedback.className = 'contacto-feedback success';
+                } catch (error) {
+                    feedback.textContent = error.message || 'No se pudo guardar el contacto.';
+                    feedback.className = 'contacto-feedback error';
+                } finally {
+                    submitButton.disabled = false;
+                }
+            });
+        })();
+
         function submitRejectAction(button) {
             const formId = button.getAttribute('data-form-id') || 'asignacion-form';
             const form = document.getElementById(formId);
@@ -713,6 +1628,7 @@
                             id: @json($srv->iddetalleCotizacion . '_' . $j),
                             nombre: @json($srv->producto),
                             tipo: @json($srv->tipo_nombre),
+                            plataforma: @json(trim((string) ($srv->plataforma ?? ''))),
                             periodo: @json(str_contains(mb_strtolower((string) ($srv->tipo_nombre ?? ''), 'UTF-8'), 'plan')
                                 ? \App\Support\ServicePeriod::label($srv->periodo ?? null)
                                 : '')
@@ -753,6 +1669,30 @@
             const selectedIds = Array.from(container.querySelectorAll('.plan-hidden-input'))
                 .map(input => (input.value || '').trim())
                 .filter(value => value !== '');
+            const platformSummary = container.querySelector('.platform-summary');
+            if (platformSummary) {
+                platformSummary.replaceChildren();
+                const platforms = Array.from(new Set(selectedIds
+                    .map(id => availablePlanesGlobal.find(option => option.id === id))
+                    .filter(item => item && categoriaElemento(item.tipo) === 'plan')
+                    .map(item => String(item.plataforma || '').trim())
+                    .filter(platform => platform !== '')));
+
+                if (platforms.length === 0) {
+                    const emptyLabel = document.createElement('li');
+                    emptyLabel.className = 'text-slate-500';
+                    emptyLabel.textContent = 'Sin plataforma';
+                    platformSummary.appendChild(emptyLabel);
+                } else {
+                    platforms.forEach(platform => {
+                        const line = document.createElement('li');
+                        line.className = 'break-words font-bold text-sm mb-1';
+                        line.textContent = platform;
+                        platformSummary.appendChild(line);
+                    });
+                }
+            }
+
             container.querySelectorAll('.plan-category').forEach(categoryContainer => {
                 const summary = categoryContainer.querySelector('.plan-category-summary');
                 if (!summary) return;
@@ -762,10 +1702,26 @@
                     const item = availablePlanesGlobal.find(option => option.id === id);
                     if (!item || categoriaElemento(item.tipo) !== categoryContainer.dataset.category) return;
                     const line = document.createElement('li');
-                    line.className = 'break-words mb-1';
+                    line.className = 'break-words mb-2';
                     line.textContent = item.periodo ? `${item.nombre} - ${item.periodo}` : item.nombre;
                     summary.appendChild(line);
                 });
+
+                if (summary.children.length === 0) {
+                    const emptyLabel = {
+                        servicio: 'Sin servicios',
+                        plan: 'Sin planes',
+                        sensor: 'Sin sensores',
+                        accesorio: 'Sin accesorios'
+                    }[categoryContainer.dataset.category];
+
+                    if (emptyLabel) {
+                        const line = document.createElement('li');
+                        line.className = 'text-slate-500';
+                        line.textContent = emptyLabel;
+                        summary.appendChild(line);
+                    }
+                }
             });
         }
 
@@ -935,10 +1891,19 @@
                             instance.dropdown.style.setProperty('z-index', '2147483647', 'important');
                         };
 
+                        // TomSelect uses document coordinates for body portals, but this dropdown is fixed.
+                        instance.positionDropdown = positionDropdown;
                         instance.on('dropdown_open', positionDropdown);
                         select._assignmentTableDropdownPositionHandler = positionDropdown;
 
-                        const closeDropdown = () => instance.close();
+                        const closeDropdown = event => {
+                            if (
+                                event.type === 'scroll' &&
+                                event.target instanceof Node &&
+                                instance.dropdown.contains(event.target)
+                            ) return;
+                            instance.close();
+                        };
                         window.addEventListener('scroll', closeDropdown, true);
                         window.addEventListener('resize', closeDropdown);
                         select._assignmentTableDropdownCloseHandler = closeDropdown;
@@ -1132,8 +2097,28 @@
                 const formError = document.getElementById('form-validation-error');
                 const placaSelects = document.querySelectorAll('select.placa-select');
                 const numeroSelects = document.querySelectorAll('select.numero-select');
-                const placaValues = [];
+                const placaValuesByProduct = new Map();
                 const numeroValues = [];
+                const productKeyByDetailId = new Map(
+                    Array.from(document.querySelectorAll('.planes-container'))
+                        .map(row => [row.dataset.detailId, row.dataset.productKey])
+                );
+                const normalizePlaca = value => String(value || '').trim().toUpperCase();
+                const getPlacaProductKey = element => {
+                    const rowProductKey = element.closest('.planes-container')?.dataset.productKey;
+                    if (rowProductKey) return rowProductKey;
+                    const match = (element.name || '').match(/^placas\[([^\]]+)\]/);
+                    return match ? productKeyByDetailId.get(match[1]) || match[1] : '';
+                };
+                const addPlacaValue = (element, value) => {
+                    const normalizedValue = normalizePlaca(value);
+                    if (normalizedValue === '') return;
+                    const productKey = getPlacaProductKey(element);
+                    if (!placaValuesByProduct.has(productKey)) {
+                        placaValuesByProduct.set(productKey, []);
+                    }
+                    placaValuesByProduct.get(productKey).push(normalizedValue);
+                };
 
                 if (formError) {
                     formError.classList.add('hidden');
@@ -1146,7 +2131,7 @@
                     if (errorDiv) errorDiv.classList.add('hidden');
                     select.classList.remove('border-danger');
                     if (value !== '') {
-                        placaValues.push(value);
+                        addPlacaValue(select, value);
                     } else {
                         hasIncompleteData = true;
                     }
@@ -1167,21 +2152,27 @@
                 // include already saved hidden placa and numero values in duplicate check
                 document.querySelectorAll('input[type="hidden"][name^="placas"]').forEach(input => {
                     const val = (input.value || '').trim();
-                    if (val !== '') placaValues.push(val);
+                    if (val !== '') addPlacaValue(input, val);
                 });
                 document.querySelectorAll('input[type="hidden"][name^="numeros"]').forEach(input => {
                     const val = (input.value || '').trim();
                     if (val !== '') numeroValues.push(val);
                 });
 
-                const duplicatePlacas = placaValues.filter((value, index, array) => value !== '' && array.indexOf(value) !== index);
+                const duplicatePlacasByProduct = new Map();
+                placaValuesByProduct.forEach((values, productKey) => {
+                    duplicatePlacasByProduct.set(
+                        productKey,
+                        new Set(values.filter((value, index, array) => array.indexOf(value) !== index))
+                    );
+                });
                 const duplicateNumeros = numeroValues.filter((value, index, array) => value !== '' && array.indexOf(value) !== index);
-                const uniqueDuplicatePlacas = [...new Set(duplicatePlacas)];
                 const uniqueDuplicateNumeros = [...new Set(duplicateNumeros)];
 
                 placaSelects.forEach(select => {
                     const value = (select.value || '').trim();
-                    if (uniqueDuplicatePlacas.includes(value) && value !== '') {
+                    const duplicateValues = duplicatePlacasByProduct.get(getPlacaProductKey(select));
+                    if (duplicateValues && duplicateValues.has(normalizePlaca(value))) {
                         const errorDiv = select.closest('td')?.querySelector('.placa-error');
                         if (errorDiv) errorDiv.classList.remove('hidden');
                         select.classList.add('border-danger');
@@ -1310,6 +2301,40 @@
         #modalNuevaPlaca {
             border-color: #dc2626 !important;
             box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.12) !important;
+        }
+
+        #modalNuevaPlaca .tom-select--compact.ts-wrapper,
+        #modalNuevaPlaca .tom-select--compact.ts-wrapper .ts-control {
+            box-sizing: border-box !important;
+            min-height: 38px !important;
+            height: 38px !important;
+        }
+
+        #modalNuevaPlaca .tom-select--compact.ts-wrapper .ts-control {
+            display: flex !important;
+            align-items: start !important;
+            overflow: hidden !important;
+            padding: 0 25px 0 0 !important;
+            line-height: 1.25rem !important;
+        }
+
+        #modalNuevaPlaca .tom-select--compact.ts-wrapper .ts-control .items {
+            display: flex !important;
+            min-width: 0 !important;
+            max-width: 100% !important;
+            align-items: center !important;
+            overflow: hidden !important;
+            white-space: nowrap !important;
+        }
+
+        #modalNuevaPlaca .tom-select--compact.ts-wrapper .ts-control .item {
+            display: block !important;
+            min-width: 0 !important;
+            max-width: 100% !important;
+            overflow: hidden !important;
+            padding: 0 !important;
+            text-overflow: ellipsis !important;
+            white-space: nowrap !important;
         }
 
         .assignment-table-scroll .tom-select.ts-wrapper {

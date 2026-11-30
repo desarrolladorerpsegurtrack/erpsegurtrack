@@ -137,7 +137,7 @@
         }
     }
 </style>
-<div class="rounded-md border border-slate-200 bg-white p-5 shadow-sm" data-devices-salida-inline style="position:relative;">
+<div class="p-0 shadow-sm" data-devices-salida-inline style="position:relative;">
     @if(($readOnly ?? false))
         <div class="devices-readonly-overlay" aria-hidden="true" title="Solo lectura" style="position:absolute;inset:0;z-index:50;cursor:not-allowed;background:transparent"></div>
     @endif

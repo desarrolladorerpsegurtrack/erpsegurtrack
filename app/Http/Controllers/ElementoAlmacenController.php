@@ -4,10 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Export\ExportableList;
 use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class ElementoAlmacenController extends Controller
@@ -207,19 +209,30 @@ class ElementoAlmacenController extends Controller
 
     public function elementoAlmacenStore(Request $request): RedirectResponse
     {
+        $duplicateImeiMessage = 'Este IMEI ya está registrado en el almacén. Verifica el número e intenta con otro.';
+
         $validated = $request->validate([
-            'imei' => ['required', 'string', 'max:30'],
+            'imei' => ['required', 'string', 'max:30', Rule::unique('elementoalmacen', 'imei')],
             'dispositivo_iddispositivo' => ['required', 'integer', 'exists:almacen,idalmacen'],
             'fechaIngreso' => ['nullable', 'date'],
             'estado' => ['nullable', 'integer', 'in:0,1,2,3,4,5,6'],
             'idAuxiliar' => ['nullable', 'string', 'max:30'],
+        ], [
+            'imei.unique' => $duplicateImeiMessage,
         ]);
 
         $payload = $validated;
         $payload['estado'] = (int) ($payload['estado'] ?? 0);
         $payload['fechaIngreso'] = now()->format('Y-m-d H:i:s');
 
-        DB::table('elementoalmacen')->insert($payload);
+        try {
+            DB::table('elementoalmacen')->insert($payload);
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages([
+                'imei' => $duplicateImeiMessage,
+            ]);
+        }
+
         $this->publishResourceEvent('almacen.elemento_almacen', (string) $payload['imei'], 'created');
 
         return redirect()

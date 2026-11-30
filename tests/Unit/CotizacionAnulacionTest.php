@@ -38,6 +38,7 @@ class CotizacionAnulacionTest extends TestCase
             $table->string('pedidoReferencia');
             $table->unsignedInteger('tipoOperacion_idtipoOperacion');
             $table->string('estado');
+            $table->text('temp_data')->nullable();
             $table->dateTime('fechaHoraCierre')->nullable();
         });
         Schema::create('cuentasporcobrar', function (Blueprint $table): void {
@@ -90,7 +91,7 @@ class CotizacionAnulacionTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_anula_generado_y_aprobado_sin_pago_y_resuelve_gestion_del_grupo(): void
+    public function test_anula_generado_y_aprobado_sin_pago_y_anula_gestion_del_grupo(): void
     {
         $operationId = DB::table('tipooperacion')->insertGetId([
             'nomenclatura' => 'NP',
@@ -104,6 +105,7 @@ class CotizacionAnulacionTest extends TestCase
             'pedidoReferencia' => 'GRUPO-1',
             'tipoOperacion_idtipoOperacion' => $operationId,
             'estado' => 'Activo',
+            'temp_data' => json_encode(['imeis' => ['12345'], 'numeros' => ['555-0101']]),
         ]);
 
         $result = (new CotizacionService)->anularCotizaciones(['C001', 'C002']);
@@ -112,8 +114,39 @@ class CotizacionAnulacionTest extends TestCase
         $this->assertSame(['C001', 'C002'], $result['quote_ids']);
         $this->assertSame([CotizacionService::STATE_ANULADO, CotizacionService::STATE_ANULADO], DB::table('cotizacion')->orderBy('nroCotizacion')->pluck('estado')->all());
         $this->assertSame([$ticketId], $result['ticket_ids']);
-        $this->assertSame('Resuelto', DB::table('ticket')->value('estado'));
+        $this->assertSame('Anulado', DB::table('ticket')->value('estado'));
+        $this->assertNull(DB::table('ticket')->value('temp_data'));
         $this->assertNotNull(DB::table('ticket')->value('fechaHoraCierre'));
+    }
+
+    public function test_no_anula_cotizacion_si_la_gestion_asociada_ya_esta_finalizada(): void
+    {
+        $operationId = DB::table('tipooperacion')->insertGetId([
+            'nomenclatura' => 'NP',
+            'detalle' => 'Nuevo Pedido',
+        ]);
+        DB::table('cotizacion')->insert([
+            'nroCotizacion' => 'C010',
+            'batch_id' => null,
+            'estado' => CotizacionService::STATE_APROBADO_SP,
+        ]);
+        DB::table('ticket')->insert([
+            'pedidoReferencia' => 'C010',
+            'tipoOperacion_idtipoOperacion' => $operationId,
+            'estado' => 'Resuelto',
+            'temp_data' => json_encode(['imeis' => ['12345']]),
+        ]);
+
+        $result = (new CotizacionService)->anularCotizaciones(['C010']);
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('gestión asociada ya está finalizada', $result['message']);
+        $this->assertSame(
+            CotizacionService::STATE_APROBADO_SP,
+            DB::table('cotizacion')->where('nroCotizacion', 'C010')->value('estado')
+        );
+        $this->assertSame('Resuelto', DB::table('ticket')->value('estado'));
+        $this->assertNotNull(DB::table('ticket')->value('temp_data'));
     }
 
     public function test_anula_cotizaciones_aprobadas_sin_pagos(): void
@@ -246,7 +279,7 @@ class CotizacionAnulacionTest extends TestCase
         $this->assertStringStartsWith('[ANULADO]', DB::table('bancos')->where('idbancos', $bankId)->value('informacion'));
     }
 
-    public function test_conserva_gestion_mientras_un_grupo_tenga_cotizaciones_activas(): void
+    public function test_anular_una_cotizacion_anula_la_gestion_de_todo_el_grupo(): void
     {
         $operationId = DB::table('tipooperacion')->insertGetId([
             'nomenclatura' => 'NP',
@@ -256,16 +289,19 @@ class CotizacionAnulacionTest extends TestCase
             ['nroCotizacion' => 'C001', 'batch_id' => 'GRUPO-1', 'estado' => CotizacionService::STATE_APROBADO_SP],
             ['nroCotizacion' => 'C002', 'batch_id' => 'GRUPO-1', 'estado' => CotizacionService::STATE_APROBADO_SP],
         ]);
-        DB::table('ticket')->insert([
+        $ticketId = DB::table('ticket')->insertGetId([
             'pedidoReferencia' => 'GRUPO-1',
             'tipoOperacion_idtipoOperacion' => $operationId,
             'estado' => 'Activo',
+            'temp_data' => json_encode(['imeis' => ['IMEI-RESERVADO']]),
         ]);
 
         $result = (new CotizacionService)->anularCotizaciones(['C001']);
 
         $this->assertTrue($result['success']);
-        $this->assertSame('Activo', DB::table('ticket')->value('estado'));
+        $this->assertSame([$ticketId], $result['ticket_ids']);
+        $this->assertSame('Anulado', DB::table('ticket')->value('estado'));
+        $this->assertNull(DB::table('ticket')->value('temp_data'));
         $this->assertSame(CotizacionService::STATE_APROBADO_SP, DB::table('cotizacion')->where('nroCotizacion', 'C002')->value('estado'));
     }
 }

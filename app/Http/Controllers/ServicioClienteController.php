@@ -394,7 +394,7 @@ class ServicioClienteController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $isIntegrador = $this->clienteEsIntegrador((string) $request->input('cliente_idcliente', ''));
-        $isWiatagService = $this->isWiatagService($request->input('almacen_idalmacen'));
+        $isOptionalPhoneService = $this->isOptionalPhoneService($request->input('almacen_idalmacen'));
 
         $numeroRules = [
             'nullable',
@@ -428,7 +428,7 @@ class ServicioClienteController extends Controller
                 }),
             ]);
         }
-        if (!$isIntegrador && !$isWiatagService) {
+        if (!$isIntegrador && !$isOptionalPhoneService) {
             array_unshift($numeroRules, 'required');
         }
 
@@ -791,7 +791,7 @@ class ServicioClienteController extends Controller
                 'label' => 'Número telefónico',
                 'required' => !$isIntegrador
                     && $record->estado === 'activo'
-                    && !$this->isWiatagService((string) $record->almacen_idalmacen),
+                    && !$this->isOptionalPhoneService((string) $record->almacen_idalmacen),
                 'tomSelect' => true,
                 'options' => $this->numeroTelefonicoOptions((string) $record->numeroTelefonico_numeroTelefonico),
                 'placeholder' => 'Selecciona número telefónico',
@@ -981,10 +981,10 @@ class ServicioClienteController extends Controller
         $this->normalizeDateRequestForValidation($request, 'fecheVencimiento');
 
         $isIntegrador = $this->clienteEsIntegrador((string) $request->input('cliente_idcliente', ''));
-        $isWiatagService = $this->isWiatagService($request->input('almacen_idalmacen'));
+        $isOptionalPhoneService = $this->isOptionalPhoneService($request->input('almacen_idalmacen'));
         $numeroRules = ['nullable', 'string', 'max:30'];
         $requiresPhone = !$isIntegrador
-            && !$isWiatagService
+            && !$isOptionalPhoneService
             && $request->input('estado', $existingRecord->estado) === 'activo';
         $currentServiceWasActive = $existingRecord->estado === 'activo';
 
@@ -1497,8 +1497,7 @@ class ServicioClienteController extends Controller
                     app(\App\Services\CxcService::class)->synchronizeCurrentServiceChargeAmount(
                         $id,
                         $existingRecord,
-                        $serviceUpdates,
-                        true
+                        $serviceUpdates
                     );
                 }
 
@@ -2380,7 +2379,7 @@ class ServicioClienteController extends Controller
             ->all();
     }
 
-    private function isWiatagService(mixed $almacenId): bool
+    private function isOptionalPhoneService(mixed $almacenId): bool
     {
         if ($almacenId === null || trim((string) $almacenId) === '') {
             return false;
@@ -2388,7 +2387,11 @@ class ServicioClienteController extends Controller
 
         return DB::table('almacen')
             ->where('idalmacen', $almacenId)
-            ->whereRaw("UPPER(TRIM(COALESCE(detalle, ''))) = ?", ['SERVICIO DE APP WIATAG'])
+            ->whereIn(DB::raw("UPPER(TRIM(COALESCE(detalle, '')))"), [
+                'SERVICIO DE APP WIATAG',
+                'SERVICIO DE COPILOTO VIRTUAL APP',
+                'SERVICIO DE ALOJAMIENTO COPILOTO',
+            ])
             ->exists();
     }
 }

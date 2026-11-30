@@ -10,9 +10,11 @@ Route::middleware('erp.module:tickets')->group(function () {
     Route::post('/modulos/tickets', [TicketsController::class, 'store'])->name('modules.tickets.store');
     Route::get('/modulos/tickets/{ticketId}/vistas/{vistaId}', [TicketsController::class, 'showVista'])->name('modules.tickets.show.vista');
     Route::get('/modulos/tickets/{ticketId}/vistas-disponibles', [TicketsController::class, 'availableViews'])->name('modules.tickets.available-views');
+    Route::post('/modulos/tickets/{ticketId}/programaciones/{detailId}/finalizar', [TicketsController::class, 'finalizeProgrammedAssignment'])->name('modules.tickets.programaciones.finalize');
     Route::get('/modulos/tickets/{ticketId}', [TicketsController::class, 'show'])->name('modules.tickets.show');
     Route::post('/modulos/tickets/{ticketId}/cancelar', [TicketsController::class, 'cancel'])->name('modules.tickets.cancel');
     Route::post('/modulos/tickets/{ticketId}/avanzar', [TicketsController::class, 'advance'])->name('modules.tickets.advance');
+    Route::post('/modulos/tickets/{ticketId}/contactos', [TicketsController::class, 'storeVistaContacto'])->name('modules.tickets.contactos.store');
     Route::post('/modulos/tickets/vehiculos/guardar', [TicketsController::class, 'storeVehiculo'])->name('modules.tickets.vehiculos.store');
     // Ruta temporal de depuración: enviar notificación al usuario de la sesión
     Route::get('/debug/notify-me', function () {

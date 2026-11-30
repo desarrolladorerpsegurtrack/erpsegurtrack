@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Permission\HandlesResourceLock;
+use App\Services\ClienteService;
+use App\Services\OperacionesProgramacionService;
 use App\Services\TicketsService;
 use App\Support\ResourceLock;
 use App\Support\TicketFlowProgress;
@@ -21,8 +23,10 @@ class TicketsController extends Controller
 {
     use HandlesResourceLock;
 
-    public function __construct(private readonly TicketsService $ticketsService)
-    {
+    public function __construct(
+        private readonly TicketsService $ticketsService,
+        private readonly ClienteService $clienteService
+    ) {
     }
 
     protected const SAFE_TEXT_REGEX = '/^[^;<>`]+$/u';
@@ -154,11 +158,11 @@ class TicketsController extends Controller
                 });
             }
 
-            $baseQuery->whereNotIn(DB::raw('LOWER(t.estado)'), $this->estadoAliases('Resuelto'));
+            $baseQuery->whereNotIn(DB::raw('LOWER(t.estado)'), $this->closedTicketEstadoAliases());
         }
 
         if (!$context['isAdmin'] && $context['canSeeFlow'] && !$context['canAttendTickets']) {
-            $baseQuery->whereNotIn(DB::raw('LOWER(t.estado)'), $this->estadoAliases('Resuelto'));
+            $baseQuery->whereNotIn(DB::raw('LOWER(t.estado)'), $this->closedTicketEstadoAliases());
         }
 
         return $baseQuery;
@@ -173,11 +177,14 @@ class TicketsController extends Controller
                 $query
                     ->where('t.idticket', 'like', $term)
                     ->orWhere('t.pedidoReferencia', 'like', $term)
+                    ->orWhere('t.detalle', 'like', $term)
                     ->orWhere('t.usuarioEmisor', 'like', $term)
                     ->orWhere('t.usuarioReceptor', 'like', $term)
                     ->orWhere('t.estado', 'like', $term)
                     ->orWhere('tp.nomenclatura', 'like', $term)
-                    ->orWhere('tp.detalle', 'like', $term);
+                    ->orWhere('tp.detalle', 'like', $term)
+                    ->orWhere('v.nombre', 'like', $term)
+                    ->orWhere('v.detalle', 'like', $term);
             });
         }
 
@@ -252,6 +259,9 @@ class TicketsController extends Controller
             'resueltos' => (clone $statsBase)
                 ->whereIn(DB::raw('LOWER(t.estado)'), $this->estadoAliases('Resuelto'))
                 ->count('t.idticket'),
+            'anulados' => (clone $statsBase)
+                ->whereIn(DB::raw('LOWER(t.estado)'), $this->estadoAliases('Anulado'))
+                ->count('t.idticket'),
         ];
     }
 
@@ -260,7 +270,6 @@ class TicketsController extends Controller
         return [
             ['label' => 'Pendientes', 'value' => $stats['pendientes']], 
             ['label' => 'En proceso', 'value' => $stats['en_proceso']],
-            ['label' => 'Resueltos', 'value' => $stats['resueltos']],
         ];
     }
 
@@ -270,7 +279,7 @@ class TicketsController extends Controller
             ['key' => 'estado', 'label' => 'Estado', 'type' => 'estado'],
             ['key' => 'idticket', 'label' => 'Gestión', 'type' => 'text'],
             ['key' => 'usuarioEmisor', 'label' => 'Emisor', 'type' => 'text'],
-            ['key' => 'tipo_operacion', 'label' => 'Tipo de operación', 'type' => 'text', 'wrap' => true],
+            ['key' => 'vista_actual', 'label' => 'Etapa', 'type' => 'text'],
             ['key' => 'usuarioReceptor', 'label' => 'Receptor', 'type' => 'text'],
             ['key' => 'detalle', 'label' => 'Detalle', 'type' => 'text'],
             ['key' => 'fechaHoraRegistro', 'label' => 'Registro', 'type' => 'date'],
@@ -287,7 +296,7 @@ class TicketsController extends Controller
                 'label' => 'Estado',
                 'options' => array_map(function (string $estado): array {
                     return ['value' => $estado, 'label' => $estado];
-                }, self::ESTADOS),
+                }, array_merge(self::ESTADOS, ['Anulado'])),
                 'placeholder' => 'Todos los estados',
             ],
             [
@@ -460,7 +469,7 @@ class TicketsController extends Controller
                 });
             }
 
-            $baseQuery->whereNotIn(DB::raw('LOWER(t.estado)'), $this->estadoAliases('Resuelto'));
+            $baseQuery->whereNotIn(DB::raw('LOWER(t.estado)'), $this->closedTicketEstadoAliases());
         }
 
         $row = $baseQuery
@@ -493,7 +502,7 @@ class TicketsController extends Controller
         $columns = [
             ['key' => 'idticket', 'label' => 'Gestión', 'type' => 'text'],
             ['key' => 'usuarioEmisor', 'label' => 'Emisor', 'type' => 'text'],
-            ['key' => 'tipo_operacion', 'label' => 'Tipo de operacion', 'type' => 'text', 'wrap' => true],
+            ['key' => 'vista_actual', 'label' => 'Etapa', 'type' => 'text'],
             ['key' => 'usuarioReceptor', 'label' => 'Receptor', 'type' => 'text'],
             ['key' => 'estado', 'label' => 'Estado', 'type' => 'estado'],
             ['key' => 'detalle', 'label' => 'Detalle', 'type' => 'text'],
@@ -705,6 +714,7 @@ class TicketsController extends Controller
             'activo' => 'Activo',
             'en proceso', 'en progreso' => 'En proceso',
             'resuelto', 'cancelado' => 'Resuelto',
+            'anulado' => 'Anulado',
             default => 'Pendiente',
         };
     }
@@ -716,8 +726,14 @@ class TicketsController extends Controller
             'Activo' => ['activo'],
             'En proceso' => ['en proceso', 'en progreso'],
             'Resuelto' => ['resuelto', 'cancelado'],
+            'Anulado' => ['anulado'],
             default => ['pendiente'],
         };
+    }
+
+    private function closedTicketEstadoAliases(): array
+    {
+        return array_merge($this->estadoAliases('Resuelto'), $this->estadoAliases('Anulado'));
     }
 
     private function formatDateTimeForForm(?string $value): ?string
@@ -778,7 +794,7 @@ class TicketsController extends Controller
         if (!$ticket) {
             return response()->json(['message' => 'Ticket no encontrado.'], 404);
         }
-        if (in_array(mb_strtolower(trim((string) $ticket->estado)), ['resuelto', 'cancelado'], true)) {
+        if (in_array(mb_strtolower(trim((string) $ticket->estado)), ['resuelto', 'cancelado', 'anulado'], true)) {
             return response()->json(['message' => 'Esta gestión ya está finalizada.'], 409);
         }
 
@@ -840,7 +856,7 @@ class TicketsController extends Controller
         if (!$ticket) {
             return redirect()->route('modules.tickets')->with('error', 'Ticket no encontrado.');
         }
-        if (in_array(mb_strtolower(trim((string) $ticket->estado)), ['resuelto', 'cancelado'], true)) {
+        if (in_array(mb_strtolower(trim((string) $ticket->estado)), ['resuelto', 'cancelado', 'anulado'], true)) {
             return redirect()->route('modules.tickets')->with('info', 'Esta gestión ya está finalizada.');
         }
 
@@ -883,6 +899,40 @@ class TicketsController extends Controller
             ->where('idtipoOperacion', $ticket->tipoOperacion_idtipoOperacion)
             ->first();
         $extraData = $this->ticketsService->buildShowExtraData($ticket, $vistaId, $ticketId);
+        if ($vistaId === 1 && !empty($extraData['clienteId'])) {
+            $allowedContactTypes = $this->clienteService->getAllowedContactTypes($ctx['currentUser']);
+            $extraData['contactoTipos'] = $this->clienteService->getTiposContacto($allowedContactTypes)
+                ->map(fn ($tipo) => [
+                    'id' => (int) $tipo->idtipoContacto,
+                    'label' => (string) ($tipo->detalle ?? ''),
+                ])
+                ->values()
+                ->all();
+            $extraData['contactosCliente'] = $this->clienteService
+                ->getContactosByCliente((string) $extraData['clienteId'], $allowedContactTypes)
+                ->map(fn ($contacto) => [
+                    'id' => (int) $contacto->idcontacto,
+                    'label' => (string) $contacto->label_completo,
+                    'nombreApellido' => (string) ($contacto->nombreApellido ?? ''),
+                    'tipoDetalle' => (string) ($contacto->tipoDetalle ?? ''),
+                    'numero' => (string) ($contacto->numero ?? ''),
+                ])
+                ->values()
+                ->all();
+        }
+        $ticketContacto = !empty($ticket->contacto_idcontacto)
+            ? DB::table('contacto as c')
+                ->leftJoin('tipocontacto as tc', 'c.tipoContacto_idtipoContacto', '=', 'tc.idtipoContacto')
+                ->where('c.idcontacto', $ticket->contacto_idcontacto)
+                ->first([
+                    'c.idcontacto',
+                    'c.nombreApellido',
+                    'c.cargo',
+                    'c.correo',
+                    'c.numero',
+                    'tc.detalle as tipoDetalle',
+                ])
+            : null;
 
         $currentUser = $ctx['currentUser'];
         $lockResource = 'ticket.vista';
@@ -929,6 +979,8 @@ class TicketsController extends Controller
                 $currentUser
             );
         $historial = $this->getLatestHistorial($ticketId);
+        $returnToDispatch = $request->query('return_to') === 'dispatch';
+        $returnQuery = $returnToDispatch ? ['return_to' => 'dispatch'] : [];
 
         return view($viewName, array_merge([
             'ticket' => $ticket,
@@ -936,18 +988,137 @@ class TicketsController extends Controller
             'vista' => $vista,
             'tipoOperacion' => $tipoOperacion,
             'user' => $authData,
-            'actionLabel' => $isFinalRule
-                ? 'Finalizar gestión'
-                : ($nextRule ? 'Continuar' : 'Guardar'),
+            'actionLabel' => $returnToDispatch
+                ? 'Guardar'
+                : ($isFinalRule ? 'Finalizar gestión' : ($nextRule ? 'Continuar' : 'Guardar')),
             'actionValue' => $isFinalRule ? 'finish' : 'complete',
             'currentStep' => $stepIndex === false ? 1 : $stepIndex + 1,
             'totalSteps' => $reglas->count(),
             'nextVistaId' => $nextRule ? (int) $nextRule->vista_idvista : null,
-            'cancelUrl' => route('modules.tickets.cancel', ['ticketId' => $ticketId]),
-            'advanceUrl' => route('modules.tickets.advance', ['ticketId' => $ticketId]),
+            'cancelUrl' => route('modules.tickets.cancel', ['ticketId' => $ticketId] + $returnQuery),
+            'advanceUrl' => route('modules.tickets.advance', ['ticketId' => $ticketId] + $returnQuery),
             'lockResource' => $lockResource,
             'lockId' => $lockId,
+            'ticketContacto' => $ticketContacto,
         ], $extraData));
+    }
+
+    public function storeVistaContacto(Request $request, int $ticketId): JsonResponse
+    {
+        $authData = $request->session()->get('erp_auth', []);
+        $ctx = $this->ticketsService->resolveAuthContext($authData);
+        if (!$ctx['isAdmin'] && !$ctx['canAttendTickets']) {
+            abort(403, 'No tienes permiso para atender gestiones.');
+        }
+
+        $ticket = DB::table('ticket')->where('idticket', $ticketId)->first();
+        if (!$ticket) {
+            return response()->json(['ok' => false, 'message' => 'Ticket no encontrado.'], 404);
+        }
+        if (in_array(mb_strtolower(trim((string) $ticket->estado)), ['resuelto', 'cancelado', 'anulado'], true)) {
+            return response()->json(['ok' => false, 'message' => 'Esta gestión ya está finalizada.'], 409);
+        }
+
+        $lock = ResourceLock::status('ticket.vista', $this->viewLockId($ticketId, 1));
+        if (!$lock || ($lock['usuario'] ?? '') !== $ctx['currentUser']) {
+            return response()->json(['ok' => false, 'message' => 'Debes tener abierta la Vista 1 para crear un contacto.'], 409);
+        }
+
+        $clienteId = $this->resolveTicketClienteId($ticket);
+        if (!$clienteId) {
+            return response()->json(['ok' => false, 'message' => 'No se encontró el cliente de la cotización.'], 422);
+        }
+
+        $validated = $request->validate([
+            'tipoContacto_idtipoContacto' => ['required', 'integer', 'exists:tipocontacto,idtipoContacto'],
+            'nombreApellido' => ['required', 'string', 'min:5', 'max:100', 'regex:' . self::SAFE_TEXT_REGEX],
+            'cargo' => ['nullable', 'string', 'min:2', 'max:50', 'regex:' . self::SAFE_TEXT_REGEX],
+            'correo' => ['required', 'email', 'max:100'],
+            'correo2' => ['nullable', 'email', 'max:100'],
+            'numero' => ['required', 'digits:9'],
+            'numero2' => ['nullable', 'digits:9'],
+        ]);
+
+        $allowedContactTypes = $this->clienteService->getAllowedContactTypes($ctx['currentUser']);
+        if (!in_array('*', $allowedContactTypes, true)
+            && !in_array((int) $validated['tipoContacto_idtipoContacto'], $allowedContactTypes, true)) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'No tienes permiso para asignar este tipo de contacto.',
+            ], 403);
+        }
+
+        $contactoId = DB::transaction(function () use ($validated, $clienteId): int {
+            $nextId = ((int) DB::table('contacto')->max('idcontacto')) + 1;
+            DB::table('contacto')->insert([
+                'idcontacto' => $nextId,
+                'cliente_idcliente' => $clienteId,
+                'tipoContacto_idtipoContacto' => $validated['tipoContacto_idtipoContacto'],
+                'nombreApellido' => $validated['nombreApellido'],
+                'cargo' => $validated['cargo'] ?? null,
+                'correo' => $validated['correo'],
+                'correo2' => $validated['correo2'] ?? null,
+                'numero' => $validated['numero'],
+                'numero2' => $validated['numero2'] ?? null,
+            ]);
+
+            return $nextId;
+        });
+
+        $contacto = $this->clienteService
+            ->getContactosByCliente($clienteId, $allowedContactTypes)
+            ->firstWhere('idcontacto', $contactoId);
+
+        return response()->json([
+            'ok' => true,
+            'message' => 'Contacto creado correctamente.',
+            'data' => [
+                'id' => (int) $contacto->idcontacto,
+                'label' => (string) $contacto->label_completo,
+                'nombreApellido' => (string) ($contacto->nombreApellido ?? ''),
+                'tipoDetalle' => (string) ($contacto->tipoDetalle ?? ''),
+                'numero' => (string) ($contacto->numero ?? ''),
+            ],
+        ], 201);
+    }
+
+    public function finalizeProgrammedAssignment(
+        Request $request,
+        int $ticketId,
+        int $detailId,
+        OperacionesProgramacionService $programacionService
+    ): RedirectResponse {
+        $authData = $request->session()->get('erp_auth', []);
+        $ctx = $this->ticketsService->resolveAuthContext($authData);
+        if (! $ctx['isAdmin'] && (! $ctx['canAttendTickets'] || ! in_array(6, $ctx['allowedVistaIds'], true))) {
+            abort(403, 'No tienes permiso para finalizar servicios programados.');
+        }
+
+        $ticket = DB::table('ticket')->where('idticket', $ticketId)->first(['estado']);
+        if (! $ticket) {
+            abort(404, 'No se encontró la gestión solicitada.');
+        }
+        if (in_array(mb_strtolower(trim((string) $ticket->estado)), ['resuelto', 'cancelado', 'anulado'], true)) {
+            return redirect()->back()->with('error', 'Esta gestión ya está finalizada.');
+        }
+
+        $lock = ResourceLock::status('ticket.vista', $this->viewLockId($ticketId, 6));
+        if (! $lock || ($lock['usuario'] ?? '') !== $ctx['currentUser']) {
+            return redirect()->back()->with('error', 'Debes tener abierta la Vista 6 para actualizar la programación.');
+        }
+
+        $result = $programacionService->finalizeTicketAssignment($ticketId, $detailId);
+        $this->publishResourceEvent('ticket', (string) $ticketId, 'updated', [
+            'action' => 'finalize_programmed_assignment',
+            'detailId' => $detailId,
+        ]);
+
+        return redirect()->back()->with(
+            'success',
+            $result['operationFinalized']
+                ? 'El servicio quedó finalizado y todos los servicios de la operación están completos.'
+                : 'El servicio quedó finalizado correctamente.'
+        );
     }
 
     public function cancel(Request $request, int $ticketId): RedirectResponse
@@ -997,6 +1168,12 @@ class TicketsController extends Controller
 
         $this->publishResourceEvent('ticket', (string) $ticketId, 'updated', ['action' => 'cancel']);
 
+        if ($request->query('return_to') === 'dispatch') {
+            return redirect()
+                ->route('modules.almacen.despacho.index')
+                ->with('success', 'Atención cancelada. Regresaste a Despacho.');
+        }
+
         return redirect()
             ->route('modules.tickets.show', ['ticketId' => $ticketId])
             ->with('success', 'Ticket liberado correctamente.');
@@ -1017,6 +1194,11 @@ class TicketsController extends Controller
             return redirect()
                 ->route('modules.tickets')
                 ->with('error', 'Ticket no encontrado.');
+        }
+        if (in_array(mb_strtolower(trim((string) $ticket->estado)), ['resuelto', 'cancelado', 'anulado'], true)) {
+            return redirect()
+                ->route('modules.tickets.show', ['ticketId' => $ticketId])
+                ->with('error', 'Esta gestión ya está finalizada.');
         }
 
         if ($vistaId <= 0) {
@@ -1081,12 +1263,6 @@ class TicketsController extends Controller
                 return redirect()->route('modules.tickets.show', ['ticketId' => $ticketId])
                     ->with('info', 'No existe una vista anterior válida para regresar.');
             }
-            if (!$ctx['isAdmin'] && !in_array((int) $targetRule->vista_idvista, $ctx['allowedVistaIds'], true)) {
-                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
-                return redirect()->route('modules.tickets.show', ['ticketId' => $ticketId])
-                    ->with('error', 'No tienes permiso para regresar a esa vista.');
-            }
-
             $targetIndex = $reglas->search(fn ($rule) => (int) $rule->idflujoregla === (int) $targetRule->idflujoregla);
             foreach ($reglas->slice($targetIndex)->values() as $ruleToReset) {
                 $ruleVistaId = (int) $ruleToReset->vista_idvista;
@@ -1118,11 +1294,12 @@ class TicketsController extends Controller
             $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
             DB::table('ticket')->where('idticket', $ticketId)->update(['estado' => 'En proceso']);
             $this->publishResourceEvent('ticket', (string) $ticketId, 'updated', ['action' => 'back']);
-            return redirect()->route('modules.tickets.show.vista', [
-                'ticketId' => $ticketId,
-                'vistaId' => (int) $targetRule->vista_idvista,
-            ])
-                ->with('info', 'Las vistas desde la etapa seleccionada quedaron pendientes para revisión.');
+            $destination = $request->query('return_to') === 'dispatch'
+                ? route('modules.almacen.despacho.index')
+                : route('modules.tickets');
+
+            return redirect($destination)
+                ->with('success', 'Gestión rechazada correctamente. La Vista ' . (int) $targetRule->vista_idvista . ' quedó pendiente para el usuario autorizado.');
         }
 
         $progress = $this->getRuleProgress($ticketId, $reglas);
@@ -1139,32 +1316,72 @@ class TicketsController extends Controller
                 ->with('error', 'No se puede finalizar hasta completar todas las vistas anteriores.');
         }
 
+        $selectedContactoId = null;
+        if ($vistaId === 1) {
+            $contactValidator = Validator::make(
+                ['contacto_idcontacto' => $request->input('contacto_idcontacto')],
+                ['contacto_idcontacto' => ['nullable', 'integer', 'exists:contacto,idcontacto']]
+            );
+            if ($contactValidator->fails()) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                return redirect()->back()->withErrors($contactValidator)->withInput();
+            }
+
+            $selectedContactoId = $contactValidator->validated()['contacto_idcontacto'] ?? null;
+            if ($selectedContactoId !== null) {
+                $clienteId = $this->resolveTicketClienteId($ticket);
+                $allowedContactTypes = $this->clienteService->getAllowedContactTypes($currentUser);
+                $contactQuery = DB::table('contacto')
+                    ->where('idcontacto', (int) $selectedContactoId)
+                    ->where('cliente_idcliente', $clienteId);
+                if (!in_array('*', $allowedContactTypes, true)) {
+                    $contactQuery->whereIn('tipoContacto_idtipoContacto', $allowedContactTypes);
+                }
+
+                if (!$clienteId || !$contactQuery->exists()) {
+                    $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                    return redirect()->back()
+                        ->withInput()
+                        ->with('error', 'El contacto seleccionado no pertenece al cliente de la cotización o no tienes permiso para asignarlo.');
+                }
+            }
+        }
+
         if ($vistaId === 5) {
             $vista5Data = $this->ticketsService->buildShowExtraData($ticket, $vistaId, $ticketId);
             $credentialServices = $vista5Data['credentialServices'] ?? [];
-            $credentialRules = ['credenciales' => ['array']];
+            $credentialRules = [
+                'credenciales' => ['sometimes', 'array'],
+                'comentario' => ['required', 'string', 'max:100'],
+            ];
             foreach ($credentialServices as $credentialService) {
                 $detailId = (string) $credentialService['detailId'];
                 $credentialRules["credenciales.{$detailId}.usuario"] = [
-                    'required',
+                    'nullable',
                     'string',
                     'min:2',
                     'max:100',
                     'regex:' . self::SAFE_TEXT_REGEX,
+                    "required_with:credenciales.{$detailId}.clave",
                 ];
                 $credentialRules["credenciales.{$detailId}.clave"] = [
-                    'required',
+                    'nullable',
                     'string',
                     'min:8',
                     'max:100',
+                    "required_with:credenciales.{$detailId}.usuario",
                 ];
             }
 
             $credentialValidator = Validator::make(
-                ['credenciales' => $request->input('credenciales', [])],
+                [
+                    'credenciales' => $request->input('credenciales', []),
+                    'comentario' => $request->input('comentario'),
+                ],
                 $credentialRules,
                 [
-                    'required' => 'Completa el usuario y la clave de cada plan antes de guardar.',
+                    'required' => 'El comentario / observación es obligatorio.',
+                    'required_with' => 'Completa el usuario y la clave para guardar las credenciales.',
                     'min' => 'El usuario debe tener al menos 2 caracteres y la clave al menos 8.',
                     'max' => 'El usuario o la clave exceden la longitud permitida.',
                     'regex' => 'El usuario contiene caracteres no permitidos.',
@@ -1186,34 +1403,41 @@ class TicketsController extends Controller
             $credentialsToSave = [];
             foreach ($credentialServices as $credentialService) {
                 $detailId = (string) $credentialService['detailId'];
-                $credentialsToSave[$detailId] = $validatedCredentials[$detailId];
+                $credential = $validatedCredentials[$detailId] ?? [];
+                if (trim((string) ($credential['usuario'] ?? '')) === ''
+                    && trim((string) ($credential['clave'] ?? '')) === '') {
+                    continue;
+                }
+
+                $credentialsToSave[$detailId] = $credential;
             }
             $request->merge(['credenciales' => $credentialsToSave]);
+        }
+
+        if ($vistaId === 6) {
+            $commentValidator = Validator::make(
+                ['comentario' => $request->input('comentario')],
+                ['comentario' => ['required', 'string', 'max:100']],
+                ['required' => 'El comentario / observación es obligatorio.']
+            );
+            if ($commentValidator->fails()) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                return redirect()->back()->withErrors($commentValidator)->withInput();
+            }
         }
 
         if (in_array($vistaId, [1, 2, 3, 6, 7], true)) {
             $extraData = $this->ticketsService->buildShowExtraData($ticket, $vistaId, $ticketId);
             $storedTempData = $this->decodeTicketTempData($ticket);
-            $submittedImeis = $vistaId === 2
-                ? $request->input('imeis', [])
-                : ($storedTempData['imeis'] ?? []);
-            $submittedComponentImeis = $vistaId === 2
-                ? $request->input('component_imeis', [])
-                : ($storedTempData['component_imeis'] ?? []);
-            $submittedPlacas = $vistaId === 1
-                ? $request->input('placas', [])
-                : ($storedTempData['placas'] ?? []);
-            $submittedNumeros = $vistaId === 1
-                ? $request->input('numeros', [])
-                : ($storedTempData['numeros'] ?? []);
+            $assignmentValues = $this->assignmentValuesForValidation($vistaId, $request, $storedTempData);
             $assignmentErrors = $this->validateVista3Assignments(
                 $extraData,
-                $submittedImeis,
-                $submittedPlacas,
-                $submittedNumeros,
+                $assignmentValues['imeis'],
+                $assignmentValues['placas'],
+                $assignmentValues['numeros'],
                 in_array($vistaId, [3, 6, 7], true),
                 $vistaId === 3,
-                $submittedComponentImeis
+                $assignmentValues['component_imeis']
             );
             if ($assignmentErrors['messages'] !== []) {
                 $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
@@ -1225,8 +1449,13 @@ class TicketsController extends Controller
         }
 
         $sessionKey = 'ticket_temp_' . $ticketId;
-        DB::transaction(function () use ($request, $vistaId, $sessionKey, $ticketId, $currentUser, $currentRule, $ticket, $action) {
+        DB::transaction(function () use ($request, $vistaId, $sessionKey, $ticketId, $currentUser, $currentRule, $ticket, $action, $selectedContactoId) {
             $data = $this->ticketsService->persistTempSession($request, $vistaId, $sessionKey, $ticketId, $currentUser);
+            if ($vistaId === 1) {
+                DB::table('ticket')
+                    ->where('idticket', $ticketId)
+                    ->update(['contacto_idcontacto' => $selectedContactoId]);
+            }
             DB::table('historialflujo')->insert([
                 'flujoregla_idflujoregla' => (int) $currentRule->idflujoregla,
                 'ticket_idticket' => $ticketId,
@@ -1253,17 +1482,31 @@ class TicketsController extends Controller
                 DB::table('ticket')->where('idticket', $ticketId)->update(['estado' => 'En proceso']);
             }
 
+            if ($vistaId === 3) {
+                $this->ticketsService->ensureOperationForCompletedVista3($ticketId);
+            }
         });
 
         $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+        $returnToDispatch = $request->query('return_to') === 'dispatch';
         if ($action === 'finish') {
             $this->publishResourceEvent('almacen', '*', 'updated');
             $this->publishResourceEvent('ticket', (string) $ticketId, 'updated', ['action' => 'finish']);
+            if ($returnToDispatch) {
+                return redirect()->route('modules.almacen.despacho.index')
+                    ->with('success', 'Gestión finalizada y datos guardados correctamente.');
+            }
+
             return redirect()->route('modules.tickets')
                 ->with('success', 'Gestión finalizada y datos guardados correctamente.');
         }
 
         $this->publishResourceEvent('ticket', (string) $ticketId, 'updated', ['action' => 'complete', 'vistaId' => $vistaId]);
+        if ($returnToDispatch) {
+            return redirect()->route('modules.almacen.despacho.index')
+                ->with('success', 'Despacho completada correctamente.');
+        }
+
         $nextRule = $this->resolveNextAvailableRule(
             $currentRule,
             $reglas,
@@ -1282,6 +1525,35 @@ class TicketsController extends Controller
 
         return redirect()->route('modules.tickets.show', ['ticketId' => $ticketId])
             ->with('success', 'Vista completada correctamente.');
+    }
+
+    private function assignmentValuesForValidation(int $vistaId, Request $request, array $storedTempData): array
+    {
+        return [
+            'imeis' => $vistaId === 1
+                ? []
+                : ($vistaId === 2 ? $request->input('imeis', []) : ($storedTempData['imeis'] ?? [])),
+            'component_imeis' => $vistaId === 1
+                ? []
+                : ($vistaId === 2 ? $request->input('component_imeis', []) : ($storedTempData['component_imeis'] ?? [])),
+            'placas' => $vistaId === 1 ? $request->input('placas', []) : ($storedTempData['placas'] ?? []),
+            'numeros' => $vistaId === 1 ? $request->input('numeros', []) : ($storedTempData['numeros'] ?? []),
+        ];
+    }
+
+    private function resolveTicketClienteId(object $ticket): ?string
+    {
+        $reference = trim((string) ($ticket->pedidoReferencia ?? ''));
+        if ($reference === '') {
+            return null;
+        }
+
+        $isBatchReference = DB::table('cotizacion')->where('batch_id', $reference)->exists();
+        $query = DB::table('cotizacion')
+            ->where($isBatchReference ? 'batch_id' : 'nroCotizacion', $reference);
+
+        $clienteId = $query->value('cliente_idcliente');
+        return $clienteId !== null ? (string) $clienteId : null;
     }
 
     private function createInitialHistorial(int $ticketId, int $tipoOperacionId, ?string $usuario = null): void
@@ -1562,14 +1834,15 @@ class TicketsController extends Controller
                 }
 
                 $normalizedPlaca = $normalize($placa);
+                $productKey = (string) ($item->almacen_idalmacen ?? $detailId);
                 if (!in_array($normalizedPlaca, $allowedPlacas, true)) {
                     $invalidPlacas[] = $placa;
                 }
 
-                if (isset($seenPlacas[$normalizedPlaca])) {
+                if (isset($seenPlacas[$productKey][$normalizedPlaca])) {
                     $duplicatePlacas[] = $placa;
                 }
-                $seenPlacas[$normalizedPlaca] = true;
+                $seenPlacas[$productKey][$normalizedPlaca] = true;
             }
 
             foreach (is_array($itemNumeros) ? $itemNumeros : [] as $numero) {
@@ -1634,7 +1907,7 @@ class TicketsController extends Controller
             $messages[] = 'Una o más placas no pertenecen al cliente o grupo de esta gestión, o ya no están disponibles: ' . implode(', ', array_unique($invalidPlacas));
         }
         if ($duplicatePlacas !== []) {
-            $messages[] = 'No puedes asignar la misma placa a más de un equipo: ' . implode(', ', array_unique($duplicatePlacas));
+            $messages[] = 'No puedes asignar la misma placa más de una vez al mismo producto: ' . implode(', ', array_unique($duplicatePlacas));
         }
         if ($invalidNumeros !== []) {
             $messages[] = 'Uno o más números telefónicos ya no están disponibles; solo se permiten números en estado Disponible: ' . implode(', ', array_unique($invalidNumeros));
@@ -1695,6 +1968,9 @@ class TicketsController extends Controller
         $ticket = DB::table('ticket')->where('idticket', $ticketId)->first();
         if (!$ticket) {
             return response()->json(['success' => false, 'message' => 'Ticket no encontrado.'], 404);
+        }
+        if (in_array(mb_strtolower(trim((string) ($ticket->estado ?? ''))), ['resuelto', 'cancelado', 'anulado'], true)) {
+            return response()->json(['success' => false, 'message' => 'Esta gestión ya está finalizada.'], 409);
         }
 
         $reference = (string) ($ticket->pedidoReferencia ?? '');

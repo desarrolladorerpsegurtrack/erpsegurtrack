@@ -7,6 +7,7 @@ use App\Http\Controllers\Permission\HandlesResourceLock;
 use App\Services\CotizacionService;
 use App\Services\CuentasPorCobrarService;
 use App\Services\CxcService;
+use App\Services\TipoCambioService;
 use App\Support\ResourceLock;
 use App\Support\ServicePeriod;
 use Illuminate\Database\QueryException;
@@ -430,9 +431,34 @@ class CuentasPorCobrarController extends Controller
                 $movements = $quotePaymentMovementsByCxc->get((int) ($row->cxc_id ?? 0), collect());
                 $paymentMovements = $movements->where('tipoMov', 'I');
                 $withholdingMovements = $movements->where('tipoMov', 'T')
-                    ->filter(fn($movement): bool => in_array((string) $movement->descripcion, ['Detracción aplicada', 'Retención aplicada'], true));
+                    ->filter(fn($movement): bool => in_array(
+                        Str::ascii(mb_strtolower(trim((string) $movement->descripcion), 'UTF-8')),
+                        [
+                            'autodetraccion aplicada',
+                            'autoretencion aplicada',
+                            'detraccion aplicada',
+                            'retencion aplicada',
+                        ],
+                        true
+                    ));
                 $paymentMovement = $paymentMovements->first();
                 $withholdingMovement = $withholdingMovements->first();
+                $normalizedWithholdingType = Str::ascii(mb_strtolower(
+                    (string) ($withholdingMovement->descripcion ?? $row->cxc_estado ?? ''),
+                    'UTF-8'
+                ));
+                if (str_contains($normalizedWithholdingType, 'autoretencion')) {
+                    $row->withholding_type = 'autoretención';
+                } elseif (
+                    str_contains($normalizedWithholdingType, 'autodetraccion')
+                    || str_contains($normalizedWithholdingType, 'autodetraer')
+                ) {
+                    $row->withholding_type = 'autodetracción';
+                } elseif (str_contains($normalizedWithholdingType, 'retencion')) {
+                    $row->withholding_type = 'retención';
+                } elseif (str_contains($normalizedWithholdingType, 'detraccion')) {
+                    $row->withholding_type = 'detracción';
+                }
                 $paymentComment = trim((string) ($paymentMovement->informacion ?? ''));
                 if (
                     $paymentMovement
@@ -460,6 +486,42 @@ class CuentasPorCobrarController extends Controller
                     ? Carbon::parse($paymentMovement->fechaPago)->format('d/m/Y')
                     : '';
                 $row->quote_payment_comment = $paymentComment;
+                $withholdingInformation = (string) ($withholdingMovement->informacion ?? '');
+                $withholdingInformationParts = array_map('trim', explode('|', $withholdingInformation));
+                $hasExplicitComment = preg_match(
+                    '/(?:^|\|)\s*Comentario:\s*/iu',
+                    $withholdingInformation,
+                    $explicitCommentMatch,
+                    PREG_OFFSET_CAPTURE
+                ) === 1;
+                if ($hasExplicitComment) {
+                    $commentMarker = $explicitCommentMatch[0];
+                    $withholdingComment = trim(substr(
+                        $withholdingInformation,
+                        $commentMarker[1] + strlen($commentMarker[0])
+                    ));
+                } else {
+                    $withholdingComment = count($withholdingInformationParts) > 1
+                        ? trim((string) end($withholdingInformationParts))
+                        : '';
+                    $normalizedComment = Str::ascii(mb_strtolower($withholdingComment, 'UTF-8'));
+                    $normalizedWithholdingType = Str::ascii(mb_strtolower((string) $row->withholding_type, 'UTF-8'));
+                    $isGeneratedWithholdingComment = (
+                        str_contains($normalizedWithholdingType, 'autodetraccion')
+                        && str_starts_with($normalizedComment, 'se pago autodetraccion:')
+                    ) || (
+                        str_contains($normalizedWithholdingType, 'autoretencion')
+                        && str_starts_with($normalizedComment, 'se pago autoretencion:')
+                    );
+                    if (
+                        str_starts_with($normalizedComment, 'cliente:')
+                        || preg_match('/^(?:S\/|\p{Sc})\s*[\d,.]+$/u', $withholdingComment) === 1
+                        || $isGeneratedWithholdingComment
+                    ) {
+                        $withholdingComment = '';
+                    }
+                }
+                $row->quote_withholding_comment = $withholdingComment;
                 $row->quote_payment_amount = $paymentMovements->sum(fn($movement): float => (float) $movement->monto);
                 $row->quote_withholding_date = $withholdingMovement?->fechaPago
                     ? Carbon::parse($withholdingMovement->fechaPago)->format('d/m/Y')
@@ -662,6 +724,14 @@ class CuentasPorCobrarController extends Controller
         }
 
         return $view;
+    }
+
+    public function activeTipoCambio(TipoCambioService $service): JsonResponse
+    {
+        return response()->json([
+            'fecha' => today()->toDateString(),
+            'tipo_cambio' => $service->activeRateForToday(),
+        ]);
     }
 
     private function syncApprovedSpReceivables(array $quoteIds): void
@@ -3031,6 +3101,7 @@ class CuentasPorCobrarController extends Controller
                 }
 
                 $paymentData = [
+                    'origen_pago' => 'servicios_por_vencer',
                     'entidadBancaria_identidadBancaria' => $validated['entidadBancaria_identidadBancaria'] ?? null,
                     'formaPago_idformaPago' => $validated['formaPago_idformaPago'] ?? null,
                     'tipoCobro_idtipoCobros' => $validated['tipoCobro_idtipoCobros'] ?? null,
@@ -3381,6 +3452,7 @@ class CuentasPorCobrarController extends Controller
                 ? array_values(array_map('intval', $validated['servicio_ids']))
                 : [];
             $paymentData = [
+                'origen_pago' => 'servicios_por_vencer',
                 'entidadBancaria_identidadBancaria' => $validated['entidadBancaria_identidadBancaria'],
                 'formaPago_idformaPago' => $validated['formaPago_idformaPago'],
                 'tipoCobro_idtipoCobros' => $validated['tipoCobro_idtipoCobros'] ?? null,
@@ -3874,18 +3946,35 @@ class CuentasPorCobrarController extends Controller
                 ->all();
             $isMonthlyProrationCharge = static fn(object $charge): bool =>
                 trim((string) ($charge->mod_monto ?? '')) === CxcService::MONTHLY_PRORATION_PRICE_MARKER;
+            $canRepriceCharge = static fn(object $charge): bool =>
+                in_array(
+                    mb_strtoupper(trim((string) ($charge->estado ?? '')), 'UTF-8'),
+                    ['1', '4', 'PENDIENTE', 'VENCIDO'],
+                    true
+                )
+                && trim((string) ($charge->docReferencia ?? '')) === ''
+                && trim((string) ($charge->docFactura ?? '')) === '';
 
             foreach ($currentPeriodCharges as $charge) {
-                if ($periodEndForCharge($charge) < Carbon::today()->toDateString()) {
-                    continue;
-                }
-
                 if (in_array(
                     mb_strtoupper(trim((string) $charge->estado), 'UTF-8'),
                     ['3', 'CANCELADO', 'CANCELADO DETRACCIÓN'],
                     true
                 )) {
-                    abort(422, 'No se puede editar el precio de un servicio con la cuenta del periodo cancelada.');
+                    $hasPendingAlternative = $linkedCharges->contains(
+                        fn($candidate): bool => (int) $candidate->idcuentasPorCobrar !== (int) $charge->idcuentasPorCobrar
+                            && $canRepriceCharge($candidate)
+                            && abs((float) $candidate->montoActual - (float) $candidate->montoOriginal) < 0.005
+                            && (
+                                !Schema::hasTable('detallecxc')
+                                || !DB::table('detallecxc')
+                                    ->where('cuentasPorCobrar_idcuentasPorCobrar', $candidate->idcuentasPorCobrar)
+                                    ->exists()
+                            )
+                    );
+                    if (!$hasPendingAlternative) {
+                        abort(422, 'No se puede editar el precio de un servicio con la cuenta del periodo cancelada.');
+                    }
                 }
             }
 
@@ -3897,7 +3986,7 @@ class CuentasPorCobrarController extends Controller
 
             $chargesToReprice = $keepPriceForNextPeriods ? $linkedCharges : $currentPeriodCharges;
             foreach ($currentPeriodCharges as $charge) {
-                if ($isMonthlyProrationCharge($charge)) {
+                if (!$canRepriceCharge($charge) || $isMonthlyProrationCharge($charge)) {
                     continue;
                 }
 
@@ -3907,24 +3996,11 @@ class CuentasPorCobrarController extends Controller
             }
 
             foreach ($chargesToReprice as $charge) {
-                if (
-                    $periodEndForCharge($charge) < Carbon::today()->toDateString()
-                    && !in_array((int) $charge->idcuentasPorCobrar, $currentPeriodChargeIds, true)
-                ) {
-                    continue;
-                }
-
                 $isRequestedCurrentCharge = !$keepPriceForNextPeriods
                     && $requestedCxcId !== null
                     && (int) $charge->idcuentasPorCobrar === $requestedCxcId;
                 if (
-                    !in_array(
-                        mb_strtoupper(trim((string) $charge->estado), 'UTF-8'),
-                        ['1', 'PENDIENTE', '4', 'VENCIDO'],
-                        true
-                    )
-                    || trim((string) ($charge->docReferencia ?? '')) !== ''
-                    || trim((string) ($charge->docFactura ?? '')) !== ''
+                    !$canRepriceCharge($charge)
                     || abs((float) $charge->montoActual - (float) $charge->montoOriginal) >= 0.005
                 ) {
                     if ($isRequestedCurrentCharge) {
@@ -3937,7 +4013,6 @@ class CuentasPorCobrarController extends Controller
                     Schema::hasTable('detallecxc')
                     && DB::table('detallecxc')
                         ->where('cuentasPorCobrar_idcuentasPorCobrar', $charge->idcuentasPorCobrar)
-                        ->where('estado', '1')
                         ->exists()
                 ) {
                     if ($isRequestedCurrentCharge) {
@@ -3956,34 +4031,28 @@ class CuentasPorCobrarController extends Controller
                     continue;
                 }
 
+                if (
+                    in_array((int) $charge->idcuentasPorCobrar, $currentPeriodChargeIds, true)
+                    && !$isMonthlyProrationCharge($charge)
+                ) {
+                    DB::table('cuentasporcobrar')
+                        ->where('idcuentasPorCobrar', $charge->idcuentasPorCobrar)
+                        ->update(['mod_monto' => $modMonto]);
+                }
+
                 $linkedServices = DB::table('serviciocliente')
                     ->whereIn('idservicioCliente', $linkedServiceIds)
                     ->get(['idservicioCliente', 'monto']);
-                $originalAmounts = $serviceAmountsByCharge[$charge->idcuentasPorCobrar] ?? [];
                 $linkedAmounts = $linkedAmountsByCharge[$charge->idcuentasPorCobrar] ?? [];
-                $isProratedCharge = $isMonthlyProrationCharge($charge);
-                $originalTotal = round(array_sum($originalAmounts), 2);
-                $fallbackProrationRatio = $originalTotal > 0
-                    ? (float) $charge->montoOriginal / $originalTotal
-                    : 1.0;
                 $amountsToSave = [];
                 foreach ($linkedServices as $linkedService) {
                     $serviceId = (int) $linkedService->idservicioCliente;
-                    $originalServiceAmount = (float) ($originalAmounts[$serviceId] ?? $linkedService->monto);
                     $newServiceAmount = $keepPriceForNextPeriods
                         ? (float) $linkedService->monto
                         : (float) ($linkedAmounts[$serviceId] ?? $linkedService->monto);
 
                     if ($serviceId === $id) {
                         $newServiceAmount = $amount;
-                    }
-
-                    if ($keepPriceForNextPeriods && $isProratedCharge) {
-                        $periodAmount = $linkedAmounts[$serviceId] ?? null;
-                        $prorationRatio = $periodAmount !== null && $originalServiceAmount > 0
-                            ? (float) $periodAmount / $originalServiceAmount
-                            : $fallbackProrationRatio;
-                        $newServiceAmount *= $prorationRatio;
                     }
 
                     $amountsToSave[$serviceId] = round($newServiceAmount, 2);
@@ -4331,7 +4400,7 @@ class CuentasPorCobrarController extends Controller
         }
         foreach ($result['ticket_ids'] as $ticketId) {
             $this->publishResourceEvent('ticket', (string) $ticketId, 'updated', [
-                'estado' => 'Resuelto',
+                'estado' => 'Anulado',
                 'motivo' => 'cotizacion_anulada',
             ]);
         }

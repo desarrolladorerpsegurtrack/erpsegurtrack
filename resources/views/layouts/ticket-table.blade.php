@@ -148,7 +148,7 @@
                             <div class="ticket-filters-track pl-2">
                                 <div class="ticket-filter-item ticket-filter-item--wide">
                                     <label class="ticket-filter-label">Buscar</label>
-                                    <input type="text" name="q" autocomplete="off" value="{{ request('q') }}" placeholder="Buscar por ID o detalle..." class="ticket-filter-control">
+                                    <input type="text" name="q" autocomplete="off" value="{{ request('q') }}" placeholder="Buscar Gestiones" title="Buscar Gestiones" class="ticket-filter-control">
                                 </div>
 
                                 @foreach($filters as $filter)
@@ -222,7 +222,27 @@
                     </div>
 
                     <div class="overflow-auto xl:overflow-visible">
-                        <table data-tw-merge="" class="w-full text-left border-b border-slate-200/60 @if(collect($columns)->contains(fn ($column) => !empty($column['wrap'] ?? false))) table-fixed @endif">
+                        @php
+                            $ticketColumnWidths = [
+                                'estado' => '8%',
+                                'idticket' => '7%',
+                                'usuarioEmisor' => '10%',
+                                'vista_actual' => '16%',
+                                'usuarioReceptor' => '10%',
+                                'detalle' => '12%',
+                                'fechaHoraRegistro' => '11%',
+                                'fechaHoraCierre' => '11%',
+                            ];
+                        @endphp
+                        <table data-tw-merge="" class="w-full table-fixed text-left border-b border-slate-200/60" style="width: 100%; min-width: 1450px; table-layout: fixed;">
+                            <colgroup>
+                                @foreach($columns as $column)
+                                    <col style="width: {{ $ticketColumnWidths[$column['key'] ?? ''] ?? '10%' }};">
+                                @endforeach
+                                @if($showActionsColumn ?? true)
+                                    <col style="width: 8%;">
+                                @endif
+                            </colgroup>
                             <thead data-tw-merge="" class="">
                                 <tr data-tw-merge="" class="">
                                     @foreach($columns as $column)
@@ -234,7 +254,7 @@
                                                 </div>
                                             </td>
                                         @else
-                                            <td data-tw-merge="" class="px-5 border-b dark:border-darkmode-300 border-t border-slate-200/60 bg-slate-50 py-4 font-medium text-slate-500 @if(!empty($column['wrap'] ?? false)) w-[38%] @endif">
+                                            <td data-tw-merge="" class="px-2 border-b dark:border-darkmode-300 border-t border-slate-200/60 bg-slate-50 py-4 font-medium text-slate-500 @if(!empty($column['wrap'] ?? false)) w-[38%] @endif">
                                                 <div class="th-sort" role="button" tabindex="0" data-sort-index="{{ $loop->index }}" aria-label="Ordenar {{ $column['label'] }}">
                                                     <span class="th-sort__label">{{ $column['label'] }}</span>
                                                     <span class="th-sort__icon" aria-hidden="true"></span>
@@ -253,16 +273,22 @@
                                 @forelse($items as $row)
                                     <tr data-tw-merge="" class="[&_td]:last:border-b-0">
                                         @foreach($columns as $columnIndex => $column)
-                                            <td data-tw-merge="" class="px-5 border-b dark:border-darkmode-300 border-dashed py-4 dark:bg-darkmode-600 @if(($column['key'] ?? '') === 'estado') text-center align-middle @endif @if(!empty($column['wrap'] ?? false)) align-top w-[38%] @endif">
+                                            <td data-tw-merge="" title="{{ data_get($row, $column['key']) ?? '-' }}" class="px-3 border-b dark:border-darkmode-300 border-dashed py-4 dark:bg-darkmode-600 @if(($column['key'] ?? '') === 'estado') text-center align-middle @endif" style="max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
                                                 @switch($column['type'] ?? 'text')
                                                     @case('text')
-                                                        <span class="font-medium @if(!empty($column['wrap'] ?? false)) whitespace-normal break-words leading-5 @else whitespace-nowrap @endif">
-                                                            @if($column['key'] === 'idticket' && data_get($row, $column['key']))
-                                                                # {{ data_get($row, $column['key']) }}
-                                                            @else
+                                                        @if(($column['key'] ?? '') === 'vista_actual')
+                                                            <span class="block w-full truncate whitespace-nowrap font-bold">
                                                                 {{ data_get($row, $column['key']) ?? '-' }}
-                                                            @endif
-                                                        </span>
+                                                            </span>
+                                                        @else
+                                                            <span class="block w-full truncate whitespace-nowrap font-medium">
+                                                                @if($column['key'] === 'idticket' && data_get($row, $column['key']))
+                                                                    # {{ data_get($row, $column['key']) }}
+                                                                @else
+                                                                    {{ data_get($row, $column['key']) ?? '-' }}
+                                                                @endif
+                                                            </span>
+                                                        @endif
                                                     @break
                                                     @case('date')
                                                         @php
@@ -284,7 +310,7 @@
                                                                 }
                                                             }
                                                         @endphp
-                                                        <span class="font-medium whitespace-nowrap">{{ $formattedDate }}</span>
+                                                        <span class="block w-full truncate whitespace-nowrap font-medium">{{ $formattedDate }}</span>
                                                     @break
                                                     @case('truncated_modal')
                                                         @php
@@ -316,15 +342,16 @@
                                                                 'pendiente' => ['bg' => '#fef3c7', 'text' => '#b45309'],
                                                                 'en proceso' => ['bg' => '#cffafe', 'text' => '#0e7490'],
                                                                 'resuelto' => ['bg' => '#dcfce7', 'text' => '#15803d'],
+                                                                'anulado' => ['bg' => '#fee2e2', 'text' => '#b91c1c'],
                                                                 default       => ['bg' => '#f9fafb', 'text' => '#6b7280'],
                                                             };
                                                         @endphp
                                                         <div class="flex flex-col items-center gap-2">
-                                                            <span class="inline-flex items-center rounded-md border px-2.5 py-2 text-sm font-semibold" style="background-color: {{ $estadoColores['bg'] }}; color: {{ $estadoColores['text'] }};">
+                                                            <span class="inline-flex items-center whitespace-nowrap rounded-md border px-2.5 py-2 text-sm font-semibold" style="background-color: {{ $estadoColores['bg'] }}; color: {{ $estadoColores['text'] }};">
                                                                 {{ $estadoLabel }}
                                                             </span>
                                                             @if(!empty($row->estado_fase_texto))
-                                                                <span class="text-sm font-semibold text-slate-500">
+                                                                <span class="whitespace-nowrap text-sm font-bold text-slate-500">
                                                                     {{ $row->estado_fase_texto }}
                                                                 </span>
                                                             @endif
@@ -372,14 +399,14 @@
                                             </td>
                                         @endforeach
                                         @if($showActionsColumn ?? true)
-                                            <td data-tw-merge="" class="px-5 border-b dark:border-darkmode-300 relative border-dashed py-4 dark:bg-darkmode-600">
+                                            <td data-tw-merge="" class="px-2 border-b dark:border-darkmode-300 relative border-dashed py-4 dark:bg-darkmode-600">
                                                 <div class="flex items-center justify-center h-full">
                                                     @php
                                                         $currentUser = session('erp_auth.usuario', '');
                                                         $lockedByOther = !empty($row->locked_by_other);
                                                         $statusText = $row->estado_accion_texto ?? null;
                                                         $estadoLabel = mb_strtolower(trim((string) ($row->estado ?? '')));
-                                                        $isResolved = in_array($estadoLabel, ['resuelto', 'cancelado'], true);
+                                                        $isResolved = in_array($estadoLabel, ['resuelto', 'cancelado', 'anulado'], true);
                                                     @endphp
                                                     @if(!$canAttend)
                                                         <div class="flex flex-col items-center gap-2">
@@ -421,7 +448,7 @@
                                                                 </div>
                                                             </div>
                                                                 @if($statusText)
-                                                                    <span class="text-xs text-slate-500">{{ $statusText }}</span>
+                                                                    <span class="text-xs text-slate-300 font-medium">{{ $statusText }}</span>
                                                             @endif
                                                         </div>
                                                     @endif
@@ -979,7 +1006,7 @@
             opacity: 0.6;
         }
 
-        /* Override rápido: hacer la tabla aún más ancha en pantallas grandes */
+        /* Ampliar los paneles principales en pantallas grandes */
         @media (min-width: 1200px) {
             .ticket-stats-white,
             .ticket-table-white,
@@ -1780,7 +1807,14 @@
                 closeLocalDropdowns();
             };
 
-            const replaceWrapper = async (html) => {
+            const replaceWrapper = async (html, requestedUrl) => {
+                const currentSearchInput = getSearchInput();
+                const restoreSearchFocus = currentSearchInput && document.activeElement === currentSearchInput;
+                const currentSearchValue = currentSearchInput?.value ?? '';
+                const selectionStart = restoreSearchFocus ? currentSearchInput.selectionStart : null;
+                const selectionEnd = restoreSearchFocus ? currentSearchInput.selectionEnd : null;
+                const selectionDirection = restoreSearchFocus ? currentSearchInput.selectionDirection : null;
+                const requestedSearchValue = (new URL(requestedUrl, window.location.origin).searchParams.get('q') ?? '').trim();
                 closeOpenDropdowns();
                 const parser = new DOMParser();
                 const doc = parser.parseFromString(html, 'text/html');
@@ -1801,6 +1835,17 @@
                     window.initLitepickers(wrapper);
                 }
                 init();
+                if (restoreSearchFocus && searchInput) {
+                    searchInput.value = currentSearchValue;
+                    searchInput.focus({ preventScroll: true });
+                    if (selectionStart !== null && selectionEnd !== null) {
+                        searchInput.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? 'none');
+                    }
+                    updateSearchClearVisibility();
+                    if (currentSearchValue.trim() !== requestedSearchValue) {
+                        handleSearchInput();
+                    }
+                }
             };
 
             const fetchList = async (url) => {
@@ -1832,7 +1877,7 @@
                         return;
                     }
 
-                    await replaceWrapper(html);
+                    await replaceWrapper(html, url);
 
                 } catch (error) {
                     if (error && error.name === 'AbortError') {

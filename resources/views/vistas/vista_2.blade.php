@@ -14,7 +14,7 @@
 @endsection
 @section('content')
     <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-xl font-semibold text-slate-900">
+        <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-2xl font-semibold text-slate-900">
             <span class="h-5 w-1.5 shrink-0 rounded-full bg-danger" aria-hidden="true"></span>
             <span class="truncate">{{ $title ?? 'Despacho de mercadería' }}</span>
         </h1>
@@ -67,7 +67,7 @@
                             </h3>
                             <div class="grid grid-cols-1 gap-x-8 gap-y-3 md:grid-cols-3">
                                 <div class="space-y-2 text-sm text-slate-800 md:pr-6 md:border-r md:border-slate-200">
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">N° Pedido:</strong> {{ $cot->nroPedido ?? '-' }}</div>
+                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Fecha Emisión: </strong>{{ $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-' }}</div>
                                     <div class="mb-1"><strong class="font-semibold text-slate-900">Teléfono:</strong> {{ $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono' }}</div>
                                     <div class="mb-1"><strong class="font-semibold text-slate-900">Dirección:</strong> {{ $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección' }}</div>
                                 </div>
@@ -89,7 +89,7 @@
                                     <span class="flex h-9 w-9 items-center justify-center rounded-full" style="background-color: #fef3c7; color: #d97706;">
                                         <i data-lucide="message-circle" class="h-5 w-5" aria-hidden="true"></i>
                                     </span>
-                                    Comentarios de la Cotización:
+                                    Comentarios de la Cotización
                                 </h3>
                                 @php
                                     $cotizacionesComentarios = $cotizacionesComentarios ?? collect([]);
@@ -98,7 +98,7 @@
                                     <ol class="m-0 space-y-1 pl-5 text-sm text-slate-700">
                                         @foreach($cotizacionesComentarios as $idx => $comentario)
                                             @if(!empty($comentario->comentario))
-                                                <li class="mb-1 list-decimal break-words">{{ $comentario->comentario }}</li>
+                                                <li class="mb-2 list-decimal break-words">{{ $comentario->comentario }}</li>
                                             @endif
                                         @endforeach
                                     </ol>
@@ -128,16 +128,17 @@
                                 ->map(fn($components) => $components->count())
                                 ->max() ?? 0;
                             $hasComponentColumns = $sensorSlots + $accessorySlots > 0;
-                            $tableMinWidth = 790 + (550 * ($sensorSlots + $accessorySlots));
+                            $tableMinWidth = 1010 + (550 * ($sensorSlots + $accessorySlots));
                         @endphp
                             <div class="w-full min-w-0 max-w-full overflow-hidden rounded-3xl border border-slate-200 bg-slate-50 shadow-sm">
                             <div class="assignment-table-scroll w-full min-w-0 max-w-full overflow-x-auto overscroll-x-contain">
                             <table class="min-w-full table-fixed text-left text-sm text-slate-600" style="width: {{ $hasComponentColumns ? $tableMinWidth . 'px' : '100%' }};">
                                     <thead class="bg-slate-200 text-xs uppercase tracking-[0.16em] text-slate-700">
                                         <tr>
-                                            <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '320px' : '40%' }};">Producto</th>
-                                            <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '210px' : '30%' }};">Vehículo</th>
-                                            <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '260px' : '30%' }};">IMEI</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '320px' : '30%' }};">Producto</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '210px' : '20%' }};">Vehículo</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '260px' : '25%' }};">IMEI</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '220px' : '25%' }};">Plataforma</th>
                                         @for($sensorSlot = 1; $sensorSlot <= $sensorSlots; $sensorSlot++)
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 270px;">SENSOR {{ $sensorSlot }}</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 280px;">IMEI SENSOR {{ $sensorSlot }}</th>
@@ -164,6 +165,25 @@
                                                         ->values();
                                                     $accessoriesForRow = collect($accessoryAssignments)
                                                         ->filter(fn($component) => $component['equipmentDetailId'] . '_' . $component['equipmentIndex'] === $equipmentKey)
+                                                        ->values();
+                                                    $planIds = $item->planes_seleccionados[$i] ?? [];
+                                                    $platforms = collect(is_array($planIds) ? $planIds : [])
+                                                        ->map(function ($planId) use ($servicios) {
+                                                            [$serviceId] = array_pad(explode('_', (string) $planId, 2), 2, '');
+                                                            $service = collect($servicios ?? [])->firstWhere('iddetalleCotizacion', $serviceId);
+                                                            if (!$service) {
+                                                                return null;
+                                                            }
+
+                                                            $serviceType = mb_strtolower((string) ($service->tipo_nombre ?? ''), 'UTF-8');
+                                                            if (!str_contains($serviceType, 'plan')) {
+                                                                return null;
+                                                            }
+
+                                                            return trim((string) ($service->plataforma ?? ''));
+                                                        })
+                                                        ->filter()
+                                                        ->unique()
                                                         ->values();
                                                 @endphp
                                                 <tr class="border-t border-slate-300 bg-white">
@@ -195,6 +215,17 @@
                                                         @endif
                                                         <div class="imei-error text-danger text-xs mt-1 hidden">El IMEI ingresado no existe
                                                             o no corresponde a este producto.</div>
+                                                    </td>
+                                                    <td class="px-4 py-4 align-top text-slate-900">
+                                                        @if($platforms->isEmpty())
+                                                            <span class="text-slate-500">Sin plataforma</span>
+                                                        @else
+                                                            <ul class="m-0 list-none space-y-1 p-0">
+                                                                @foreach($platforms as $platform)
+                                                                    <li class="break-words font-bold mb-1">{{ $platform }}</li>
+                                                                @endforeach
+                                                            </ul>
+                                                        @endif
                                                     </td>
                                                     @for($sensorIndex = 0; $sensorIndex < $sensorSlots; $sensorIndex++)
                                                         @php $sensor = $sensorsForRow[$sensorIndex] ?? null; @endphp
@@ -344,9 +375,18 @@
                             instance.dropdown.style.setProperty('z-index', '2147483647', 'important');
                         };
 
+                        // TomSelect uses document coordinates for body portals, but this dropdown is fixed.
+                        instance.positionDropdown = positionDropdown;
                         instance.on('dropdown_open', positionDropdown);
 
-                        const closeDropdown = () => instance.close();
+                        const closeDropdown = event => {
+                            if (
+                                event.type === 'scroll' &&
+                                event.target instanceof Node &&
+                                instance.dropdown.contains(event.target)
+                            ) return;
+                            instance.close();
+                        };
                         window.addEventListener('scroll', closeDropdown, true);
                         window.addEventListener('resize', closeDropdown);
                         select._assignmentTableDropdownCloseHandler = closeDropdown;

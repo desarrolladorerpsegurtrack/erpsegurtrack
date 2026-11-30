@@ -240,12 +240,28 @@ class CotizacionGestionStatusLinkTest extends TestCase
         $this->assertStringNotContainsString('<a ', $withoutVista1Permission->estado_label);
     }
 
-    private function createQuote(string $quoteId, string $reference, string $state): void
+    public function test_quotes_can_be_searched_by_client_ruc_or_dni(): void
+    {
+        $clientId = '20505120702';
+        DB::table('cliente')->insert([
+            'idcliente' => $clientId,
+            'razonSocial' => 'Cliente con RUC',
+        ]);
+        $this->createQuote('CT-007', 'IND-007', CotizacionService::STATE_GENERADO, $clientId);
+        $this->createQuote('CT-008', 'IND-008', CotizacionService::STATE_GENERADO);
+
+        $rows = $this->indexRows($this->authorizedUser(), $clientId);
+
+        $this->assertCount(1, $rows);
+        $this->assertSame('CT-007', $rows->first()->nroCotizacion);
+    }
+
+    private function createQuote(string $quoteId, string $reference, string $state, string $clientId = 'CLIENT-1'): void
     {
         DB::table('cotizacion')->insert([
             'nroCotizacion' => $quoteId,
             'batch_id' => $reference,
-            'cliente_idcliente' => 'CLIENT-1',
+            'cliente_idcliente' => $clientId,
             'moneda_idmoneda' => 1,
             'vigenciaOferta_idvigenciaOferta' => 1,
             'formaPago_idformaPago' => 1,
@@ -284,14 +300,14 @@ class CotizacionGestionStatusLinkTest extends TestCase
         ];
     }
 
-    private function indexRows(array $authData)
+    private function indexRows(array $authData, string $search = '')
     {
         $session = app('session')->driver();
         $session->start();
         $session->flush();
         $session->put('erp_auth', $authData);
 
-        $request = Request::create('/modulos/ventas/cotizaciones', 'GET');
+        $request = Request::create('/modulos/ventas/cotizaciones', 'GET', ['q' => $search]);
         $request->setLaravelSession($session);
         app()->instance('request', $request);
 

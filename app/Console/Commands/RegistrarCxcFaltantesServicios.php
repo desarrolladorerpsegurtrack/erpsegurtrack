@@ -9,7 +9,8 @@ class RegistrarCxcFaltantesServicios extends Command
 {
     protected $signature = 'cxc:registrar-faltantes-servicios
         {--execute : Crear las cuentas por cobrar faltantes}
-        {--service-id= : Procesar solo el servicio indicado}';
+        {--service-id= : Procesar solo el servicio indicado}
+        {--cliente-id= : Procesar solo los servicios del cliente indicado}';
 
     protected $description = 'Detecta o registra CxC iniciales faltantes de servicios activos con fechas.';
 
@@ -21,11 +22,18 @@ class RegistrarCxcFaltantesServicios extends Command
             return self::FAILURE;
         }
 
+        $clienteId = $this->option('cliente-id');
+        if ($clienteId !== null && (!ctype_digit((string) $clienteId) || (int) $clienteId <= 0)) {
+            $this->error('El parámetro --cliente-id debe ser un entero positivo.');
+            return self::FAILURE;
+        }
+
         try {
             $execute = (bool) $this->option('execute');
             $summary = $cxcService->registrarCxcsFaltantesServicios(
                 $serviceId !== null ? (int) $serviceId : null,
-                $execute
+                $execute,
+                $clienteId !== null ? (int) $clienteId : null
             );
         } catch (\Throwable $exception) {
             report($exception);
@@ -34,6 +42,9 @@ class RegistrarCxcFaltantesServicios extends Command
         }
 
         $this->info('Servicios activos con fechas revisados: ' . $summary['eligible']);
+        if ($clienteId !== null) {
+            $this->info('Cliente filtrado: ' . $clienteId);
+        }
         if ($summary['skipped_reason'] !== null) {
             $this->warn($summary['skipped_reason']);
         }

@@ -155,7 +155,7 @@ class CuentasPorCobrarService
             $document = mb_strtolower((string) ($group['documento'] ?? ''), 'UTF-8');
             $status = mb_strtolower((string) ($group['estado_pago'] ?? ''), 'UTF-8');
 
-            if ($clientFilter !== '' && !str_starts_with($clientId, $clientFilter) && !str_starts_with($clientName, $clientFilter)) {
+            if ($clientFilter !== '' && !str_contains($clientId, $clientFilter) && !str_contains($clientName, $clientFilter)) {
                 return false;
             }
             if ($serviceMonths !== [] && !in_array($month, $serviceMonths, true)) {
@@ -562,7 +562,7 @@ class CuentasPorCobrarService
 
         $clientFilter = trim((string) ($filters['service_client'] ?? ''));
         if ($clientFilter !== '') {
-            $clientTerm = $clientFilter . '%';
+            $clientTerm = '%' . $clientFilter . '%';
             $services->where(function ($query) use ($clientTerm): void {
                 $query->where('cli.idcliente', 'like', $clientTerm)
                     ->orWhere('cli.razonSocial', 'like', $clientTerm)
@@ -1064,7 +1064,7 @@ class CuentasPorCobrarService
             return;
         }
 
-        $clientTerm = $clientFilter . '%';
+        $clientTerm = '%' . $clientFilter . '%';
         $query->join('cliente as ' . $clientAlias, $clientAlias . '.idcliente', '=', $clientIdColumn)
             ->where(function ($clientQuery) use ($clientAlias, $clientTerm): void {
                 $clientQuery->where($clientAlias . '.idcliente', 'like', $clientTerm)
@@ -1803,6 +1803,9 @@ class CuentasPorCobrarService
                     CxcService::MONTHLY_PRORATION_PRICE_MARKER,
                 ], true)
             );
+            $hasDocumentedCharge = $financialGroupCharges->contains(
+                fn($charge): bool => trim((string) ($charge->cxc_docReferencia ?? '')) !== ''
+            );
             $creditInstallmentTotal = round((float) $primaryCharges
                 ->filter(fn($service): bool => (bool) ($service->service_credit_installment ?? false))
                 ->sum(fn($service): float => (float) ($service->monto ?? 0)), 2);
@@ -1816,7 +1819,7 @@ class CuentasPorCobrarService
                     : ($financialGroupCharges->isNotEmpty()
                     // Cap at active services sum to avoid stale CXC value after vehicle deactivations
                     ? round(
-                        $hasPeriodSpecificPriceCharge
+                        $hasPeriodSpecificPriceCharge || $hasDocumentedCharge
                             ? (float) $groupBalance
                             : min((float) $groupBalance, $servicesAmount),
                         2
@@ -1837,7 +1840,7 @@ class CuentasPorCobrarService
                     : ($financialGroupCharges->isNotEmpty()
                         // Cap at active services sum: CXC may not have been updated after vehicle deactivations
                             ? round(
-                            $hasPeriodSpecificPriceCharge
+                            $hasPeriodSpecificPriceCharge || $hasDocumentedCharge
                                 ? $groupBalance + $creditInstallmentTotal
                                 : min($groupBalance + $creditInstallmentTotal, $servicesAmount),
                             2

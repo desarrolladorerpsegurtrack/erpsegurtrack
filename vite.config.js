@@ -13,6 +13,7 @@ export default defineConfig({
                 'resources/js/dashboard.js',
                 'resources/js/realtime.js',
                 'resources/js/programaciones-calendario.js',
+                'resources/js/programaciones-operaciones.js',
             ],
             refresh: true,
         }),

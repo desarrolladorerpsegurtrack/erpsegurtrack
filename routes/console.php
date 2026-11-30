@@ -13,6 +13,7 @@ Schedule::command('app:notificar-servicios-por-vencer')->everyFiveMinutes()->wit
 Schedule::command('cxc:verificar-vencidos')->dailyAt('00:05')->withoutOverlapping();
 Schedule::command('servicios:procesar-bajas-programadas')->dailyAt('07:30')->withoutOverlapping();
 Schedule::command('cxc:generar-periodos')->monthlyOn(1, '07:00')->withoutOverlapping();
+Schedule::command('tipocambio:actualizar')->cron('0 0,12 * * *')->withoutOverlapping();
 
 Schedule::call(function () {
     Log::info('El programador de Laravel se ejecutó correctamente.');

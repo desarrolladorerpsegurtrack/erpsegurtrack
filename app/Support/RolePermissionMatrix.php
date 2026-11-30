@@ -2,12 +2,16 @@
 
 namespace App\Support;
 
-use Illuminate\Support\Collection;
-
 class RolePermissionMatrix
 {
     private const PERMISSION_MODULES = [
-        'inicio' => 'Inicio',
+        'inicio' => [
+            'label' => 'Inicio',
+            'submodules' => [
+                'inicio' => 'Inicio',
+                'tipo_cambio' => 'Tipo cambio',
+            ],
+        ],
         'tickets' => 'Gestiones',
         'ventas' => [
             'label' => 'Ventas',
@@ -28,7 +32,7 @@ class RolePermissionMatrix
             ],
         ],
         'programaciones' => [
-            'label' => 'Programaciones',
+            'label' => 'Programacion',
             'submodules' => [
                 'programaciones.operaciones' => 'Operaciones',
                 'programaciones.calendario' => 'Calendario',
@@ -140,6 +144,7 @@ class RolePermissionMatrix
         'crear' => 'Crear',
         'editar' => 'Editar',
         'eliminar' => 'Eliminar',
+        'atender' => 'Atender',
         'dar_de_baja' => 'Dar de baja',
         'aprobar' => 'Aprobar',
         'anular' => 'Anular',
@@ -168,6 +173,10 @@ class RolePermissionMatrix
         'tickets',
     ];
 
+    private const MODULES_WITH_ATENDER = [
+        'programaciones.operaciones',
+    ];
+
     private const MODULES_VER_ONLY = [
         'inicio',
         'lineas_chips.cargar_numeros',
@@ -181,6 +190,10 @@ class RolePermissionMatrix
         'almacen.despacho',
     ];
 
+    private const MODULE_ACTION_LIMITS = [
+        'tipo_cambio' => ['ver', 'crear', 'editar'],
+    ];
+
     public static function modules(): array
     {
         $modules = [];
@@ -191,6 +204,7 @@ class RolePermissionMatrix
                     'label' => $moduleConfig['label'] ?? $moduleKey,
                     'submodules' => $moduleConfig['submodules'] ?? [],
                 ];
+
                 continue;
             }
 
@@ -215,15 +229,19 @@ class RolePermissionMatrix
 
         foreach (array_keys($leafModules) as $moduleKey) {
             foreach (array_keys(self::PERMISSION_ACTIONS) as $actionKey) {
+                if (! self::isActionAllowed($moduleKey, $actionKey)) {
+                    continue;
+                }
+
                 if ($actionKey === 'dar_de_baja' && $moduleKey !== 'cuentasporcobrar') {
                     continue;
                 }
 
-                if ($actionKey === 'aprobar' && !in_array($moduleKey, self::MODULES_WITH_APROBAR, true)) {
+                if ($actionKey === 'aprobar' && ! in_array($moduleKey, self::MODULES_WITH_APROBAR, true)) {
                     continue;
                 }
 
-                if ($actionKey === 'anular' && !in_array($moduleKey, self::MODULES_WITH_APROBAR_ANULAR, true)) {
+                if ($actionKey === 'anular' && ! in_array($moduleKey, self::MODULES_WITH_APROBAR_ANULAR, true)) {
                     continue;
                 }
 
@@ -231,7 +249,11 @@ class RolePermissionMatrix
                     continue;
                 }
 
-                if (in_array($moduleKey, self::MODULES_VER_ONLY, true) && !in_array($actionKey, ['ver', 'exportar'], true)) {
+                if (in_array($moduleKey, self::MODULES_VER_ONLY, true) && ! in_array($actionKey, ['ver', 'exportar'], true)) {
+                    continue;
+                }
+
+                if (in_array($moduleKey, self::MODULES_WITH_ATENDER, true) && ! in_array($actionKey, ['ver', 'editar', 'atender'], true)) {
                     continue;
                 }
 
@@ -251,7 +273,7 @@ class RolePermissionMatrix
     }
 
     /**
-     * @param iterable<int, mixed> $storedPermissions
+     * @param  iterable<int, mixed>  $storedPermissions
      */
     public static function matrixFromStoredPermissions(iterable $storedPermissions): array
     {
@@ -266,15 +288,19 @@ class RolePermissionMatrix
                 continue;
             }
 
+            if (! self::isActionAllowed($module, $action)) {
+                continue;
+            }
+
             if ($action === 'dar_de_baja' && $module !== 'cuentasporcobrar') {
                 continue;
             }
 
-            if ($action === 'aprobar' && !in_array($module, self::MODULES_WITH_APROBAR, true)) {
+            if ($action === 'aprobar' && ! in_array($module, self::MODULES_WITH_APROBAR, true)) {
                 continue;
             }
 
-            if ($action === 'anular' && !in_array($module, self::MODULES_WITH_APROBAR_ANULAR, true)) {
+            if ($action === 'anular' && ! in_array($module, self::MODULES_WITH_APROBAR_ANULAR, true)) {
                 continue;
             }
 
@@ -282,7 +308,11 @@ class RolePermissionMatrix
                 continue;
             }
 
-            if (in_array($module, self::MODULES_VER_ONLY, true) && !in_array($action, ['ver', 'exportar'], true)) {
+            if (in_array($module, self::MODULES_VER_ONLY, true) && ! in_array($action, ['ver', 'exportar'], true)) {
+                continue;
+            }
+
+            if (in_array($module, self::MODULES_WITH_ATENDER, true) && ! in_array($action, ['ver', 'editar', 'atender'], true)) {
                 continue;
             }
 
@@ -296,6 +326,7 @@ class RolePermissionMatrix
 
             if (isset($matrix[$module][$action])) {
                 $matrix[$module][$action] = true;
+
                 continue;
             }
 
@@ -318,20 +349,24 @@ class RolePermissionMatrix
 
         foreach (array_keys($leafModules) as $moduleKey) {
             $modulePermissions = $permissionsInput[$moduleKey] ?? [];
-            if (!is_array($modulePermissions)) {
+            if (! is_array($modulePermissions)) {
                 continue;
             }
 
             foreach (array_keys(self::PERMISSION_ACTIONS) as $actionKey) {
+                if (! self::isActionAllowed($moduleKey, $actionKey)) {
+                    continue;
+                }
+
                 if ($actionKey === 'dar_de_baja' && $moduleKey !== 'cuentasporcobrar') {
                     continue;
                 }
 
-                if ($actionKey === 'aprobar' && !in_array($moduleKey, self::MODULES_WITH_APROBAR, true)) {
+                if ($actionKey === 'aprobar' && ! in_array($moduleKey, self::MODULES_WITH_APROBAR, true)) {
                     continue;
                 }
 
-                if ($actionKey === 'anular' && !in_array($moduleKey, self::MODULES_WITH_APROBAR_ANULAR, true)) {
+                if ($actionKey === 'anular' && ! in_array($moduleKey, self::MODULES_WITH_APROBAR_ANULAR, true)) {
                     continue;
                 }
 
@@ -339,7 +374,11 @@ class RolePermissionMatrix
                     continue;
                 }
 
-                if (in_array($moduleKey, self::MODULES_VER_ONLY, true) && !in_array($actionKey, ['ver', 'exportar'], true)) {
+                if (in_array($moduleKey, self::MODULES_VER_ONLY, true) && ! in_array($actionKey, ['ver', 'exportar'], true)) {
+                    continue;
+                }
+
+                if (in_array($moduleKey, self::MODULES_WITH_ATENDER, true) && ! in_array($actionKey, ['ver', 'editar', 'atender'], true)) {
                     continue;
                 }
 
@@ -351,7 +390,7 @@ class RolePermissionMatrix
                     continue;
                 }
 
-                if (!empty($modulePermissions[$actionKey])) {
+                if (! empty($modulePermissions[$actionKey])) {
                     $selected[] = [
                         'modulo' => $moduleKey,
                         'accion' => $actionKey,
@@ -376,7 +415,7 @@ class RolePermissionMatrix
                 'rol_idrol' => $roleId,
                 'modulo' => $module,
                 'accion' => $action,
-                'nombre' => $actionLabel . ' ' . ($moduleLabels[$module] ?? $module),
+                'nombre' => $actionLabel.' '.($moduleLabels[$module] ?? $module),
             ];
         }
 
@@ -395,15 +434,15 @@ class RolePermissionMatrix
 
         if ($hasCredenciales) {
             $clienteActions = $permissionCollection
-                ->filter(fn($permission) => ($permission['modulo'] ?? '') === 'clientes.cliente')
+                ->filter(fn ($permission) => ($permission['modulo'] ?? '') === 'clientes.cliente')
                 ->pluck('accion')
-                ->map(fn($action) => mb_strtolower(trim((string) $action)))
+                ->map(fn ($action) => mb_strtolower(trim((string) $action)))
                 ->unique();
 
             $hasClienteVer = $clienteActions->contains('ver');
             $hasClienteCreateOrEdit = $clienteActions->contains('crear') || $clienteActions->contains('editar');
 
-            if (!$hasClienteVer || !$hasClienteCreateOrEdit) {
+            if (! $hasClienteVer || ! $hasClienteCreateOrEdit) {
                 $errors[] = 'Para asignar permisos de Credenciales debes dar primero permisos de Cliente: Ver y Crear o Editar.';
             }
         }
@@ -414,12 +453,12 @@ class RolePermissionMatrix
 
         if ($hasCargaOrBaja) {
             $detalleSimCardActions = $permissionCollection
-                ->filter(fn($permission) => ($permission['modulo'] ?? '') === 'lineas_chips.detallesimcard')
+                ->filter(fn ($permission) => ($permission['modulo'] ?? '') === 'lineas_chips.detallesimcard')
                 ->pluck('accion')
-                ->map(fn($action) => mb_strtolower(trim((string) $action)))
+                ->map(fn ($action) => mb_strtolower(trim((string) $action)))
                 ->unique();
 
-            if (!$detalleSimCardActions->contains('ver')) {
+            if (! $detalleSimCardActions->contains('ver')) {
                 $errors[] = 'Para asignar permisos de Cargar números o Bajar números debes dar primero permisos de Asignación SimCard: Ver.';
             }
         }
@@ -430,12 +469,12 @@ class RolePermissionMatrix
 
         if ($hasCargaNumerosSolo) {
             $numeroTelefonicoActions = $permissionCollection
-                ->filter(fn($permission) => ($permission['modulo'] ?? '') === 'lineas_chips.numero_telefonico')
+                ->filter(fn ($permission) => ($permission['modulo'] ?? '') === 'lineas_chips.numero_telefonico')
                 ->pluck('accion')
-                ->map(fn($action) => mb_strtolower(trim((string) $action)))
+                ->map(fn ($action) => mb_strtolower(trim((string) $action)))
                 ->unique();
 
-            if (!$numeroTelefonicoActions->contains('ver')) {
+            if (! $numeroTelefonicoActions->contains('ver')) {
                 $errors[] = 'Para asignar permisos de Cargar números debes dar primero permisos de Número telefónico: Ver.';
             }
         }
@@ -446,12 +485,12 @@ class RolePermissionMatrix
 
         if ($hasCargaSimcardSolo) {
             $simcardActions = $permissionCollection
-                ->filter(fn($permission) => ($permission['modulo'] ?? '') === 'lineas_chips.simcard')
+                ->filter(fn ($permission) => ($permission['modulo'] ?? '') === 'lineas_chips.simcard')
                 ->pluck('accion')
-                ->map(fn($action) => mb_strtolower(trim((string) $action)))
+                ->map(fn ($action) => mb_strtolower(trim((string) $action)))
                 ->unique();
 
-            if (!$simcardActions->contains('ver')) {
+            if (! $simcardActions->contains('ver')) {
                 $errors[] = 'Para asignar permisos de Cargar SimCard debes dar primero permisos de Plastico (SimCard): Ver.';
             }
         }
@@ -462,16 +501,15 @@ class RolePermissionMatrix
 
         if ($hasDniPersonal) {
             $cotActions = $permissionCollection
-                ->filter(fn($permission) => ($permission['modulo'] ?? '') === 'ventas.cotizaciones')
+                ->filter(fn ($permission) => ($permission['modulo'] ?? '') === 'ventas.cotizaciones')
                 ->pluck('accion')
-                ->map(fn($action) => mb_strtolower(trim((string) $action)))
+                ->map(fn ($action) => mb_strtolower(trim((string) $action)))
                 ->unique();
 
             $hasCotVer = $cotActions->contains('ver');
             $hasCotCreateOrEdit = $cotActions->contains('crear') || $cotActions->contains('editar');
 
-
-            if (!$hasCotVer || !$hasCotCreateOrEdit) {
+            if (! $hasCotVer || ! $hasCotCreateOrEdit) {
                 $errors[] = 'Para asignar permisos de Personal Cotizadora debes dar primero permisos de Cotizaciones: Ver y Crear o Editar.';
             }
         }
@@ -489,6 +527,7 @@ class RolePermissionMatrix
                 foreach ($submodules as $subKey => $subLabel) {
                     $leafModules[$subKey] = $subLabel;
                 }
+
                 continue;
             }
 
@@ -508,5 +547,15 @@ class RolePermissionMatrix
         }
 
         return $children;
+    }
+
+    private static function isActionAllowed(string $moduleKey, string $actionKey): bool
+    {
+        if ($actionKey === 'atender' && ! \in_array($moduleKey, self::MODULES_WITH_ATENDER, true)) {
+            return false;
+        }
+
+        return ! isset(self::MODULE_ACTION_LIMITS[$moduleKey])
+            || \in_array($actionKey, self::MODULE_ACTION_LIMITS[$moduleKey], true);
     }
 }

@@ -161,6 +161,7 @@ class CotizacionService
             $term = '%'.$search.'%';
             $query->where(function ($builder) use ($term, $search) {
                 $builder->where('c.nroCotizacion', 'like', $term)
+                    ->orWhere('c.cliente_idcliente', 'like', $term)
                     ->orWhere('cli.razonSocial', 'like', $term)
                     ->orWhere('cli.nombreComercial', 'like', $term)
                     ->orWhere('v.detalle', 'like', $term)
@@ -272,6 +273,45 @@ class CotizacionService
                     ];
                 }
 
+                $references = $quotes
+                    ->map(fn ($quote): string => trim((string) ($quote->batch_id ?? '')) ?: (string) $quote->nroCotizacion)
+                    ->unique()
+                    ->values();
+                $quotationOperationIds = DB::table('tipooperacion')
+                    ->whereIn('nomenclatura', ['CT', 'NP'])
+                    ->orWhere('detalle', 'like', '%Cotizaci%')
+                    ->orWhere('detalle', 'like', '%Nuevo Pedido%')
+                    ->pluck('idtipoOperacion');
+                $ticketsToClose = collect();
+
+                if ($quotationOperationIds->isNotEmpty()) {
+                    if ($references->isNotEmpty()) {
+                        $ticketsToClose = DB::table('ticket')
+                            ->whereIn('pedidoReferencia', $references->all())
+                            ->whereIn('tipoOperacion_idtipoOperacion', $quotationOperationIds)
+                            ->orderBy('idticket')
+                            ->lockForUpdate()
+                            ->get(['idticket', 'estado']);
+
+                        $hasFinalizedTicket = $ticketsToClose->contains(
+                            fn ($ticket): bool => in_array(
+                                mb_strtolower(trim((string) ($ticket->estado ?? ''))),
+                                ['resuelto', 'cancelado'],
+                                true
+                            )
+                        );
+
+                        if ($hasFinalizedTicket) {
+                            return [
+                                'success' => false,
+                                'message' => 'No se puede anular la cotización porque la gestión asociada ya está finalizada.',
+                                'quote_ids' => [],
+                                'ticket_ids' => [],
+                            ];
+                        }
+                    }
+                }
+
                 $cxcRowsByQuote = collect();
                 if (Schema::hasTable('cuentasporcobrar')) {
                     $paidQuoteMarkers = $quotes
@@ -370,51 +410,15 @@ class CotizacionService
                     ->whereIn('nroCotizacion', $quoteIds)
                     ->update(['estado' => self::STATE_ANULADO]);
 
-                $references = $quotes
-                    ->map(fn ($quote): string => trim((string) ($quote->batch_id ?? '')) ?: (string) $quote->nroCotizacion)
-                    ->unique()
-                    ->values();
-                $ticketIds = [];
-                $quotationOperationIds = DB::table('tipooperacion')
-                    ->whereIn('nomenclatura', ['CT', 'NP'])
-                    ->orWhere('detalle', 'like', '%Cotizaci%')
-                    ->orWhere('detalle', 'like', '%Nuevo Pedido%')
-                    ->pluck('idtipoOperacion');
-
-                if ($quotationOperationIds->isNotEmpty()) {
-                    foreach ($references as $reference) {
-                        $hasActiveQuote = DB::table('cotizacion')
-                            ->where('estado', '<>', self::STATE_ANULADO)
-                            ->where(function ($query) use ($reference): void {
-                                $query->where('nroCotizacion', $reference)
-                                    ->orWhere('batch_id', $reference);
-                            })
-                            ->exists();
-
-                        if ($hasActiveQuote) {
-                            continue;
-                        }
-
-                        $tickets = DB::table('ticket')
-                            ->where('pedidoReferencia', $reference)
-                            ->whereIn('tipoOperacion_idtipoOperacion', $quotationOperationIds)
-                            ->where('estado', '<>', 'Resuelto')
-                            ->lockForUpdate()
-                            ->get(['idticket']);
-
-                        if ($tickets->isEmpty()) {
-                            continue;
-                        }
-
-                        DB::table('ticket')
-                            ->whereIn('idticket', $tickets->pluck('idticket'))
-                            ->update([
-                                'estado' => 'Resuelto',
-                                'fechaHoraCierre' => now()->format('Y-m-d H:i:s'),
-                            ]);
-
-                        $ticketIds = array_merge($ticketIds, $tickets->pluck('idticket')->map(fn ($id): int => (int) $id)->all());
-                    }
+                $ticketIds = $ticketsToClose->pluck('idticket')->map(fn ($id): int => (int) $id)->all();
+                if ($ticketIds !== []) {
+                    DB::table('ticket')
+                        ->whereIn('idticket', $ticketIds)
+                        ->update([
+                            'estado' => 'Anulado',
+                            'temp_data' => null,
+                            'fechaHoraCierre' => now()->format('Y-m-d H:i:s'),
+                        ]);
                 }
 
                 return [

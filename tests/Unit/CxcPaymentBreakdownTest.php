@@ -135,6 +135,68 @@ class CxcPaymentBreakdownTest extends TestCase
         $this->assertSame(2957.0, $result['cash_due']);
     }
 
+    public function test_usd_service_detraccion_preserves_cents_when_soles_threshold_is_met(): void
+    {
+        $result = CxcService::calculatePaymentBreakdown(240, false, 0, false, 0, true, true, true, false);
+        $belowThreshold = CxcService::calculatePaymentBreakdown(200, false, 0, false, 0, true, false, false, false);
+
+        $this->assertSame(28.8, $result['deduction']);
+        $this->assertSame(211.2, $result['cash_due']);
+        $this->assertSame(0.0, $belowThreshold['deduction']);
+        $this->assertSame(200.0, $belowThreshold['cash_due']);
+    }
+
+    public function test_usd_service_uses_only_todays_active_exchange_rate_for_threshold(): void
+    {
+        Carbon::setTestNow('2026-11-30 10:00:00');
+        Schema::create('moneda', function (Blueprint $table): void {
+            $table->increments('idmoneda');
+            $table->string('detalle');
+            $table->string('simbolo');
+        });
+        Schema::create('tipodecambio', function (Blueprint $table): void {
+            $table->increments('idtipodecambio');
+            $table->decimal('valor', 5, 2)->nullable();
+            $table->dateTime('fecha_actualizacion')->nullable();
+            $table->date('fecha')->nullable();
+            $table->string('estado', 1)->nullable();
+        });
+        DB::table('moneda')->insert(['idmoneda' => 2, 'detalle' => 'Dólar', 'simbolo' => '$']);
+        DB::table('tipodecambio')->insert([
+            [
+                'valor' => '3.50',
+                'fecha_actualizacion' => '2026-11-29 12:00:00',
+                'fecha' => '2026-11-29',
+                'estado' => '1',
+            ],
+            [
+                'valor' => '3.40',
+                'fecha_actualizacion' => '2026-11-30 09:00:00',
+                'fecha' => '2026-11-30',
+                'estado' => '0',
+            ],
+            [
+                'valor' => '3.47',
+                'fecha_actualizacion' => '2026-11-30 09:30:00',
+                'fecha' => '2026-11-30',
+                'estado' => '1',
+            ],
+        ]);
+        $service = new CxcService();
+        $isDollarCurrency = new \ReflectionMethod(CxcService::class, 'isDollarCurrency');
+        $activeRateLookup = new \ReflectionMethod(CxcService::class, 'activeTipoCambioRateForToday');
+
+        try {
+            $this->assertTrue($isDollarCurrency->invoke($service, 2));
+            $this->assertSame(3.47, $activeRateLookup->invoke($service));
+            $this->assertGreaterThanOrEqual(700, 240 * $activeRateLookup->invoke($service));
+            DB::table('tipodecambio')->whereDate('fecha', '2026-11-30')->update(['estado' => '0']);
+            $this->assertNull($activeRateLookup->invoke($service));
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
     public function test_service_partial_payment_one_sol_from_net_requires_withholding_decision(): void
     {
         Schema::create('cliente', function (Blueprint $table): void {

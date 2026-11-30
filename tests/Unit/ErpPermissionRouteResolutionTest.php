@@ -149,6 +149,54 @@ class ErpPermissionRouteResolutionTest extends TestCase
         );
     }
 
+    public function test_tipo_cambio_has_only_ver_crear_editar_permissions_without_inheriting_inicio_access(): void
+    {
+        $matrix = \App\Support\RolePermissionMatrix::defaultMatrix();
+
+        $this->assertSame(
+            ['ver' => false, 'crear' => false, 'editar' => false],
+            $matrix['tipo_cambio']
+        );
+        $this->assertArrayHasKey('inicio', $matrix);
+
+        $selected = \App\Support\RolePermissionMatrix::extractSelectedPermissions([
+            'tipo_cambio' => [
+                'ver' => true,
+                'crear' => true,
+                'editar' => true,
+                'eliminar' => true,
+                'atender' => true,
+                'exportar' => true,
+            ],
+        ]);
+        $this->assertSame([
+            ['modulo' => 'tipo_cambio', 'accion' => 'ver'],
+            ['modulo' => 'tipo_cambio', 'accion' => 'crear'],
+            ['modulo' => 'tipo_cambio', 'accion' => 'editar'],
+        ], $selected);
+
+        $stored = \App\Support\RolePermissionMatrix::matrixFromStoredPermissions([
+            ['modulo' => 'inicio', 'accion' => 'ver'],
+        ]);
+        $this->assertFalse($stored['tipo_cambio']['ver']);
+    }
+
+    public function test_tipo_cambio_permission_normalizes_and_allows_home_access(): void
+    {
+        $this->assertSame('tipo_cambio', ErpPermission::normalizePermissionKey('Tipo de cambio'));
+        $this->assertContains('tipo_cambio', ErpPermission::allPermissionKeys());
+        $this->assertSame(
+            'tipo_cambio',
+            ErpPermission::resolvePermissionKeyFromRouteName('modules.tipo-cambio.index')
+        );
+        $this->assertSame('crear', ErpPermission::inferActionFromRouteName('modules.tipo-cambio.store', 'POST'));
+        $this->assertSame('crear', ErpPermission::inferActionFromRouteName('modules.tipo-cambio.sync-today', 'POST'));
+        $this->assertSame('editar', ErpPermission::inferActionFromRouteName('modules.tipo-cambio.update', 'PATCH'));
+        $this->assertSame('home', ErpPermission::getDefaultRedirectRoute([
+            'permissions' => ['tipo_cambio' => ['ver']],
+        ]));
+    }
+
     public function test_normalizes_cuentasporcobrar_permission_key(): void
     {
         $this->assertSame('cuentasporcobrar', ErpPermission::normalizePermissionKey('cuentasporcobrar'));

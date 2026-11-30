@@ -35,4 +35,9 @@ return [
         ],
     ],
 
+    'segurtrack_tipo_cambio' => [
+        'url' => 'https://tools.segurtrack.com/STKsearch/apiTuCambista_JTI.php',
+        'token' => env('SEGURTRACK_API_TOKEN'),
+    ],
+
 ];

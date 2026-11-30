@@ -84,4 +84,92 @@ class TicketsServiceTest extends TestCase
             Schema::dropIfExists('ticket');
         }
     }
+
+    public function test_persist_temp_session_keeps_each_view_comment_separate(): void
+    {
+        Schema::dropIfExists('ticket');
+        Schema::create('ticket', function (Blueprint $table): void {
+            $table->unsignedBigInteger('idticket')->primary();
+            $table->text('temp_data')->nullable();
+        });
+        DB::table('ticket')->insert(['idticket' => 1, 'temp_data' => '{}']);
+
+        try {
+            $service = new TicketsService();
+            $commentsByView = [
+                2 => 'Comentario de la vista 2',
+                5 => 'Comentario de la vista 5',
+                6 => 'Comentario de la vista 6',
+            ];
+            foreach ($commentsByView as $vistaId => $comment) {
+                $request = Request::create('/', 'POST', ['comentario' => $comment]);
+                $savedData = $service->persistTempSession(
+                    $request,
+                    $vistaId,
+                    'ticket_temp_1',
+                    1,
+                    'operador'
+                );
+            }
+
+            $this->assertSame('Comentario de la vista 2', $savedData['comentario']);
+            $this->assertSame([
+                1 => 'Comentario de la vista 2',
+                2 => 'Comentario de la vista 5',
+                3 => 'Comentario de la vista 6',
+            ], $savedData['comentarios']);
+        } finally {
+            Schema::dropIfExists('ticket');
+        }
+    }
+
+    public function test_temp_resources_are_reserved_by_other_open_tickets_only(): void
+    {
+        Schema::dropIfExists('ticket');
+        Schema::create('ticket', function (Blueprint $table): void {
+            $table->unsignedBigInteger('idticket')->primary();
+            $table->string('estado');
+            $table->text('temp_data')->nullable();
+        });
+        DB::table('ticket')->insert([
+            [
+                'idticket' => 1,
+                'estado' => 'Activo',
+                'temp_data' => json_encode(['imeis' => ['SELF-IMEI'], 'numeros' => ['SELF-NUMBER']]),
+            ],
+            [
+                'idticket' => 2,
+                'estado' => 'En proceso',
+                'temp_data' => json_encode([
+                    'imeis' => ['  imei-open  '],
+                    'component_imeis' => ['sensor-1' => [0 => 'component-open']],
+                    'numeros' => ['number-open'],
+                ]),
+            ],
+            [
+                'idticket' => 3,
+                'estado' => 'Resuelto',
+                'temp_data' => json_encode(['imeis' => ['IMEI-CLOSED'], 'numeros' => ['NUMBER-CLOSED']]),
+            ],
+            [
+                'idticket' => 4,
+                'estado' => 'Anulado',
+                'temp_data' => json_encode(['imeis' => ['IMEI-ANNULLED'], 'numeros' => ['NUMBER-ANNULLED']]),
+            ],
+        ]);
+
+        try {
+            $service = new TicketsService();
+            $method = new \ReflectionMethod($service, 'getReservedTempResources');
+            $reserved = $method->invoke($service, 1);
+
+            $this->assertSame([
+                'IMEI-OPEN' => true,
+                'COMPONENT-OPEN' => true,
+            ], $reserved['imeis']);
+            $this->assertSame(['NUMBER-OPEN' => true], $reserved['numbers']);
+        } finally {
+            Schema::dropIfExists('ticket');
+        }
+    }
 }

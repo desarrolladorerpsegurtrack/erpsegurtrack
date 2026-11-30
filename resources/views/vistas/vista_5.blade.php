@@ -14,7 +14,7 @@
 @endsection
 @section('content')
     <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-xl font-semibold text-slate-900">
+        <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-2xl font-semibold text-slate-900">
             <span class="h-5 w-1.5 shrink-0 rounded-full bg-danger" aria-hidden="true"></span>
             <span class="truncate">{{ $title ?? 'Confirmacion de carga en sistema' }}</span>
         </h1>
@@ -95,7 +95,7 @@
                                     <ol class="m-0 space-y-1 pl-5 text-sm text-slate-700">
                                         @foreach($cotizacionesComentarios as $idx => $comentario)
                                             @if(!empty($comentario->comentario))
-                                                <li class="mb-1 list-decimal break-words">{{ $comentario->comentario }}</li>
+                                                <li class="mb-2 list-decimal break-words">{{ $comentario->comentario }}</li>
                                             @endif
                                         @endforeach
                                     </ol>
@@ -142,7 +142,7 @@
                                 $assignmentCategoryDefinitions,
                                 $usedAssignmentCategories
                             );
-                            $summaryTableWidth = 760;
+                            $summaryTableWidth = 980;
                             foreach ($visibleAssignmentCategories as $categoryDefinition) {
                                 $summaryTableWidth += $categoryDefinition['width'];
                             }
@@ -155,6 +155,7 @@
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 300px;">Producto / IMEI</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 220px;">Placa / Vehículo</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 240px;">Número Telefónico</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: 220px;">Plataforma</th>
                                             @foreach($visibleAssignmentCategories as $definition)
                                                 <th class="whitespace-nowrap px-4 py-3" style="width: {{ $definition['width'] }}px;">{{ $definition['label'] }}</th>
                                             @endforeach
@@ -192,6 +193,7 @@
                                                         $assignment = [
                                                             'producto' => (string) $service->producto . ($period !== '' ? ' - ' . $period : ''),
                                                             'imei' => null,
+                                                            'plataforma' => trim((string) ($service->plataforma ?? '')),
                                                         ];
 
                                                         if (in_array($category, ['sensor', 'accesorio'], true)) {
@@ -209,6 +211,12 @@
 
                                                         $assignedByCategory[$category][] = $assignment;
                                                     }
+
+                                                    $platforms = collect($assignedByCategory['plan'])
+                                                        ->pluck('plataforma')
+                                                        ->filter()
+                                                        ->unique()
+                                                        ->values();
                                                 @endphp
                                                 <tr class="border-t border-slate-300 bg-white">
                                                     <td class="px-4 py-4 text-slate-900">
@@ -217,6 +225,17 @@
                                                     </td>
                                                     <td class="px-4 py-4 text-slate-900">{{ $placaRaw !== '' ? $placaRaw : 'Falta placa' }}</td>
                                                     <td class="px-4 py-4 text-slate-900">{{ $numeroRaw !== '' ? $numeroRaw : 'Sin número' }}</td>
+                                                    <td class="px-4 py-4 align-top text-slate-900">
+                                                        @if($platforms->isEmpty())
+                                                            <span class="text-slate-500">Sin plataforma</span>
+                                                        @else
+                                                            <ul class="m-0 list-none space-y-1 p-0">
+                                                                @foreach($platforms as $platform)
+                                                                    <li class="mb-1 break-words font-bold">{{ $platform }}</li>
+                                                                @endforeach
+                                                            </ul>
+                                                        @endif
+                                                    </td>
                                                     @foreach($visibleAssignmentCategories as $category => $definition)
                                                         <td class="px-4 py-4 align-top">
                                                             @if($assignedByCategory[$category] === [])
@@ -269,12 +288,11 @@
                                     <h3 class="mb-4 text-sm font-semibold text-slate-800">{{ $credentialService['label'] }}</h3>
                                     <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
                                         <div>
-                                            <label for="credencial-usuario-{{ $credentialDetailId }}" class="mb-1 block text-sm font-medium text-slate-700">Usuario *</label>
+                                            <label for="credencial-usuario-{{ $credentialDetailId }}" class="mb-1 block text-sm font-medium text-slate-700">Usuario</label>
                                             <input
                                                 id="credencial-usuario-{{ $credentialDetailId }}"
                                                 name="credenciales[{{ $credentialDetailId }}][usuario]"
                                                 type="text"
-                                                required
                                                 minlength="2"
                                                 maxlength="100"
                                                 autocomplete="username"
@@ -285,13 +303,12 @@
                                             @endif
                                         </div>
                                         <div>
-                                            <label for="credencial-clave-{{ $credentialDetailId }}" class="mb-1 block text-sm font-medium text-slate-700">Clave *</label>
+                                            <label for="credencial-clave-{{ $credentialDetailId }}" class="mb-1 block text-sm font-medium text-slate-700">Clave</label>
                                             <div class="relative">
                                                 <input
                                                     id="credencial-clave-{{ $credentialDetailId }}"
                                                     name="credenciales[{{ $credentialDetailId }}][clave]"
                                                     type="password"
-                                                    required
                                                     minlength="8"
                                                     maxlength="100"
                                                     autocomplete="new-password"
@@ -321,13 +338,27 @@
                                         </div>
                                         <div>
                                             <span class="mb-1 block text-sm font-medium text-slate-700">Plataforma</span>
-                                            <p class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700">{{ $credentialService['platform'] }}</p>
+                                            <p class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-900">{{ $credentialService['platform'] }}</p>
                                         </div>
                                     </div>
                                 </section>
                             @endforeach
                         </div>
                     @endif
+                    <div class="mt-6">
+                        <label for="comentario" class="mb-2 inline-block font-medium text-slate-600">Comentario / Observaciones *</label>
+                        <textarea
+                            id="comentario"
+                            name="comentario"
+                            rows="3"
+                            required
+                            maxlength="100"
+                            class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
+                            placeholder="Añade un comentario sobre este pedido...">{{ old('comentario', data_get($tempData, 'comentarios.2', '')) }}</textarea>
+                        @if($errors->has('comentario'))
+                            <p class="mt-1 text-xs text-danger">{{ $errors->first('comentario') }}</p>
+                        @endif
+                    </div>
 
                     <div class="mt-6 flex flex-wrap items-center justify-end gap-3">
                         @include('vistas._actions')
@@ -367,7 +398,7 @@
                 });
             });
 
-            const form = document.querySelector('form[data-lock-action="ticket.vista"]');
+            const form = document.getElementById('ticket-flow-form');
             if (!form) return;
 
             form.addEventListener('submit', function (e) {

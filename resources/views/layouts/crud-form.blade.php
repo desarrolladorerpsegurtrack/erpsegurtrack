@@ -3135,6 +3135,11 @@
                                                                                             if ($moduleEntry['moduleKey'] !== 'cuentasporcobrar') {
                                                                                                 $tablePermissionActions = $tablePermissionActions->except('dar_de_baja');
                                                                                             }
+                                                                                            $configActionKeys = [];
+                                                                                            foreach ($configGroup['submodules'] as $subKey => $subLabel) {
+                                                                                                $configActionKeys = array_merge($configActionKeys, array_keys($permissionValue[$subKey] ?? []));
+                                                                                            }
+                                                                                            $tablePermissionActions = $tablePermissionActions->only(array_unique($configActionKeys));
                                                                                             $tablePermissionActions = $tablePermissionActions->all();
                                                                                         @endphp
                                                                                         <thead>
@@ -3163,8 +3168,9 @@
                                                                                                 @php
                                                                                                     $isChecked = !empty($permissionValue[$subKey][$actionKey]);
                                                                                                     $isHiddenAction = ($isAuditoriaRow && !in_array($actionKey, ['ver', 'exportar'], true)) || ($isCredentialRow && $actionKey === 'exportar');
+                                                                                                    $isUnsupportedAction = !array_key_exists($actionKey, $permissionValue[$subKey] ?? []);
                                                                                                 @endphp
-                                                                                                @if($isHiddenAction)
+                                                                                                @if($isHiddenAction || $isUnsupportedAction)
                                                                                                             <td class="permissions-action-cell" data-col-label="{{ $actionLabel }}"></td>
                                                                                                         @else
                                                                                                         <td class="permissions-action-cell" data-col-label="{{ $actionLabel }}">
@@ -3213,6 +3219,15 @@
                                                                                 if ($moduleEntry['moduleKey'] !== 'cuentasporcobrar') {
                                                                                     $tablePermissionActions = $tablePermissionActions->except('dar_de_baja');
                                                                                 }
+                                                                                $moduleActionKeys = [];
+                                                                                if ($moduleEntry['hasSubmodules']) {
+                                                                                    foreach ($moduleEntry['submodules'] as $subKey => $subLabel) {
+                                                                                        $moduleActionKeys = array_merge($moduleActionKeys, array_keys($permissionValue[$subKey] ?? []));
+                                                                                    }
+                                                                                } else {
+                                                                                    $moduleActionKeys = array_keys($permissionValue[$moduleEntry['moduleKey']] ?? []);
+                                                                                }
+                                                                                $tablePermissionActions = $tablePermissionActions->only(array_unique($moduleActionKeys));
                                                                                 $tablePermissionActions = $tablePermissionActions->all();
                                                                             @endphp
                                                                             <thead>
@@ -3270,15 +3285,18 @@
                                                                                             $isEditForbidden = in_array($subKey, ['lineas_chips.detallesimcard', 'lineas_chips.numero_dispositivo'], true) && $actionKey === 'editar';
                                                                                             $isDeleteForbidden = $isTicketsRow && in_array($actionKey, ['editar', 'eliminar'], true);
                                                                                             $isVerOnlyRow = in_array($subKey, [
+                                                                                                'inicio',
                                                                                                 'lineas_chips.cargar_numeros',
                                                                                                 'lineas_chips.bajar_numeros',
                                                                                                 'lineas_chips.cargar_numeros_solo',
                                                                                                 'lineas_chips.cargar_simcard_solo',
                                                                                                 'ventas.personal',
                                                                                             ], true);
+                                                                                            $isTipoCambioRow = $subKey === 'tipo_cambio';
                                                                                             $isApprovalAction = in_array($actionKey, ['aprobar', 'anular'], true);
                                                                                             $isHistorialFlujoHidden = $isHistorialFlujoRow && !in_array($actionKey, ['ver', 'exportar'], true);
-                                                                                            $isActionHidden = ($isVerOnlyRow && !in_array($actionKey, ['ver', 'exportar'], true)) || ($isCredentialRow && $actionKey === 'exportar') || ($isApprovalAction && $subKey !== 'ventas.cotizaciones');
+                                                                                            $isUnsupportedAction = !array_key_exists($actionKey, $permissionValue[$subKey] ?? []);
+                                                                                            $isActionHidden = ($isVerOnlyRow && !in_array($actionKey, ['ver', 'exportar'], true)) || ($isTipoCambioRow && !in_array($actionKey, ['ver', 'crear', 'editar'], true)) || ($isCredentialRow && $actionKey === 'exportar') || ($isApprovalAction && $subKey !== 'ventas.cotizaciones') || $isUnsupportedAction;
                                                                                             $isChecked = !empty($permissionValue[$subKey][$actionKey]);
                                                                                         @endphp
                                                                                                 @if($isEditForbidden || $isDeleteForbidden || $isActionHidden || $isHistorialFlujoHidden)

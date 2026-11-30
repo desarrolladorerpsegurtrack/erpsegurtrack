@@ -16,7 +16,7 @@
 @endsection
 @section('content')
     <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-xl font-semibold text-slate-900">
+        <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-2xl font-semibold text-slate-900">
             <span class="h-5 w-1.5 shrink-0 rounded-full bg-danger" aria-hidden="true"></span>
             <span class="truncate">{{ $title ?? 'Gestión de programación' }}</span>
         </h1>
@@ -83,7 +83,7 @@
                     <i data-lucide="list-checks" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
                     Asignación
                 </h2>
-                <div style="padding: 16px 20px; border: 2px solid #fde68a; border-radius: 12px; background-color: #fffbeb;">
+                <div class="mb-4" style="padding: 16px 20px; border: 2px solid #fde68a; border-radius: 12px; background-color: #fffbeb;">
                     <h3 class="mb-5 flex items-center gap-3 text-base font-bold text-slate-900">
                         <span class="flex h-9 w-9 items-center justify-center rounded-full" style="background-color: #f5e9bc; color: #d97706;">
                             <i data-lucide="clipboard-list" class="h-5 w-5" aria-hidden="true"></i>
@@ -98,6 +98,7 @@
                         <li class="mb-2 list-decimal">Placas a atender: -</li>
                     </ol>
                 </div>
+                @include('vistas._ticket-contacto')
 
                 <form method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista" class="mt-6 flex justify-end gap-3">
                     @csrf

@@ -2,7 +2,6 @@
 
 namespace App\Support;
 
-
 class ErpPermission
 {
     private const MODULE_CHILDREN = [
@@ -87,6 +86,7 @@ class ErpPermission
         'personal' => 'personal',
         'roles' => 'roles',
         'usuarios' => 'usuarios',
+        'tipo-cambio' => 'tipo_cambio',
         'vehiculo' => 'vehiculos',
         'vehiculos' => 'vehiculos',
         'cuentasporcobrar' => 'cuentasporcobrar',
@@ -247,8 +247,8 @@ class ErpPermission
         'certificadosunat' => 'configuracion.certificadosunat',
         'vigencias-oferta' => 'configuracion.vigencia_oferta',
         'vigencias_oferta' => 'configuracion.vigencia_oferta',
-            'paquetes' => 'configuracion.paquetes',
-            'paquete' => 'configuracion.paquetes',
+        'paquetes' => 'configuracion.paquetes',
+        'paquete' => 'configuracion.paquetes',
         'vigencia-oferta' => 'configuracion.vigencia_oferta',
         'vigencia_oferta' => 'configuracion.vigencia_oferta',
 
@@ -337,7 +337,7 @@ class ErpPermission
 
     public static function allPermissionKeys(): array
     {
-        $permissionKeys = ['inicio', 'tickets', 'almacen', 'personal', 'roles', 'usuarios', 'vehiculos', 'dispositivo_cliente', 'servicio_cliente', 'cuentasporcobrar', 'cuentasporpagar', 'finanzas'];
+        $permissionKeys = ['inicio', 'tipo_cambio', 'tickets', 'almacen', 'personal', 'roles', 'usuarios', 'vehiculos', 'dispositivo_cliente', 'servicio_cliente', 'cuentasporcobrar', 'cuentasporpagar', 'finanzas'];
 
         foreach (self::MODULE_CHILDREN as $children) {
             $permissionKeys = array_merge($permissionKeys, $children);
@@ -353,11 +353,12 @@ class ErpPermission
             return null;
         }
 
-        if (!str_contains($normalized, '.')) {
+        if (! str_contains($normalized, '.')) {
             return $normalized;
         }
 
         [$module] = explode('.', $normalized, 2);
+
         return $module !== '' ? $module : null;
     }
 
@@ -389,7 +390,7 @@ class ErpPermission
             return 'ventas.cotizaciones';
         }
 
-        if (!str_starts_with($routeName, 'modules.')) {
+        if (! str_starts_with($routeName, 'modules.')) {
             return null;
         }
 
@@ -467,6 +468,7 @@ class ErpPermission
 
         return match ($normalized) {
             'inicio' => 'inicio',
+            'tipo_cambio', 'tipo-cambio', 'tipo cambio', 'tipo_de_cambio', 'tipo de cambio', 'tipodecambio' => 'tipo_cambio',
             'ticket', 'tickets' => 'tickets',
             'ventas' => 'ventas',
             'ventas.planes_servicios', 'ventas.planes-servicios', 'ventas.planes servicios' => 'ventas.planes_servicios',
@@ -555,7 +557,7 @@ class ErpPermission
     {
         foreach ($rules as $rule) {
             $prefix = $rule['prefix'] ?? null;
-            if ($prefix !== null && !str_starts_with($value, $prefix)) {
+            if ($prefix !== null && ! str_starts_with($value, $prefix)) {
                 continue;
             }
 
@@ -569,7 +571,7 @@ class ErpPermission
                     }
                 }
 
-                if (!$matched) {
+                if (! $matched) {
                     continue;
                 }
             }
@@ -617,6 +619,7 @@ class ErpPermission
             'editar', 'edit', 'update', 'actualizar' => 'editar',
             'eliminar', 'delete', 'destroy', 'remove' => 'eliminar',
             'dar de baja', 'dar_de_baja', 'dar-de-baja', 'baja' => 'dar_de_baja',
+            'atender', 'attend', 'attend-selected', 'atender-seleccionadas' => 'atender',
             'aprobar', 'approve' => 'aprobar',
             'anular', 'cancel', 'canceled', 'cancelar' => 'anular',
             'exportar', 'export', 'download', 'descargar', 'xlsx', 'pdf' => 'exportar',
@@ -627,12 +630,13 @@ class ErpPermission
     public static function normalizeRouteModule(?string $routeName): ?string
     {
         $permissionKey = self::resolvePermissionKeyFromRouteName($routeName);
+
         return self::permissionKeyToModule($permissionKey);
     }
 
     public static function inferActionFromRouteName(string $routeName, string $method): ?string
     {
-        if (!str_starts_with($routeName, 'modules.')) {
+        if (! str_starts_with($routeName, 'modules.')) {
             return null;
         }
 
@@ -654,6 +658,10 @@ class ErpPermission
         $segments = explode('.', $routeName);
         $last = mb_strtolower((string) end($segments));
         $previous = mb_strtolower((string) ($segments[count($segments) - 2] ?? ''));
+
+        if (in_array($last, ['attend', 'attend-selected', 'atender', 'atender-seleccionadas'], true)) {
+            return 'atender';
+        }
 
         if (str_starts_with($routeNameLower, 'modules.tickets.vehiculos.')) {
             return 'ver';
@@ -713,12 +721,15 @@ class ErpPermission
 
     public static function getDefaultRedirectRoute(array $authData): string
     {
-        $roles = collect($authData['roles'] ?? [])->map(fn($role) => mb_strtolower(trim((string) $role)))->filter();
+        $roles = collect($authData['roles'] ?? [])->map(fn ($role) => mb_strtolower(trim((string) $role)))->filter();
         if ($roles->contains('admin')) {
             return 'home';
         }
         $permissions = collect($authData['permissions'] ?? []);
-        if (collect($permissions->get('inicio', []))->contains('ver')) {
+        if (
+            collect($permissions->get('inicio', []))->contains('ver')
+            || collect($permissions->get('tipo_cambio', []))->contains('ver')
+        ) {
             return 'home';
         }
         $moduleRouteMap = [
@@ -761,7 +772,7 @@ class ErpPermission
             'almacen.nota_salida' => 'modules.almacen.notas-salida.index',
             'almacen.despacho' => 'modules.almacen.despacho.index',
             // Configuración
-            'configuracion' => 'modules.configuracion', 
+            'configuracion' => 'modules.configuracion',
             'configuracion.estado' => 'modules.configuracion.estados.index',
             'configuracion.tipo_contacto' => 'modules.configuracion.tipos-contacto.index',
             'configuracion.ubigeo' => 'modules.configuracion.ubigeos.index',
@@ -814,6 +825,7 @@ class ErpPermission
                 return $routeName;
             }
         }
+
         return 'home';
     }
 }

@@ -153,6 +153,20 @@
                                     {{ $importButtonLabel ?? 'Cargar asignación' }}
                                 </button>
                             @endif
+                            @if(!empty($headerActionButton))
+                                <button
+                                    type="button"
+                                    id="{{ $headerActionButton['id'] }}"
+                                    class="hidden transition duration-200 border shadow-sm inline-flex items-center justify-center py-2 px-3 rounded-md font-medium cursor-not-allowed opacity-70 bg-primary border-primary text-white"
+                                    disabled
+                                    title="{{ $headerActionButton['title'] ?? '' }}"
+                                >
+                                    @if(!empty($headerActionButton['icon']))
+                                        <i data-tw-merge="" data-lucide="{{ $headerActionButton['icon'] }}" class="mr-2 h-4 w-4 stroke-[1.3]"></i>
+                                    @endif
+                                    {{ $headerActionButton['label'] }}
+                                </button>
+                            @endif
                             @if(!empty($createRoute) && $canCreate)
                                 <a href="{{ $createRoute }}" class="transition duration-200 border shadow-sm inline-flex items-center justify-center py-2 px-3 rounded-md font-medium cursor-pointer focus:ring-4 focus:ring-primary focus:ring-opacity-20 focus-visible:outline-none dark:focus:ring-slate-700 dark:focus:ring-opacity-50 [&:hover:not(:disabled)]:bg-opacity-90 [&:hover:not(:disabled)]:border-opacity-90 [&:not(button)]:text-center disabled:opacity-70 disabled:cursor-not-allowed dark:border-danger/70 dark:text-danger" style="background-color:#c71010;color:#ffffff;">
                                     <i data-tw-merge="" data-lucide="plus" class="mr-2 h-4 w-4 stroke-[1.3]"></i>
@@ -519,7 +533,7 @@
                                             <tr data-tw-merge="" class="[&_td]:last:border-b-0">
                                                 <td data-tw-merge="" class="px-6 border-b dark:border-darkmode-300 border-dashed py-8 dark:bg-darkmode-600">
                                                     <div class="flex items-center gap-2">
-                                                        <input data-tw-merge="" type="checkbox" class="list-row-checkbox transition-all duration-100 ease-in-out shadow-sm border-slate-200 cursor-pointer rounded focus:ring-4 focus:ring-offset-0 focus:ring-primary focus:ring-opacity-20 dark:bg-darkmode-800 dark:border-transparent dark:focus:ring-slate-700 dark:focus:ring-opacity-50 [&[type='radio']]:checked:bg-primary [&[type='radio']]:checked:border-primary [&[type='radio']]:checked:border-opacity-10 [&[type='checkbox']]:checked:bg-primary [&[type='checkbox']]:checked:border-primary [&[type='checkbox']]:checked:border-opacity-10 [&:disabled:not(:checked)]:bg-slate-100 [&:disabled:not(:checked)]:cursor-not-allowed [&:disabled:not(:checked)]:dark:bg-darkmode-800/50 [&:disabled:checked]:opacity-70 [&:disabled:checked]:cursor-not-allowed [&:disabled:checked]:dark:bg-darkmode-800/50" value="{{ data_get($row, $identifierKey) }}">
+                                                        <input data-tw-merge="" type="checkbox" class="list-row-checkbox transition-all duration-100 ease-in-out shadow-sm border-slate-200 cursor-pointer rounded focus:ring-4 focus:ring-offset-0 focus:ring-primary focus:ring-opacity-20 dark:bg-darkmode-800 dark:border-transparent dark:focus:ring-slate-700 dark:focus:ring-opacity-50 [&[type='radio']]:checked:bg-primary [&[type='radio']]:checked:border-primary [&[type='radio']]:checked:border-opacity-10 [&[type='checkbox']]:checked:bg-primary [&[type='checkbox']]:checked:border-primary [&[type='checkbox']]:checked:border-opacity-10 [&:disabled:not(:checked)]:bg-slate-100 [&:disabled:not(:checked)]:cursor-not-allowed [&:disabled:not(:checked)]:dark:bg-darkmode-800/50 [&:disabled:checked]:opacity-70 [&:disabled:checked]:cursor-not-allowed [&:disabled:checked]:dark:bg-darkmode-800/50" value="{{ data_get($row, $identifierKey) }}" @if(!empty(data_get($row, 'selectionDisabled'))) disabled title="Esta gestión ya está programada" @endif>
                                                     </div>
                                                 </td>
                                                 @foreach($columns as $columnIndex => $column)

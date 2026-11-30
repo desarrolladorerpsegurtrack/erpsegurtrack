@@ -8,7 +8,9 @@ use Illuminate\Support\Carbon;
 
 class GenerarPeriodosCxc extends Command
 {
-    protected $signature = 'cxc:generar-periodos {--periodo= : Mes cuyos servicios vencen (formato YYYY-MM)}';
+    protected $signature = 'cxc:generar-periodos
+        {--periodo= : Mes cuyos servicios vencen (formato YYYY-MM)}
+        {--cliente-id= : Procesar solo los servicios del cliente indicado}';
 
     protected $description = 'Genera los siguientes periodos de cuentas por cobrar según las fechas de cada servicio.';
 
@@ -26,6 +28,13 @@ class GenerarPeriodosCxc extends Command
                 return self::FAILURE;
             }
 
+            $clienteId = $this->option('cliente-id');
+            if ($clienteId !== null && (!ctype_digit((string) $clienteId) || (int) $clienteId <= 0)) {
+                $this->error('El parámetro --cliente-id debe ser un entero positivo.');
+
+                return self::FAILURE;
+            }
+
             if ($fechaPeriodo !== null) {
                 $this->info(
                     'Periodo de referencia: '
@@ -34,10 +43,14 @@ class GenerarPeriodosCxc extends Command
                 );
                 $this->info('Esta ejecución manual no verificará vencimientos ni cambiará el estado de las CXC origen.');
             }
+            if ($clienteId !== null) {
+                $this->info('Cliente filtrado: ' . $clienteId);
+            }
 
             $count = $cxcService->generarPeriodosAutomaticos(
                 $fechaPeriodo,
-                $fechaPeriodo === null
+                $fechaPeriodo === null,
+                $clienteId !== null ? (int) $clienteId : null
             );
             $this->info("Se generaron {$count} periodos de cuentas por cobrar.");
 

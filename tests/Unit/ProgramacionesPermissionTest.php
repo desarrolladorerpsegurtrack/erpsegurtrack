@@ -21,13 +21,48 @@ class ProgramacionesPermissionTest extends TestCase
         $this->assertSame('programaciones.operaciones', ErpPermission::normalizePermissionKey('programaciones.operacion'));
     }
 
-    public function test_programaciones_permissions_offer_crud_and_view_only_calendar_access(): void
+    public function test_operations_can_be_viewed_edited_or_attended_while_calendar_is_view_only(): void
     {
         $matrix = RolePermissionMatrix::defaultMatrix();
 
-        foreach (['ver', 'crear', 'editar', 'eliminar'] as $action) {
-            $this->assertArrayHasKey($action, $matrix['programaciones.operaciones']);
-        }
+        $this->assertSame(
+            ['ver' => false, 'editar' => false, 'atender' => false],
+            $matrix['programaciones.operaciones']
+        );
         $this->assertSame(['ver' => false, 'exportar' => false], $matrix['programaciones.calendario']);
+        $this->assertSame(
+            'atender',
+            ErpPermission::inferActionFromRouteName('modules.programaciones.operaciones.attend', 'POST')
+        );
+    }
+
+    public function test_atender_is_only_available_for_programaciones_operaciones(): void
+    {
+        $matrix = RolePermissionMatrix::defaultMatrix();
+
+        $this->assertArrayHasKey('atender', $matrix['programaciones.operaciones']);
+        $this->assertArrayNotHasKey('atender', $matrix['finanzas.estado_cuenta']);
+        $this->assertArrayNotHasKey('atender', $matrix['lineas_chips.numero_dispositivo']);
+
+        $selected = RolePermissionMatrix::extractSelectedPermissions([
+            'programaciones.operaciones' => ['editar' => true, 'atender' => true],
+            'finanzas.estado_cuenta' => ['atender' => true],
+            'lineas_chips.numero_dispositivo' => ['atender' => true],
+        ]);
+
+        $this->assertSame([
+            ['modulo' => 'programaciones.operaciones', 'accion' => 'editar'],
+            ['modulo' => 'programaciones.operaciones', 'accion' => 'atender'],
+        ], $selected);
+
+        $stored = RolePermissionMatrix::matrixFromStoredPermissions([
+            ['modulo' => 'programaciones.operaciones', 'accion' => 'editar'],
+            ['modulo' => 'programaciones.operaciones', 'accion' => 'atender'],
+            ['modulo' => 'finanzas.estado_cuenta', 'accion' => 'atender'],
+        ]);
+
+        $this->assertTrue($stored['programaciones.operaciones']['editar']);
+        $this->assertTrue($stored['programaciones.operaciones']['atender']);
+        $this->assertArrayNotHasKey('atender', $stored['finanzas.estado_cuenta']);
     }
 }

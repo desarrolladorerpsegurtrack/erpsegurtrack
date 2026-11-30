@@ -1,15 +1,21 @@
 <tr class="[&_td]:last:border-b-0">
     @foreach($columns as $columnIndex => $column)
-        <td class="px-5 border-b dark:border-darkmode-300 border-dashed py-4 @if(($column['key'] ?? '') === 'estado') text-center align-middle @endif @if(!empty($column['wrap'] ?? false)) align-top w-[38%] @endif">
+        <td title="{{ data_get($row, $column['key']) ?? '-' }}" class="px-5 border-b dark:border-darkmode-300 border-dashed py-4 @if(($column['key'] ?? '') === 'estado') text-center align-middle @endif" style="max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
             @switch($column['type'] ?? 'text')
                 @case('text')
-                    <span class="font-medium @if(!empty($column['wrap'] ?? false)) whitespace-normal break-words leading-5 @else whitespace-nowrap @endif">
-                        @if($column['key'] === 'idticket' && data_get($row, $column['key']))
-                            # {{ data_get($row, $column['key']) }}
-                        @else
+                    @if(($column['key'] ?? '') === 'vista_actual')
+                        <span class="block w-full truncate whitespace-nowrap font-bold">
                             {{ data_get($row, $column['key']) ?? '-' }}
-                        @endif
-                    </span>
+                        </span>
+                    @else
+                        <span class="block w-full truncate whitespace-nowrap font-medium">
+                            @if($column['key'] === 'idticket' && data_get($row, $column['key']))
+                                # {{ data_get($row, $column['key']) }}
+                            @else
+                                {{ data_get($row, $column['key']) ?? '-' }}
+                            @endif
+                        </span>
+                    @endif
                 @break
                 @case('date')
                     @php
@@ -31,7 +37,7 @@
                             }
                         }
                     @endphp
-                    <span class="font-medium whitespace-nowrap">{{ $formattedDate }}</span>
+                    <span class="block w-full truncate whitespace-nowrap font-medium">{{ $formattedDate }}</span>
                 @break
                 @case('truncated_modal')
                     @php
@@ -63,10 +69,11 @@
                             'activo' => ['bg' => '#dbeafe', 'text' => '#1d4ed8'],
                             'en proceso' => ['bg' => '#ffedd5', 'text' => '#9a3412'],
                             'resuelto' => ['bg' => '#dcfce7', 'text' => '#15803d'],
+                            'anulado' => ['bg' => '#fee2e2', 'text' => '#b91c1c'],
                             default       => ['bg' => '#f9fafb', 'text' => '#6b7280'],
                         };
                     @endphp
-                    <span class="inline-flex items-center rounded-md border px-2.5 py-2 text-xs font-semibold" style="background-color: {{ $estadoColores['bg'] }}; color: {{ $estadoColores['text'] }};">
+                    <span class="inline-flex items-center whitespace-nowrap rounded-md border px-2.5 py-2 text-xs font-semibold" style="background-color: {{ $estadoColores['bg'] }}; color: {{ $estadoColores['text'] }};">
                         {{ $estadoLabel }}
                     </span>
                 @break
@@ -120,7 +127,7 @@
                     $lockedByOther = !empty($row->locked_by_other);
                     $lockedUser = $row->lock_usuario ?? ($row->historial_usuario ?? null);
                     $estadoLabel = mb_strtolower(trim((string) ($row->estado ?? '')));
-                    $isResolved = in_array($estadoLabel, ['resuelto', 'cancelado'], true);
+                    $isResolved = in_array($estadoLabel, ['resuelto', 'cancelado', 'anulado'], true);
                 @endphp
                 @if(!$canAttend)
                     <div class="flex flex-col items-center gap-2">

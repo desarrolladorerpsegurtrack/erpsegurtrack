@@ -27,7 +27,11 @@ Route::middleware(['erp.auth', 'audit.log', 'erp.action'])->group(function () {
         $permissions = collect($authData['permissions'] ?? []);
         $roles = collect($authData['roles'] ?? [])->map(fn ($role) => mb_strtolower(trim((string) $role)))->filter();
 
-        if ($roles->contains('admin') || collect($permissions->get('inicio', []))->contains('ver')) {
+        if (
+            $roles->contains('admin')
+            || collect($permissions->get('inicio', []))->contains('ver')
+            || collect($permissions->get('tipo_cambio', []))->contains('ver')
+        ) {
             return view('home');
         }
 
@@ -58,6 +62,7 @@ Route::middleware(['erp.auth', 'audit.log', 'erp.action'])->group(function () {
     require __DIR__.'/sistema.php';
     require __DIR__.'/lineas-chips.php';
     require __DIR__.'/tickets.php';
+    require __DIR__.'/tipo-cambio.php';
 
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 });

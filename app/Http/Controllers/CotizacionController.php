@@ -1581,7 +1581,7 @@ class CotizacionController extends Controller
         }
         foreach ($result['ticket_ids'] as $ticketId) {
             $this->publishResourceEvent('ticket', (string) $ticketId, 'updated', [
-                'estado' => 'Resuelto',
+                'estado' => 'Anulado',
                 'motivo' => 'cotizacion_anulada',
             ]);
         }

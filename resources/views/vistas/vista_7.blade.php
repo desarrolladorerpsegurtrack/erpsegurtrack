@@ -14,7 +14,7 @@
 @endsection
 @section('content')
     <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-xl font-semibold text-slate-900">
+        <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-2xl font-semibold text-slate-900">
             <span class="h-5 w-1.5 shrink-0 rounded-full bg-danger" aria-hidden="true"></span>
             <span class="truncate">{{ $title ?? 'Resumen Final del Ticket' }}</span>
         </h1>
@@ -35,6 +35,7 @@
             </form>
         @endif
     </div>
+    @include('vistas._ticket-contacto')
     <div class="grid grid-cols-12 gap-6">
         <div class="col-span-12">
             @if(isset($cotizaciones) && count($cotizaciones) > 0)
@@ -222,7 +223,7 @@
         }
 
         document.addEventListener('DOMContentLoaded', function () {
-            const form = document.querySelector('form[data-lock-action="ticket.vista"]');
+            const form = document.getElementById('ticket-flow-form');
             if (!form) return;
 
             form.addEventListener('submit', function (e) {

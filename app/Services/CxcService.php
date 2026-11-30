@@ -824,6 +824,309 @@ class CxcService
         }
     }
 
+    public function limpiarCxcsServiciosInactivos(bool $execute = false): array
+    {
+        $openStates = [
+            '1',
+            '2',
+            '4',
+            'NUEVO',
+            'PagoCredito',
+            'Pendiente cuota crédito',
+            'PENDIENTE',
+            'VENCIDO',
+            'Pendiente Pago parcial',
+            'Pendiente a credito',
+        ];
+
+        return DB::transaction(function () use ($execute, $openStates): array {
+            $inactiveServices = DB::table('serviciocliente')
+                ->whereRaw('LOWER(COALESCE(estado, "")) = ?', ['inactivo'])
+                ->lockForUpdate()
+                ->get(['idservicioCliente']);
+            $inactiveIds = $inactiveServices->pluck('idservicioCliente')
+                ->map(fn($id): int => (int) $id)
+                ->all();
+            $summary = [
+                'inactive_services' => \count($inactiveIds),
+                'reviewed' => 0,
+                'protected' => 0,
+                'ambiguous' => 0,
+                'ambiguous_ids' => [],
+                'would_delete' => 0,
+                'would_update' => 0,
+                'deleted' => 0,
+                'updated' => 0,
+            ];
+            if ($inactiveIds === []) {
+                return $summary;
+            }
+
+            $candidateIds = [];
+            if (Schema::hasTable(self::CXC_SERVICE_LINK_TABLE)) {
+                foreach (array_chunk($inactiveIds, 100) as $serviceIdChunk) {
+                    $candidateIds = array_merge(
+                        $candidateIds,
+                        DB::table(self::CXC_SERVICE_LINK_TABLE)
+                            ->whereIn('servicioCliente_idservicioCliente', $serviceIdChunk)
+                            ->pluck('cuentasPorCobrar_idcuentasPorCobrar')
+                            ->map(fn($id): int => (int) $id)
+                            ->all()
+                    );
+                }
+            }
+            foreach (array_chunk($inactiveIds, 100) as $serviceIdChunk) {
+                $descriptionCandidates = DB::table('cuentasporcobrar')
+                    ->where(function ($query) use ($serviceIdChunk): void {
+                        foreach ($serviceIdChunk as $serviceId) {
+                            $query->orWhere('descripcion', 'like', '%SC-' . $serviceId . '%');
+                        }
+                    })
+                    ->pluck('idcuentasPorCobrar')
+                    ->map(fn($id): int => (int) $id)
+                    ->all();
+                $candidateIds = array_merge($candidateIds, $descriptionCandidates);
+            }
+            $candidateIds = array_values(array_unique($candidateIds));
+            if ($candidateIds === []) {
+                return $summary;
+            }
+
+            $chargeColumns = [
+                'idcuentasPorCobrar',
+                'descripcion',
+                'fechaCancelacion',
+                'estado',
+                'docReferencia',
+                'montoOriginal',
+                'montoActual',
+                'cliente_idcliente',
+                'moneda_idmoneda',
+            ];
+            $hasInvoiceFile = Schema::hasColumn('cuentasporcobrar', 'docFactura');
+            if ($hasInvoiceFile) {
+                $chargeColumns[] = 'docFactura';
+            }
+            $charges = collect();
+            foreach (array_chunk($candidateIds, 500) as $candidateIdChunk) {
+                $charges = $charges->concat(
+                    DB::table('cuentasporcobrar')
+                        ->whereIn('idcuentasPorCobrar', $candidateIdChunk)
+                        ->whereIn('estado', $openStates)
+                        ->lockForUpdate()
+                        ->get($chargeColumns)
+                );
+            }
+            if ($charges->isEmpty()) {
+                return $summary;
+            }
+
+            $linksByCharge = [];
+            $linkAmountsByCharge = [];
+            if (Schema::hasTable(self::CXC_SERVICE_LINK_TABLE)) {
+                $linkColumns = [
+                    'cuentasPorCobrar_idcuentasPorCobrar',
+                    'servicioCliente_idservicioCliente',
+                ];
+                $hasLinkedServiceAmount = Schema::hasColumn(self::CXC_SERVICE_LINK_TABLE, 'montoServicio');
+                if ($hasLinkedServiceAmount) {
+                    $linkColumns[] = 'montoServicio';
+                }
+                foreach (array_chunk($charges->pluck('idcuentasPorCobrar')->all(), 500) as $chargeIdChunk) {
+                    foreach (DB::table(self::CXC_SERVICE_LINK_TABLE)
+                        ->whereIn('cuentasPorCobrar_idcuentasPorCobrar', $chargeIdChunk)
+                        ->get($linkColumns) as $link) {
+                        $chargeId = (int) $link->cuentasPorCobrar_idcuentasPorCobrar;
+                        $serviceId = (int) $link->servicioCliente_idservicioCliente;
+                        $linksByCharge[$chargeId][] = $serviceId;
+                        if ($hasLinkedServiceAmount && $link->montoServicio !== null) {
+                            $linkAmountsByCharge[$chargeId][$serviceId] = (float) $link->montoServicio;
+                        }
+                    }
+                }
+            }
+
+            $serviceIdsByCharge = [];
+            $allServiceIds = [];
+            foreach ($charges as $charge) {
+                $chargeId = (int) $charge->idcuentasPorCobrar;
+                $serviceIds = $linksByCharge[$chargeId] ?? [];
+                if ($serviceIds === []) {
+                    preg_match('/SC-([0-9,]+)/', (string) $charge->descripcion, $matches);
+                    $serviceIds = isset($matches[1])
+                        ? array_values(array_unique(array_filter(array_map('intval', explode(',', $matches[1])))))
+                        : [];
+                }
+                $serviceIdsByCharge[$chargeId] = $serviceIds;
+                $allServiceIds = array_merge($allServiceIds, $serviceIds);
+            }
+            $allServiceIds = array_values(array_unique($allServiceIds));
+            $servicesById = collect();
+            foreach (array_chunk($allServiceIds, 500) as $serviceIdChunk) {
+                foreach (DB::table('serviciocliente')
+                    ->whereIn('idservicioCliente', $serviceIdChunk)
+                    ->lockForUpdate()
+                    ->get(['idservicioCliente', 'estado', 'moneda_idmoneda', 'monto']) as $relatedService) {
+                    $servicesById->put((int) $relatedService->idservicioCliente, $relatedService);
+                }
+            }
+            $inactiveLookup = array_fill_keys($inactiveIds, true);
+
+            foreach ($charges as $charge) {
+                $chargeId = (int) $charge->idcuentasPorCobrar;
+                $serviceIds = $serviceIdsByCharge[$chargeId] ?? [];
+                $inactiveChargeServiceIds = array_values(array_filter(
+                    $serviceIds,
+                    fn(int $serviceId): bool => isset($inactiveLookup[$serviceId])
+                ));
+                if ($inactiveChargeServiceIds === []) {
+                    continue;
+                }
+                $summary['reviewed']++;
+
+                if (
+                    trim((string) $charge->docReferencia) !== ''
+                    || $hasInvoiceFile && trim((string) $charge->docFactura) !== ''
+                    || abs((float) $charge->montoOriginal - (float) $charge->montoActual) > 0.005
+                    || $this->cxcHasPaymentOrCreditNoteActivity($chargeId)
+                ) {
+                    $summary['protected']++;
+                    continue;
+                }
+
+                $period = $this->periodFromDescription((string) $charge->descripcion);
+                $chargeEnd = $charge->fechaCancelacion ?? ($period[1] ?? null);
+                if (!$chargeEnd) {
+                    $summary['ambiguous']++;
+                    $summary['ambiguous_ids'][] = $chargeId;
+                    continue;
+                }
+
+                $remainingIds = [];
+                $remainingAmount = 0.0;
+                $removedAmount = 0.0;
+                $hasUnknownService = false;
+                foreach ($serviceIds as $serviceId) {
+                    $relatedService = $servicesById->get($serviceId);
+                    if (!$relatedService || (int) $relatedService->moneda_idmoneda !== (int) $charge->moneda_idmoneda) {
+                        $hasUnknownService = true;
+                        break;
+                    }
+                    if (isset($inactiveLookup[$serviceId])) {
+                        $removedAmount += $linkAmountsByCharge[$chargeId][$serviceId]
+                            ?? (float) $relatedService->monto;
+                        continue;
+                    }
+                    if (strtolower(trim((string) $relatedService->estado)) !== 'activo') {
+                        $hasUnknownService = true;
+                        break;
+                    }
+                    $remainingIds[] = $serviceId;
+                    $remainingAmount += $linkAmountsByCharge[$chargeId][$serviceId]
+                        ?? (float) $relatedService->monto;
+                }
+                if ($hasUnknownService) {
+                    $summary['ambiguous']++;
+                    $summary['ambiguous_ids'][] = $chargeId;
+                    continue;
+                }
+
+                if ($remainingIds !== [] && $remainingAmount <= 0) {
+                    $summary['ambiguous']++;
+                    $summary['ambiguous_ids'][] = $chargeId;
+                    continue;
+                }
+                if (abs(
+                    (float) $charge->montoOriginal
+                    - $remainingAmount
+                    - $removedAmount
+                ) > 0.005) {
+                    $summary['ambiguous']++;
+                    $summary['ambiguous_ids'][] = $chargeId;
+                    continue;
+                }
+
+                if ($remainingIds === []) {
+                    $summary['would_delete']++;
+                    if (!$execute) {
+                        continue;
+                    }
+                    if (Schema::hasTable('detallecxc')) {
+                        DB::table('detallecxc')
+                            ->where('cuentasPorCobrar_idcuentasPorCobrar', $chargeId)
+                            ->delete();
+                    }
+                    if (Schema::hasTable(self::CXC_SERVICE_LINK_TABLE)) {
+                        DB::table(self::CXC_SERVICE_LINK_TABLE)
+                            ->where('cuentasPorCobrar_idcuentasPorCobrar', $chargeId)
+                            ->delete();
+                    }
+                    DB::table('cuentasporcobrar')
+                        ->where('idcuentasPorCobrar', $chargeId)
+                        ->delete();
+                    $summary['deleted']++;
+                    continue;
+                }
+
+                $summary['would_update']++;
+                if (!$execute) {
+                    continue;
+                }
+                if (Schema::hasTable(self::CXC_SERVICE_LINK_TABLE)) {
+                    DB::table(self::CXC_SERVICE_LINK_TABLE)
+                        ->where('cuentasPorCobrar_idcuentasPorCobrar', $chargeId)
+                        ->whereIn('servicioCliente_idservicioCliente', $inactiveChargeServiceIds)
+                        ->delete();
+                }
+                $newDescription = $this->descriptionWithServiceIds(
+                    (string) $charge->descripcion,
+                    $remainingIds
+                );
+                $newBalance = max(0, round((float) $charge->montoActual - $removedAmount, 2));
+                DB::table('cuentasporcobrar')
+                    ->where('idcuentasPorCobrar', $chargeId)
+                    ->update([
+                        'descripcion' => $newDescription,
+                        'montoOriginal' => round($remainingAmount, 2),
+                        'montoActual' => min($newBalance, round($remainingAmount, 2)),
+                    ]);
+                $summary['updated']++;
+            }
+
+            sort($summary['ambiguous_ids'], SORT_NUMERIC);
+
+            return $summary;
+        });
+    }
+
+    private function cxcHasPaymentOrCreditNoteActivity(int $chargeId): bool
+    {
+        $hasPaymentDateColumn = Schema::hasTable('detallecxc')
+            && Schema::hasColumn('detallecxc', 'fechaPago');
+        $hasBankIdColumn = Schema::hasTable('detallecxc')
+            && Schema::hasColumn('detallecxc', 'bancos_idbancos');
+        $hasPaymentActivity = Schema::hasTable('detallecxc')
+            && ($hasPaymentDateColumn || $hasBankIdColumn)
+            && DB::table('detallecxc')
+                ->where('cuentasPorCobrar_idcuentasPorCobrar', $chargeId)
+                ->where(function ($query) use ($hasPaymentDateColumn, $hasBankIdColumn): void {
+                    if ($hasPaymentDateColumn) {
+                        $query->whereNotNull('fechaPago');
+                    }
+                    if ($hasBankIdColumn) {
+                        $method = $hasPaymentDateColumn ? 'orWhereNotNull' : 'whereNotNull';
+                        $query->{$method}('bancos_idbancos');
+                    }
+                })
+                ->exists();
+        $hasCreditNoteApplication = Schema::hasTable('nota_credito_aplicacion')
+            && DB::table('nota_credito_aplicacion')
+                ->where('cuentasPorCobrar_idcuentasPorCobrar', $chargeId)
+                ->exists();
+
+        return $hasPaymentActivity || $hasCreditNoteApplication;
+    }
+
     private function stateAfterServiceDeactivation(int $state): int
     {
         return match ($state) {
@@ -1431,7 +1734,7 @@ class CxcService
 
     private function isEditableUninvoicedServiceReceivable(object $charge): bool
     {
-        $openStates = ['1', '4', 'NUEVO', 'PENDIENTE', 'VENCIDO'];
+        $openStates = ['1', '4', 'PENDIENTE', 'VENCIDO'];
         if (
             !in_array((string) ($charge->estado ?? ''), $openStates, true)
             || abs((float) ($charge->montoActual ?? 0) - (float) ($charge->montoOriginal ?? 0)) >= 0.005
@@ -1480,13 +1783,21 @@ class CxcService
         return true;
     }
 
-    public function registrarCxcsFaltantesServicios(?int $serviceId = null, bool $execute = false): array
+    public function registrarCxcsFaltantesServicios(
+        ?int $serviceId = null,
+        bool $execute = false,
+        ?int $clienteId = null
+    ): array
     {
         $query = DB::table('serviciocliente')
             ->whereRaw('LOWER(TRIM(COALESCE(estado, ""))) = ?', ['activo'])
             ->whereNotNull('fechaInicio')
             ->whereNotNull('fecheVencimiento')
             ->orderBy('idservicioCliente');
+
+        if ($clienteId !== null) {
+            $query->where('cliente_idcliente', $clienteId);
+        }
 
         if ($serviceId !== null) {
             $query->where('idservicioCliente', $serviceId);
@@ -1557,14 +1868,21 @@ class CxcService
                     if ($currentMatch['status'] === 'undated') {
                         $period = Carbon::parse($lockedService->fechaInicio)->format('d/m/Y')
                             . ' a ' . Carbon::parse($lockedService->fecheVencimiento)->format('d/m/Y');
+                        $tipoCobroId = $this->tipoCobroIdDesdeServicio([
+                            'almacen_idalmacen' => $lockedService->almacen_idalmacen,
+                        ]);
+                        if ($tipoCobroId <= 0) {
+                            $tipoCobroId = (int) ($lockedService->tipoCobro_idtipoCobros ?? 0);
+                        }
+                        if ($tipoCobroId <= 0) {
+                            $tipoCobroId = (int) DB::table('tipocobro')->orderBy('idtipoCobros')->value('idtipoCobros') ?: 1;
+                        }
                         DB::table('cuentasporcobrar')
                             ->where('idcuentasPorCobrar', $currentMatch['charge_id'])
                             ->update([
                                 'fechaCancelacion' => Carbon::parse($lockedService->fecheVencimiento)->toDateString(),
                                 'descripcion' => 'CXC ' . $period . ' SC-' . $lockedService->idservicioCliente,
-                                'tipoCobro_idtipoCobros' => $this->tipoCobroIdDesdeServicio([
-                                    'almacen_idalmacen' => $lockedService->almacen_idalmacen,
-                                ]) ?: $lockedService->tipoCobro_idtipoCobros,
+                                'tipoCobro_idtipoCobros' => $tipoCobroId,
                             ]);
 
                         return 'updated';
@@ -1574,7 +1892,7 @@ class CxcService
                         'cliente_idcliente' => $lockedService->cliente_idcliente,
                         'monto' => $lockedService->monto,
                         'moneda_idmoneda' => $lockedService->moneda_idmoneda,
-                        'tipoCobro_idtipoCobros' => $lockedService->tipoCobro_idtipoCobros,
+                        'tipoCobro_idtipoCobros' => $lockedService->tipoCobro_idtipoCobros ?? null,
                         'almacen_idalmacen' => $lockedService->almacen_idalmacen,
                         'fechaInicio' => $lockedService->fechaInicio,
                         'fecheVencimiento' => $lockedService->fecheVencimiento,
@@ -1611,6 +1929,8 @@ class CxcService
                 empty($service->fecheVencimiento) => 'El servicio todavía no tiene fecha fin.',
                 default => 'El servicio no cumple los criterios de selección.',
             };
+        } elseif ($clienteId !== null && $summary['eligible'] === 0) {
+            $summary['skipped_reason'] = 'No se encontraron servicios activos con fechas para el cliente indicado.';
         }
 
         return $summary;
@@ -1724,51 +2044,61 @@ class CxcService
                 ->all()
             : [];
 
+        $marker = 'SC-' . $serviceId;
+        $markerPattern = '/(^|[^A-Za-z0-9])SC-' . $serviceId . '(?:,|[^0-9]|$)/';
+        $markedCxcIds = DB::table('cuentasporcobrar')
+            ->where('cliente_idcliente', $service->cliente_idcliente)
+            ->where('moneda_idmoneda', $service->moneda_idmoneda)
+            ->where('descripcion', 'like', '%' . $marker . '%')
+            ->get(['idcuentasPorCobrar', 'descripcion'])
+            ->filter(fn(object $cxc): bool => preg_match($markerPattern, (string) $cxc->descripcion) === 1)
+            ->pluck('idcuentasPorCobrar')
+            ->map(fn($id): int => (int) $id)
+            ->all();
+        $linkedCxcIds = array_values(array_unique(array_merge($linkedCxcIds, $markedCxcIds)));
+
         if ($linkedCxcIds === []) {
-            $marker = 'SC-' . $serviceId;
             $linkedCxcIds = DB::table('cuentasporcobrar')
                 ->where('cliente_idcliente', $service->cliente_idcliente)
                 ->where('moneda_idmoneda', $service->moneda_idmoneda)
-                ->where('descripcion', 'like', '%' . $marker . '%')
+                ->where('descripcion', 'like', '%' . trim((string) $service->vehiculo_placa) . '%')
                 ->pluck('idcuentasPorCobrar')
                 ->map(fn ($id): int => (int) $id)
                 ->unique()
                 ->values()
                 ->all();
-
-            if ($linkedCxcIds === []) {
-                $linkedCxcIds = DB::table('cuentasporcobrar')
-                    ->where('cliente_idcliente', $service->cliente_idcliente)
-                    ->where('moneda_idmoneda', $service->moneda_idmoneda)
-                    ->where('descripcion', 'like', '%' . trim((string) $service->vehiculo_placa) . '%')
-                    ->pluck('idcuentasPorCobrar')
-                    ->map(fn ($id): int => (int) $id)
-                    ->unique()
-                    ->values()
-                    ->all();
-            }
         }
 
         if ($linkedCxcIds === []) {
             return false;
         }
 
-        $openStates = ['1', '4', 'NUEVO', 'PENDIENTE', 'VENCIDO'];
+        $openStates = ['1', '4', 'PENDIENTE', 'VENCIDO'];
         $changed = false;
         foreach ($linkedCxcIds as $cxcId) {
             $cxc = DB::table('cuentasporcobrar')->where('idcuentasPorCobrar', $cxcId)->lockForUpdate()->first();
             if (!$cxc || !in_array((string) $cxc->estado, $openStates, true)) {
                 continue;
             }
+            $descriptionPeriod = $this->periodFromDescription((string) ($cxc->descripcion ?? ''));
+            $chargePeriodEnd = $descriptionPeriod[1]
+                ?? (!empty($cxc->fechaCancelacion)
+                    ? Carbon::parse($cxc->fechaCancelacion)->toDateString()
+                    : null);
             if ($currentPeriodOnly) {
-                $descriptionPeriod = $this->periodFromDescription((string) ($cxc->descripcion ?? ''));
-                $chargePeriodEnd = $descriptionPeriod[1]
-                    ?? (!empty($cxc->fechaCancelacion)
-                        ? Carbon::parse($cxc->fechaCancelacion)->toDateString()
-                        : null);
                 if ($chargePeriodEnd !== $currentPeriodEnd) {
                     continue;
                 }
+            }
+
+            $hasInvoice = trim((string) ($cxc->docReferencia ?? '')) !== ''
+                || (Schema::hasColumn('cuentasporcobrar', 'docFactura')
+                    && trim((string) ($cxc->docFactura ?? '')) !== '');
+            if (
+                $hasInvoice
+                || abs((float) $cxc->montoActual - (float) $cxc->montoOriginal) >= 0.005
+            ) {
+                continue;
             }
 
             $hasPaymentDetail = Schema::hasTable('detallecxc')
@@ -1776,10 +2106,7 @@ class CxcService
                     ->where('cuentasPorCobrar_idcuentasPorCobrar', $cxcId)
                     ->where('estado', '1')
                     ->exists();
-            if (
-                $hasPaymentDetail
-                || abs((float) $cxc->montoActual - (float) $cxc->montoOriginal) >= 0.005
-            ) {
+            if ($hasPaymentDetail) {
                 continue;
             }
 
@@ -1791,7 +2118,11 @@ class CxcService
                     ->value('montoServicio');
             }
             $oldLinkedAmount = is_numeric($linkedAmount) ? round((float) $linkedAmount, 2) : $oldAmount;
-            $delta = round($newAmount - $oldLinkedAmount, 2);
+            $isProratedCharge = trim((string) ($cxc->mod_monto ?? '')) === self::MONTHLY_PRORATION_PRICE_MARKER;
+            $newLinkedAmount = $isProratedCharge && $oldLinkedAmount > 0 && $oldAmount > 0
+                ? round($newAmount * ($oldLinkedAmount / $oldAmount), 2)
+                : $newAmount;
+            $delta = round($newLinkedAmount - $oldLinkedAmount, 2);
             if (abs($delta) < 0.005) {
                 continue;
             }
@@ -1808,10 +2139,18 @@ class CxcService
             ]);
 
             if ($linkExists) {
-                DB::table(self::CXC_SERVICE_LINK_TABLE)
+                $linkQuery = DB::table(self::CXC_SERVICE_LINK_TABLE)
                     ->where('cuentasPorCobrar_idcuentasPorCobrar', $cxcId)
-                    ->where('servicioCliente_idservicioCliente', $serviceId)
-                    ->update(['montoServicio' => $newAmount]);
+                    ->where('servicioCliente_idservicioCliente', $serviceId);
+                if ($linkQuery->exists()) {
+                    $linkQuery->update(['montoServicio' => $newLinkedAmount]);
+                } else {
+                    DB::table(self::CXC_SERVICE_LINK_TABLE)->insert([
+                        'cuentasPorCobrar_idcuentasPorCobrar' => $cxcId,
+                        'servicioCliente_idservicioCliente' => $serviceId,
+                        'montoServicio' => $newLinkedAmount,
+                    ]);
+                }
             }
             $changed = true;
         }
@@ -2079,7 +2418,7 @@ class CxcService
     /**
      * FASE 1.5: Solo las cuentas pendientes vencidas pasan a VENCIDO.
      */
-    public function verificarYActualizarVencidos(?Carbon $hoy = null): int
+    public function verificarYActualizarVencidos(?Carbon $hoy = null, ?int $clienteId = null): int
     {
         $updatedCount = 0;
         $hoy ??= Carbon::today();
@@ -2094,6 +2433,7 @@ class CxcService
             ])
             ->whereIn('c.estado', $pendingStates)
             ->where('c.montoActual', '>', 0)
+            ->when($clienteId !== null, fn($query) => $query->where('c.cliente_idcliente', $clienteId))
             ->get();
 
         foreach ($pendientes as $row) {
@@ -2251,12 +2591,16 @@ class CxcService
         bool $useCredit,
         float $cashReceived,
         bool $applyDeduction = true,
-        bool $allowDeductionBelowThreshold = false
+        bool $allowDeductionBelowThreshold = false,
+        bool $preserveDeductionDecimals = false,
+        bool $useGrossThreshold = true
     ): array {
         $grossAmount = round(max(0, $grossAmount), 2);
         $deductionRate = $isRetention ? 0.03 : 0.12;
-        $deduction = $applyDeduction && ($allowDeductionBelowThreshold || $grossAmount >= 700)
-            ? round($grossAmount * $deductionRate, $allowDeductionBelowThreshold && $isRetention ? 2 : 0)
+        $deductionPrecision = $preserveDeductionDecimals || ($allowDeductionBelowThreshold && $isRetention) ? 2 : 0;
+        $thresholdMet = $allowDeductionBelowThreshold || ($useGrossThreshold && $grossAmount >= 700);
+        $deduction = $applyDeduction && $thresholdMet
+            ? round($grossAmount * $deductionRate, $deductionPrecision)
             : 0.0;
         $afterDeduction = round($grossAmount - $deduction, 2);
         $creditApplied = $useCredit ? round(min($afterDeduction, max(0, $availableCredit)), 2) : 0.0;
@@ -2278,6 +2622,37 @@ class CxcService
             'new_credit' => $newCredit,
             'remaining_debt' => round(max(0, $grossAmount - $deduction - $creditApplied - $cashApplied), 2),
         ];
+    }
+
+    private function isDollarCurrency(int $currencyId): bool
+    {
+        $currency = DB::table('moneda')
+            ->where('idmoneda', $currencyId)
+            ->first(['detalle', 'simbolo']);
+        if (!$currency) {
+            return false;
+        }
+
+        $description = Str::ascii(mb_strtolower(trim((string) ($currency->detalle ?? '')), 'UTF-8'));
+        $symbol = trim((string) ($currency->simbolo ?? ''));
+
+        return $symbol === '$' || preg_match('/\b(dolar|dollar|usd)\b/i', $description) === 1;
+    }
+
+    private function activeTipoCambioRateForToday(): ?float
+    {
+        if (!Schema::hasTable('tipodecambio')) {
+            return null;
+        }
+
+        $rate = DB::table('tipodecambio')
+            ->whereDate('fecha', today()->toDateString())
+            ->where('estado', '1')
+            ->orderByDesc('fecha_actualizacion')
+            ->orderByDesc('idtipodecambio')
+            ->value('valor');
+
+        return is_numeric($rate) && (float) $rate > 0 ? (float) $rate : null;
     }
 
     public static function creditInstallmentLabel(?int $currentInstallment = null, ?int $totalInstallments = null): string
@@ -2805,6 +3180,18 @@ class CxcService
                     && array_key_exists('is_retention_por_tipo_servicio', $pagoData)
                     ? filter_var($pagoData['is_retention_por_tipo_servicio'], FILTER_VALIDATE_BOOLEAN)
                     : (string) ($client->detraccion ?? '') === '1';
+                $isUsdServiceDetraction = ($pagoData['origen_pago'] ?? '') === 'servicios_por_vencer'
+                    && $currencyMode === 'same'
+                    && !$isRetention
+                    && $this->isDollarCurrency($currencyId);
+                $usdTipoCambio = $isUsdServiceDetraction
+                    ? $this->activeTipoCambioRateForToday()
+                    : null;
+                if ($isUsdServiceDetraction && $usdTipoCambio === null) {
+                    throw new \RuntimeException('No hay un tipo de cambio activo para hoy. Actualízalo antes de registrar el cobro en dólares.');
+                }
+                $usdServiceDetractionEligible = $usdTipoCambio !== null
+                    && round($gross * $usdTipoCambio, 2) >= 700;
                 $partialCompletionDeduction = 0.0;
                 if ($isPartialPaymentCompletion) {
                     $originalDebt = $partialPaymentOriginalGross > 0
@@ -2819,7 +3206,10 @@ class CxcService
                             0,
                             false,
                             0,
-                            true
+                            true,
+                            $usdServiceDetractionEligible,
+                            $usdServiceDetractionEligible,
+                            !$isUsdServiceDetraction
                         )['deduction']
                         : 0.0;
                     $partialCompletionDeduction = round(min($currentDebt, $partialCompletionDeduction), 2);
@@ -2896,7 +3286,9 @@ class CxcService
                     $applyCredit,
                     0,
                     $applyDeductionToPayment || $partialWithholdingPayment,
-                    $quotationOperation
+                    $quotationOperation || $usdServiceDetractionEligible,
+                    $usdServiceDetractionEligible,
+                    !$isUsdServiceDetraction
                 );
                 if ($isPartialPaymentCompletion) {
                     $preview['deduction'] = $partialCompletionDeduction;
@@ -2954,7 +3346,10 @@ class CxcService
                         0,
                         false,
                         0,
-                        true
+                        true,
+                        $usdServiceDetractionEligible,
+                        $usdServiceDetractionEligible,
+                        !$isUsdServiceDetraction
                     );
                     if (
                         $withholdingBreakdown['deduction'] > 0
@@ -3028,7 +3423,9 @@ class CxcService
                         $applyCredit,
                         $cashReceived,
                         false,
-                        $quotationOperation
+                        $quotationOperation || $usdServiceDetractionEligible,
+                        $usdServiceDetractionEligible,
+                        !$isUsdServiceDetraction
                     );
                     $withholdingPending = $preview['deduction'];
                 } elseif ($preview['deduction'] > 0 && in_array($withholdingDecision, ['paid', 'pending', 'full_pending'], true)) {
@@ -3040,7 +3437,9 @@ class CxcService
                             $applyCredit,
                             $cashReceived,
                             $applyDeductionToPayment,
-                            $quotationOperation
+                            $quotationOperation || $usdServiceDetractionEligible,
+                            $usdServiceDetractionEligible,
+                            !$isUsdServiceDetraction
                         );
                     } else {
                         $expectedReceived = $withholdingDecision === 'full_pending'
@@ -3057,7 +3456,9 @@ class CxcService
                             $applyCredit,
                             0,
                             false,
-                            $quotationOperation
+                            $quotationOperation || $usdServiceDetractionEligible,
+                            $usdServiceDetractionEligible,
+                            !$isUsdServiceDetraction
                         );
                         $breakdown['deduction'] = 0.0;
                         $breakdown['credit_applied'] = $preview['credit_applied'];
@@ -3083,7 +3484,9 @@ class CxcService
                         $applyCredit,
                         $cashReceived,
                         $applyDeductionToPayment,
-                        $quotationOperation
+                        $quotationOperation || $usdServiceDetractionEligible,
+                        $usdServiceDetractionEligible,
+                        !$isUsdServiceDetraction
                     );
                 }
                 if (
@@ -5096,6 +5499,8 @@ class CxcService
                             if (mb_strlen($movementInformation, 'UTF-8') > self::BANK_INFORMATION_MAX_LENGTH) {
                                 $movementInformation = $movementLabel . ' #' . $idCxc . ' | ' . $paymentComment;
                             }
+                        } elseif ($isAutodetraccion && $paymentComment !== '') {
+                            $movementInformation .= ' | Comentario: ' . $paymentComment;
                         } elseif (!$isAutodetraccion && !$isAutoretention && $paymentComment !== '') {
                             $movementInformation .= ' | ' . $paymentComment;
                         }
@@ -6230,6 +6635,14 @@ class CxcService
         float $serviceAmount,
         ?object $serviceTipoCobro
     ): ?array {
+        if (in_array(mb_strtoupper(trim((string) ($cxc->estado ?? '')), 'UTF-8'), [
+            '3',
+            'CANCELADO',
+            'CANCELADO DETRACCIÓN',
+        ], true)) {
+            return null;
+        }
+
         if (
             $this->monthsForService($service->servicio_periodo ?? null, $serviceTipoCobro) !== 1
             || !$this->isInitialServiceCharge($cxc)
@@ -6401,12 +6814,361 @@ class CxcService
         }
     }
 
-    public function generarPeriodosAutomaticos(?Carbon $hoy = null, bool $verificarVencidos = true): int
+    public function recuperarPeriodosDesdeCxcCanceladas(
+        Carbon $periodoReferencia,
+        bool $execute = false,
+        ?int $serviceId = null
+    ): array {
+        $summary = [
+            'reviewed' => 0,
+            'eligible' => 0,
+            'existing' => 0,
+            'ambiguous' => 0,
+            'skipped' => 0,
+            'to_create' => 0,
+            'created' => 0,
+            'candidates' => [],
+            'created_cxc_ids' => [],
+            'ambiguous_service_ids' => [],
+        ];
+        $referenceStart = $periodoReferencia->copy()->startOfMonth();
+        $referenceEnd = $periodoReferencia->copy()->endOfMonth();
+        $servicesQuery = DB::table('serviciocliente as sc')
+            ->leftJoin('almacen as a', 'a.idalmacen', '=', 'sc.almacen_idalmacen')
+            ->whereRaw('LOWER(TRIM(COALESCE(sc.estado, ""))) = ?', ['activo'])
+            ->whereNotNull('sc.fechaInicio')
+            ->whereNotNull('sc.fecheVencimiento')
+            ->select('sc.*', 'a.periodo as servicio_periodo')
+            ->orderBy('sc.idservicioCliente');
+        $scheduledServiceIds = $this->scheduledDeactivationHistories()
+            ->pluck('servicioCliente_idservicioCliente')
+            ->map(fn($id): int => (int) $id)
+            ->all();
+        if ($scheduledServiceIds !== []) {
+            $servicesQuery->whereNotIn('sc.idservicioCliente', $scheduledServiceIds);
+        }
+        if ($serviceId !== null) {
+            $servicesQuery->where('sc.idservicioCliente', $serviceId);
+        }
+
+        $plans = [];
+        foreach ($servicesQuery->get() as $service) {
+            $summary['reviewed']++;
+            $sourceQuery = DB::table('cuentasporcobrar')
+                ->where('cliente_idcliente', $service->cliente_idcliente)
+                ->where('moneda_idmoneda', $service->moneda_idmoneda)
+                ->where('descripcion', 'not like', 'CCXC:%')
+                ->where(function ($query) use ($referenceStart, $referenceEnd, $service): void {
+                    $query->whereBetween('fechaCancelacion', [
+                        $referenceStart->toDateString(),
+                        $referenceEnd->toDateString(),
+                    ])->orWhere('descripcion', 'like', '%SC-' . $service->idservicioCliente . '%');
+                })
+                ->orderByDesc('idcuentasPorCobrar')
+                ->get();
+            $matchingSources = $sourceQuery->filter(function ($charge) use (
+                $service,
+                $referenceStart,
+                $referenceEnd
+            ): bool {
+                $state = Str::upper(Str::ascii(trim((string) ($charge->estado ?? ''))));
+                if (!in_array($state, ['3', 'CANCELADO'], true) || !$this->cxcContainsServiceId(
+                    $charge,
+                    (int) $service->idservicioCliente
+                )) {
+                    return false;
+                }
+
+                $period = $this->periodFromDescription((string) ($charge->descripcion ?? ''));
+                $periodEnd = $charge->fechaCancelacion ?? ($period[1] ?? null);
+                if (!$periodEnd) {
+                    return false;
+                }
+                $periodEnd = Carbon::parse($periodEnd)->startOfDay();
+                $serviceEnd = Carbon::parse($service->fecheVencimiento)->startOfDay();
+
+                return $periodEnd->betweenIncluded($referenceStart, $referenceEnd)
+                    && $serviceEnd->format('Y-m') === $referenceStart->format('Y-m');
+            })->values();
+
+            if ($matchingSources->isEmpty()) {
+                continue;
+            }
+            if ($matchingSources->count() !== 1) {
+                $summary['ambiguous']++;
+                $summary['ambiguous_service_ids'][] = (int) $service->idservicioCliente;
+                continue;
+            }
+
+            $source = $matchingSources->first();
+            $summary['eligible']++;
+            $nextEnd = $this->nextPeriodEndForService($source, $service);
+            $sourcePeriod = $this->periodFromDescription((string) ($source->descripcion ?? ''));
+            $sourceEnd = $source->fechaCancelacion ?? ($sourcePeriod[1] ?? $service->fecheVencimiento);
+            $serviceEnd = Carbon::parse($service->fecheVencimiento)->toDateString();
+            $existing = $this->findExistingNextPeriodForService(
+                $source,
+                (int) $service->idservicioCliente,
+                $nextEnd,
+                $serviceEnd
+            );
+            $candidate = [
+                'service_id' => (int) $service->idservicioCliente,
+                'source_cxc_id' => (int) $source->idcuentasPorCobrar,
+                'source_end' => Carbon::parse($sourceEnd)->toDateString(),
+                'service_end' => $serviceEnd,
+                'next_end' => $nextEnd,
+                'status' => $existing === null ? 'missing' : 'exists',
+                'existing_cxc_id' => $existing,
+            ];
+            $summary['candidates'][] = $candidate;
+            if ($existing !== null) {
+                $summary['existing']++;
+                continue;
+            }
+
+            $summary['to_create']++;
+            $plans[] = [
+                'service_id' => (int) $service->idservicioCliente,
+                'source_cxc_id' => (int) $source->idcuentasPorCobrar,
+            ];
+        }
+
+        if (!$execute) {
+            return $summary;
+        }
+
+        foreach ($plans as $plan) {
+            $createdId = DB::transaction(function () use ($plan, $referenceStart, $referenceEnd): array {
+                $service = DB::table('serviciocliente')
+                    ->where('idservicioCliente', $plan['service_id'])
+                    ->lockForUpdate()
+                    ->first();
+                $source = DB::table('cuentasporcobrar')
+                    ->where('idcuentasPorCobrar', $plan['source_cxc_id'])
+                    ->lockForUpdate()
+                    ->first();
+
+                if (
+                    !$service
+                    || strtolower(trim((string) $service->estado)) !== 'activo'
+                    || empty($service->fechaInicio)
+                    || empty($service->fecheVencimiento)
+                    || !$source
+                    || !in_array(
+                        Str::upper(Str::ascii(trim((string) $source->estado))),
+                        ['3', 'CANCELADO'],
+                        true
+                    )
+                ) {
+                    return ['status' => 'skipped'];
+                }
+                $service->servicio_periodo = $service->almacen_idalmacen
+                    ? DB::table('almacen')
+                        ->where('idalmacen', $service->almacen_idalmacen)
+                        ->value('periodo')
+                    : null;
+
+                $sourcePeriod = $this->periodFromDescription((string) ($source->descripcion ?? ''));
+                $sourceEnd = $source->fechaCancelacion ?? ($sourcePeriod[1] ?? null);
+                if (
+                    !$sourceEnd
+                    || !Carbon::parse($sourceEnd)->betweenIncluded($referenceStart, $referenceEnd)
+                    || Carbon::parse($service->fecheVencimiento)->format('Y-m')
+                        !== $referenceStart->format('Y-m')
+                    || !$this->cxcContainsServiceId($source, (int) $service->idservicioCliente)
+                ) {
+                    return ['status' => 'skipped'];
+                }
+
+                $currentScheduledIds = $this->scheduledDeactivationHistories()
+                    ->pluck('servicioCliente_idservicioCliente')
+                    ->map(fn($id): int => (int) $id)
+                    ->all();
+                if (in_array((int) $service->idservicioCliente, $currentScheduledIds, true)) {
+                    return ['status' => 'skipped'];
+                }
+
+                $nextEnd = $this->nextPeriodEndForService($source, $service);
+                $serviceEnd = Carbon::parse($service->fecheVencimiento)->toDateString();
+                $existing = $this->findExistingNextPeriodForService(
+                    $source,
+                    (int) $service->idservicioCliente,
+                    $nextEnd,
+                    $serviceEnd
+                );
+                if ($existing !== null) {
+                    return ['status' => 'exists', 'id' => $existing];
+                }
+
+                $periodStartOverride = $serviceEnd === Carbon::parse($sourceEnd)->toDateString()
+                    ? null
+                    : $serviceEnd;
+                $createdId = $this->renovarServicioVinculado(
+                    $source,
+                    0,
+                    Carbon::parse($sourceEnd),
+                    [(int) $service->idservicioCliente],
+                    (int) ($source->tipoCobro_idtipoCobros ?? 0),
+                    $periodStartOverride
+                );
+                return $createdId === null
+                    ? ['status' => 'skipped']
+                    : ['status' => 'created', 'id' => $createdId];
+            });
+
+            $candidateIndex = collect($summary['candidates'])->search(
+                fn(array $candidate): bool => $candidate['service_id'] === $plan['service_id']
+                    && $candidate['source_cxc_id'] === $plan['source_cxc_id']
+            );
+            if ($createdId['status'] === 'created') {
+                $summary['created']++;
+                $summary['created_cxc_ids'][] = $createdId['id'];
+                if ($candidateIndex !== false) {
+                    $summary['candidates'][$candidateIndex]['status'] = 'created';
+                    $summary['candidates'][$candidateIndex]['created_cxc_id'] = $createdId['id'];
+                }
+            } elseif ($createdId['status'] === 'exists') {
+                $summary['existing']++;
+                if ($candidateIndex !== false) {
+                    $summary['candidates'][$candidateIndex]['status'] = 'exists';
+                    $summary['candidates'][$candidateIndex]['existing_cxc_id'] = $createdId['id'];
+                }
+            } else {
+                $summary['skipped']++;
+                if ($candidateIndex !== false) {
+                    $summary['candidates'][$candidateIndex]['status'] = 'skipped';
+                }
+            }
+        }
+
+        return $summary;
+    }
+
+    private function cxcContainsServiceId(object $cxc, int $serviceId): bool
+    {
+        if ($this->descriptionContainsServiceId((string) ($cxc->descripcion ?? ''), $serviceId)) {
+            return true;
+        }
+
+        return Schema::hasTable(self::CXC_SERVICE_LINK_TABLE)
+            && DB::table(self::CXC_SERVICE_LINK_TABLE)
+                ->where('cuentasPorCobrar_idcuentasPorCobrar', $cxc->idcuentasPorCobrar)
+                ->where('servicioCliente_idservicioCliente', $serviceId)
+                ->exists();
+    }
+
+    private function nextPeriodEndForService(object $source, object $service): string
+    {
+        $sourcePeriod = $this->periodFromDescription((string) ($source->descripcion ?? ''));
+        $sourceEnd = $source->fechaCancelacion ?? ($sourcePeriod[1] ?? $service->fecheVencimiento);
+        $start = Carbon::parse($service->fecheVencimiento ?? $sourceEnd);
+        $tipoCobroId = $this->tipoCobroIdDesdeServicio([
+            'servicio_periodo' => $service->servicio_periodo ?? null,
+        ]) ?: (int) ($service->tipoCobro_idtipoCobros ?? 0);
+        $tipoCobro = $tipoCobroId > 0
+            ? DB::table('tipocobro')->where('idtipoCobros', $tipoCobroId)->first()
+            : null;
+        $months = $this->monthsForService($service->servicio_periodo ?? null, $tipoCobro);
+
+        if ($months !== null) {
+            $end = ServicePeriod::addToDate($start, $months);
+            if ($months === 1) {
+                if ($this->isMonthlyPeriodEnd($start)) {
+                    $end = $start->copy()->addMonthNoOverflow()->endOfMonth();
+                } else {
+                    $proration = $this->monthlyProrationForNextPeriod(
+                        $source,
+                        $service,
+                        $start->toDateString(),
+                        (float) ($service->monto ?? 0),
+                        $tipoCobro
+                    );
+                    if ($proration !== null) {
+                        $end = Carbon::parse($proration['fecha_fin']);
+                    }
+                }
+            }
+
+            return $end->toDateString();
+        }
+
+        if (strtoupper(trim((string) ($tipoCobro->recurrencia ?? ''))) === 'M' && (int) ($tipoCobro->tiempo ?? 0) > 0) {
+            return $start->copy()->addMonthsNoOverflow((int) $tipoCobro->tiempo)->toDateString();
+        }
+        if (strtoupper(trim((string) ($tipoCobro->recurrencia ?? ''))) === 'D' && (int) ($tipoCobro->tiempo ?? 0) > 0) {
+            return $start->copy()->addDays((int) $tipoCobro->tiempo)->toDateString();
+        }
+
+        return ServicePeriod::addToDate($start, 1)->toDateString();
+    }
+
+    private function findExistingNextPeriodForService(
+        object $source,
+        int $serviceId,
+        string $nextEnd,
+        string $nextStart
+    ): ?int {
+        $nextStart = Carbon::parse($nextStart)->toDateString();
+        $nextStartFormatted = Carbon::parse($nextStart)->format('d/m/Y');
+        $nextEndFormatted = Carbon::parse($nextEnd)->format('d/m/Y');
+        $nextMonthStart = Carbon::parse($nextEnd)->startOfMonth()->toDateString();
+        $nextMonthEnd = Carbon::parse($nextEnd)->endOfMonth()->toDateString();
+        $successorPrefix = 'REN-CXC-' . $source->idcuentasPorCobrar . ' P ';
+        $candidates = DB::table('cuentasporcobrar')
+            ->where('cliente_idcliente', $source->cliente_idcliente)
+            ->where('moneda_idmoneda', $source->moneda_idmoneda)
+            ->where('descripcion', 'not like', 'CCXC:%')
+            ->where(function ($query) use (
+                $nextMonthStart,
+                $nextMonthEnd,
+                $nextStartFormatted,
+                $nextEndFormatted,
+                $successorPrefix
+            ): void {
+                $query->whereBetween('fechaCancelacion', [$nextMonthStart, $nextMonthEnd])
+                    ->orWhere('descripcion', 'like', '%' . $nextStartFormatted . '%')
+                    ->orWhere('descripcion', 'like', '%' . $nextEndFormatted . '%')
+                    ->orWhere('descripcion', 'like', $successorPrefix . '%');
+            })
+            ->orderByDesc('idcuentasPorCobrar')
+            ->get();
+
+        foreach ($candidates as $candidate) {
+            if (
+                (int) $candidate->idcuentasPorCobrar === (int) $source->idcuentasPorCobrar
+                || !$this->cxcContainsServiceId($candidate, $serviceId)
+            ) {
+                continue;
+            }
+
+            $period = $this->periodFromDescription((string) ($candidate->descripcion ?? ''));
+            $candidateEnd = $candidate->fechaCancelacion ?? ($period[1] ?? null);
+            $startsAtNextPeriod = isset($period[0]) && $period[0] === $nextStart;
+            $endsInNextMonth = $candidateEnd !== null
+                && Carbon::parse($candidateEnd)->format('Y-m') === Carbon::parse($nextEnd)->format('Y-m');
+            $isSuccessorOfSource = str_starts_with(
+                (string) ($candidate->descripcion ?? ''),
+                $successorPrefix
+            );
+            if ($startsAtNextPeriod || $endsInNextMonth || $isSuccessorOfSource) {
+                return (int) $candidate->idcuentasPorCobrar;
+            }
+        }
+
+        return null;
+    }
+
+    public function generarPeriodosAutomaticos(
+        ?Carbon $hoy = null,
+        bool $verificarVencidos = true,
+        ?int $clienteId = null
+    ): int
     {
         $hoy ??= Carbon::today();
         $generados = 0;
         if ($verificarVencidos) {
-            $this->verificarYActualizarVencidos();
+            $this->verificarYActualizarVencidos($hoy, $clienteId);
         }
         $serviciosQuery = DB::table('serviciocliente as sc')
             ->leftJoin('almacen as a', 'a.idalmacen', '=', 'sc.almacen_idalmacen')
@@ -6414,6 +7176,9 @@ class CxcService
             ->whereNotNull('sc.fechaInicio')
             ->whereNotNull('sc.fecheVencimiento')
             ->select('sc.*', 'a.periodo as servicio_periodo');
+        if ($clienteId !== null) {
+            $serviciosQuery->where('sc.cliente_idcliente', $clienteId);
+        }
         $scheduledServiceIds = $this->scheduledDeactivationHistories()
             ->pluck('servicioCliente_idservicioCliente')
             ->map(fn($id): int => (int) $id)

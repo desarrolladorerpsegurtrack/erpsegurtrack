@@ -378,6 +378,7 @@
                                                             data-payment-comment="{{ $cotizacion->quote_payment_comment ?? '' }}"
                                                             data-withholding-date="{{ $cotizacion->quote_withholding_date ?? '' }}"
                                                             data-withholding-amount="{{ $cotizacion->quote_withholding_amount_display ?? '' }}"
+                                                            data-withholding-comment="{{ $cotizacion->quote_withholding_comment ?? '' }}"
                                                             class="erp-btn-secondary"
                                                             style="display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.35rem 0.35rem; text-decoration: none; font-size: 0.8125rem; font-weight: 600; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 0.375rem; color: #334155; transition: all 0.2s ease;">
                                                             <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14"
@@ -3741,7 +3742,46 @@
             const selectedServiceInputs = document.getElementById('selected-service-inputs');
             const paymentDetailsUrlTemplate = @json(route('modules.cuentasporcobrar.detalle', ['id' => '__id__']));
             const paymentDetailsUpdateUrlTemplate = @json(route('modules.cuentasporcobrar.detalle.update', ['id' => '__id__']));
+            const activeTipoCambioUrl = @json(route('modules.cuentasporcobrar.tipo-cambio-activo'));
+            const activeTipoCambioCacheTtl = 60000;
+            let activeTipoCambioCache = { rate: null, fetchedAt: 0 };
+            let activeTipoCambioPromise = null;
             let paymentDetailsRequestToken = 0;
+
+            function loadActiveTipoCambio() {
+                if (activeTipoCambioPromise) return activeTipoCambioPromise;
+
+                if (
+                    activeTipoCambioCache.rate !== null
+                    && Date.now() - activeTipoCambioCache.fetchedAt < activeTipoCambioCacheTtl
+                ) {
+                    return Promise.resolve(activeTipoCambioCache.rate);
+                }
+
+                activeTipoCambioPromise = fetch(activeTipoCambioUrl, {
+                    headers: { Accept: 'application/json' }
+                })
+                    .then((response) => {
+                        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                        return response.json();
+                    })
+                    .then((payload) => {
+                        const rate = Number(payload.tipo_cambio);
+                        if (!Number.isFinite(rate) || rate <= 0) return null;
+
+                        activeTipoCambioCache = { rate, fetchedAt: Date.now() };
+                        return rate;
+                    })
+                    .finally(() => {
+                        activeTipoCambioPromise = null;
+                    });
+
+                return activeTipoCambioPromise;
+            }
+
+            loadActiveTipoCambio().catch((error) => {
+                console.error('No se pudo precargar el tipo de cambio activo:', error);
+            });
 
             function setPaymentViewMode(isViewMode, isEditing = false) {
                 if (!servicePaymentModal || !servicePaymentForm) return;
@@ -3832,6 +3872,7 @@
                         encodeURIComponent(details.idcuentasPorCobrar)
                     );
                 }
+
                 const dateInput = document.getElementById('payment-date');
                 const periodInput = document.getElementById('payment-period-end');
                 const referenceInput = document.getElementById('payment-reference');
@@ -3868,7 +3909,7 @@
                     const amount = document.getElementById('payment-withholding-amount');
                     const comment = document.getElementById('payment-withholding-comment');
                     if (title) title.textContent = `Detalle de ${type}:`;
-                    if (dateLabel) dateLabel.textContent = `Fecha de pago de ${type}`;
+                    if (dateLabel) dateLabel.textContent = `Fecha de pago ${type}`;
                     if (amountLabel) amountLabel.textContent = `Monto de ${type}`;
                     if (date) date.value = details.withholding_fecha || '—';
                     if (amount) amount.value = details.withholding_monto_display || '—';
@@ -4158,6 +4199,51 @@
                     /^(s\/|s\/\.|s)$/i.test(String(option.dataset.symbol || '').trim())
                     || /\bsol(es)?\b|\bpen\b/i.test(option.textContent || '')
                 );
+            }
+
+            async function syncActiveTipoCambioForSol(select, input) {
+                if (!select || !input) return;
+
+                const selectedOption = select.selectedOptions[0];
+                const automaticRate = input.dataset.activeTipoCambio;
+                if (!isSolCurrencyOption(selectedOption)) {
+                    if (automaticRate && input.value === automaticRate) {
+                        input.value = '';
+                        input.dispatchEvent(new Event('input', { bubbles: true }));
+                    }
+                    delete input.dataset.activeTipoCambio;
+                    return;
+                }
+
+                if (input.value.trim() !== '' && input.value !== automaticRate) return;
+                const valueBeforeRequest = input.value;
+
+                try {
+                    const response = await fetch(activeTipoCambioUrl, {
+                        headers: { Accept: 'application/json' }
+                    });
+                    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+                    const payload = await response.json();
+                    if (select.selectedOptions[0] !== selectedOption || input.value !== valueBeforeRequest) return;
+                    if (!payload.tipo_cambio) {
+                        if (automaticRate && input.value === automaticRate) {
+                            input.value = '';
+                            delete input.dataset.activeTipoCambio;
+                            input.dispatchEvent(new Event('input', { bubbles: true }));
+                        }
+                        showCxcNotice('error', 'No hay un tipo de cambio activo para hoy. Puedes ingresarlo manualmente.');
+                        return;
+                    }
+
+                    const rate = String(payload.tipo_cambio);
+                    input.value = rate;
+                    input.dataset.activeTipoCambio = rate;
+                    input.dispatchEvent(new Event('input', { bubbles: true }));
+                } catch (error) {
+                    console.error('No se pudo consultar el tipo de cambio activo:', error);
+                    showCxcNotice('error', 'No se pudo cargar el tipo de cambio de hoy. Puedes ingresarlo manualmente.');
+                }
             }
 
             function convertPaymentAmountToDebtCurrency(amount, exchangeRate, debtCurrencyId, paymentCurrencyId, select) {
@@ -4658,6 +4744,7 @@
             });
             paymentCurrencySelect?.addEventListener('change', function () {
                 syncPaymentCurrencyHidden();
+                syncActiveTipoCambioForSol(paymentCurrencySelect, paymentExchangeRateInput);
                 updateConvertedPaymentAmount();
             });
             paymentExchangeRateInput?.addEventListener('input', updateConvertedPaymentAmount);
@@ -4847,7 +4934,7 @@
                 if (titleDisplay) {
                     titleDisplay.textContent = `Cargar comprobante de ${withholdingType}`;
                 }
-                if (dateLabel) dateLabel.textContent = `Fecha de pago de ${withholdingType}`;
+                if (dateLabel) dateLabel.textContent = `Fecha de pago ${withholdingType}`;
                 if (amountLabel) amountLabel.textContent = `Monto ${withholdingType}`;
                 if (uploadTitle) uploadTitle.textContent = `Cargar el archivo de ${withholdingType}`;
                 quotationWithholdingProofInput.value = '';
@@ -4901,10 +4988,10 @@
                     descriptionInput.value = '';
                     descriptionInput.placeholder = `Describe sobre el depósito de ${withholdingType}...`;
                 }
-                if (amountDisplay) amountDisplay.textContent = formatMoney(calculateDeduction(grossAmount, isRetention), symbol);
+                if (amountDisplay) amountDisplay.textContent = formatMoney(currentServiceDeductionAmount(grossAmount, isRetention), symbol);
                 if (typeDisplay) typeDisplay.textContent = `Comprobante de ${withholdingType}`;
                 if (titleDisplay) titleDisplay.textContent = `Cargar comprobante de ${withholdingType}`;
-                if (dateLabel) dateLabel.textContent = `Fecha de pago de ${withholdingType}`;
+                if (dateLabel) dateLabel.textContent = `Fecha de pago ${withholdingType}`;
                 if (amountLabel) amountLabel.textContent = `Monto ${withholdingType}`;
                 if (uploadTitle) uploadTitle.textContent = `Cargar el archivo de ${withholdingType}`;
                 quotationWithholdingProofInput.value = '';
@@ -4950,10 +5037,10 @@
                     descriptionInput.value = '';
                     descriptionInput.placeholder = `Describe sobre el depósito de ${withholdingType}...`;
                 }
-                if (amountDisplay) amountDisplay.textContent = formatMoney(calculateDeduction(grossAmount, isRetention), symbol);
+                if (amountDisplay) amountDisplay.textContent = formatMoney(currentServiceDeductionAmount(grossAmount, isRetention), symbol);
                 if (typeDisplay) typeDisplay.textContent = `Comprobante de ${withholdingType}`;
                 if (titleDisplay) titleDisplay.textContent = `Cargar comprobante de ${withholdingType}`;
-                if (dateLabel) dateLabel.textContent = `Fecha de pago de ${withholdingType}`;
+                if (dateLabel) dateLabel.textContent = `Fecha de pago ${withholdingType}`;
                 if (amountLabel) amountLabel.textContent = `Monto ${withholdingType}`;
                 if (uploadTitle) uploadTitle.textContent = `Cargar el archivo de ${withholdingType}`;
                 quotationWithholdingProofInput.value = '';
@@ -5169,16 +5256,30 @@
                     return total + Number(cxc?.montoActual || 0);
                 }, 0);
                 const gross = currentVencidosState.baseAmount + selectedAmount;
-                if (!usesOtherPaymentCurrency && gross >= 700 && !paymentDecision?.value) {
+                if (
+                    isDollarServiceDetraction()
+                    && (
+                        !currentVencidosState.activeTipoCambioLoaded
+                        || !(Number(currentVencidosState.activeTipoCambio) > 0)
+                    )
+                ) {
+                    showServiceMessage('Se requiere un tipo de cambio activo de hoy para validar el umbral de detracción. Actualízalo e intenta nuevamente.');
+                    return;
+                }
+                const serviceDeduction = currentServiceDeductionAmount(
+                    gross,
+                    currentVencidosState.esRetencion
+                );
+                if (!usesOtherPaymentCurrency && serviceDeduction > 0 && !paymentDecision?.value) {
                     const paymentTotal = Number(paymentAmount?.value || 0);
                     const isTotal = document.querySelector('#service-payment-modal input[name="modo_pago"][value="total"]')?.checked;
                     const selectedNotesAmount = selectedCreditNotesAmount('payment');
                     const bankCreditAmount = selectedBankCreditAmount('payment', currentVencidosState.saldoFavorDisponible);
                     const creditApplied = Math.min(
-                        calculateNetPayable(gross, currentVencidosState.esRetencion),
+                        Math.max(0, gross - serviceDeduction),
                         selectedNotesAmount + bankCreditAmount
                     );
-                    const cashDue = Math.max(calculateNetPayable(gross, currentVencidosState.esRetencion) - creditApplied, 0);
+                    const cashDue = Math.max(gross - serviceDeduction - creditApplied, 0);
                     const grossDue = Math.max(gross - creditApplied, 0);
                     const cashEntered = paymentTotal;
                     if (isTotal && cashEntered + 0.01 < cashDue) {
@@ -5188,6 +5289,7 @@
                     if (isTotal || cashEntered + 0.01 >= cashDue) {
                         showWithholdingWarning(gross, currentVencidosState.esRetencion, paymentDecision, {
                             getEnteredAmount: () => isTotal ? paymentTotal : Number(paymentAmount?.value || 0),
+                            getDeductionAmount: () => serviceDeduction,
                             getNetAmount: () => cashDue,
                             getGrossAmount: () => grossDue,
                             submit: () => servicePaymentForm.requestSubmit(),
@@ -5749,6 +5851,8 @@
                 targetModal: 'pay',
                 selectedIds: [],
                 esRetencion: false,
+                activeTipoCambio: null,
+                activeTipoCambioLoaded: false,
                 saldoFavorDisponible: 0,
                 saldoFavorCargado: false,
                 errorSaldoFavor: false,
@@ -5800,6 +5904,8 @@
                 currentVencidosState.clientId = '';
                 currentVencidosState.serviceIds = [];
                 currentVencidosState.selectedIds = [];
+                currentVencidosState.activeTipoCambio = null;
+                currentVencidosState.activeTipoCambioLoaded = false;
                 currentVencidosState.saldoFavorDisponible = 0;
                 currentVencidosState.saldoFavorCargado = false;
                 currentVencidosState.errorSaldoFavor = false;
@@ -6028,7 +6134,9 @@
                 const noteAmount = selectedCreditNotesAmount(prefix);
                 const afterDeduction = prefix === 'gestion'
                     ? Math.max(0, gestionOriginalBalance - gestionDeductionAmount - noteAmount)
-                    : calculateNetPayable(gross, currentVencidosState.esRetencion);
+                    : currentVencidosState.targetModal === 'pay'
+                        ? Math.max(0, gross - currentServiceDeductionAmount(gross, currentVencidosState.esRetencion))
+                        : calculateNetPayable(gross, currentVencidosState.esRetencion);
                 const existingBankCredit = selectedBankCreditAmount(prefix, available);
                 const maxAmount = Math.min(
                     available,
@@ -6172,18 +6280,87 @@
                 }
             }
 
-            function calculateNetPayable(grossTotal, isRetencion, allowRetentionBelowThreshold = false) {
+            function calculateNetPayable(
+                grossTotal,
+                isRetencion,
+                allowRetentionBelowThreshold = false,
+                allowUsdDetractionBelowThreshold = false,
+                preserveDeductionDecimals = false,
+                useGrossThreshold = true
+            ) {
                 grossTotal = Number(grossTotal) || 0;
-                return Math.round((grossTotal - calculateDeduction(grossTotal, isRetencion, allowRetentionBelowThreshold) + Number.EPSILON) * 100) / 100;
+                return Math.round((grossTotal - calculateDeduction(
+                    grossTotal,
+                    isRetencion,
+                    allowRetentionBelowThreshold,
+                    allowUsdDetractionBelowThreshold,
+                    preserveDeductionDecimals,
+                    useGrossThreshold
+                ) + Number.EPSILON) * 100) / 100;
             }
 
-            function calculateDeduction(grossTotal, isRetencion, allowRetentionBelowThreshold = false) {
+            function calculateDeduction(
+                grossTotal,
+                isRetencion,
+                allowRetentionBelowThreshold = false,
+                allowUsdDetractionBelowThreshold = false,
+                preserveDeductionDecimals = false,
+                useGrossThreshold = true
+            ) {
                 grossTotal = Number(grossTotal) || 0;
-                if (grossTotal < 700 && !(isRetencion && allowRetentionBelowThreshold)) return 0;
+                if (
+                    !allowUsdDetractionBelowThreshold
+                    && !allowRetentionBelowThreshold
+                    && (!useGrossThreshold || grossTotal < 700)
+                ) return 0;
                 const deduction = grossTotal * (isRetencion ? 0.03 : 0.12);
-                return isRetencion && allowRetentionBelowThreshold
+                return preserveDeductionDecimals || (isRetencion && allowRetentionBelowThreshold)
                     ? Math.round((deduction + Number.EPSILON) * 100) / 100
                     : Math.round(deduction + Number.EPSILON);
+            }
+
+            function isDollarCurrencyId(currencyId) {
+                const option = getCurrencyOption(currencyId);
+                return (
+                    (Boolean(option) && (
+                        String(option.dataset.symbol || '').trim() === '$'
+                        || /\bdolar(es)?\b|\bdollar(s)?\b|\busd\b/i.test(option.textContent || '')
+                    ))
+                    || normalizeCurrencySymbol(currentVencidosState.currencySymbol, currencyId) === '$'
+                );
+            }
+
+            function usdServiceDetractionEligible(grossAmount, isRetention) {
+                if (
+                    !['pay', 'factura'].includes(currentVencidosState.targetModal)
+                    || isRetention
+                    || !isDollarCurrencyId(currentVencidosState.monedaId)
+                ) return false;
+
+                const rate = Number(currentVencidosState.activeTipoCambio || 0);
+                return rate > 0 && Math.round((Number(grossAmount) || 0) * rate * 100) / 100 >= 700;
+            }
+
+            function currentServiceDeductionAmount(grossAmount, isRetention) {
+                const isUsdService = ['pay', 'factura'].includes(currentVencidosState.targetModal)
+                    && !isRetention
+                    && isDollarCurrencyId(currentVencidosState.monedaId);
+                const eligibleUsdDetraction = usdServiceDetractionEligible(grossAmount, isRetention);
+
+                return calculateDeduction(
+                    grossAmount,
+                    isRetention,
+                    false,
+                    eligibleUsdDetraction,
+                    eligibleUsdDetraction,
+                    !isUsdService
+                );
+            }
+
+            function isDollarServiceDetraction() {
+                return ['pay', 'factura'].includes(currentVencidosState.targetModal)
+                    && !currentVencidosState.esRetencion
+                    && isDollarCurrencyId(currentVencidosState.monedaId);
             }
 
             function clientHasRetention(clientId) {
@@ -6293,10 +6470,26 @@
                 const isOtherCurrency = isFacturaTarget
                     ? document.querySelector('input[name="factura_payment_currency_mode"]:checked')?.value === 'other'
                     : document.querySelector('input[name="payment_currency_mode"]:checked')?.value === 'other';
-                const deductionAmount = isOtherCurrency ? 0 : calculateDeduction(grossTotal, isRetencion);
+                const isUsdService = isDollarServiceDetraction();
+                const eligibleUsdDetraction = usdServiceDetractionEligible(grossTotal, isRetencion);
+                const deductionAmount = isOtherCurrency ? 0 : calculateDeduction(
+                    grossTotal,
+                    isRetencion,
+                    false,
+                    eligibleUsdDetraction,
+                    eligibleUsdDetraction,
+                    !isUsdService
+                );
                 const afterDeduction = isOtherCurrency
                     ? grossTotal
-                    : calculateNetPayable(grossTotal, isRetencion);
+                    : calculateNetPayable(
+                        grossTotal,
+                        isRetencion,
+                        false,
+                        eligibleUsdDetraction,
+                        eligibleUsdDetraction,
+                        !isUsdService
+                    );
                 const symbol = currentVencidosState.currencySymbol || 'S/';
                 const useCreditCheckbox = document.getElementById(currentVencidosState.targetModal === 'pay' ? 'payment-use-credit' : 'factura-use-credit');
                 const prefix = currentVencidosState.targetModal === 'pay' ? 'payment' : 'factura';
@@ -6715,6 +6908,8 @@
                     targetModal: targetModal,
                     selectedIds: [],
                     esRetencion: clientHasRetention(clientId),
+                    activeTipoCambio: null,
+                    activeTipoCambioLoaded: false,
                     saldoFavorDisponible: 0,
                     saldoFavorCargado: false,
                     errorSaldoFavor: false,
@@ -7329,6 +7524,35 @@
 
                 if (clientId) {
                     checkAndRenderVencidosButton(clientId, cxcId, amount, resolvedCurrencySymbol, 'factura', serviceIds, clientName, monedaId || resolveSelectedCurrencyId());
+                    if (isDollarServiceDetraction()) {
+                        const requestToken = ++paymentDetailsRequestToken;
+                        const activeCurrencyId = String(currentVencidosState.monedaId || '');
+                        currentVencidosState.activeTipoCambioLoaded = false;
+                        loadActiveTipoCambio()
+                            .then((rate) => {
+                                if (
+                                    requestToken !== paymentDetailsRequestToken
+                                    || currentVencidosState.targetModal !== 'factura'
+                                    || String(currentVencidosState.monedaId || '') !== activeCurrencyId
+                                ) return;
+
+                                currentVencidosState.activeTipoCambio = Number.isFinite(rate) && rate > 0
+                                    ? rate
+                                    : null;
+                                currentVencidosState.activeTipoCambioLoaded = true;
+                                if (currentVencidosState.activeTipoCambio === null) {
+                                    showServiceMessage('No hay un tipo de cambio activo para hoy. No se puede validar el umbral de detracción en soles.');
+                                }
+                                applyDeductionLogic();
+                            })
+                            .catch((error) => {
+                                if (requestToken !== paymentDetailsRequestToken) return;
+                                currentVencidosState.activeTipoCambio = null;
+                                currentVencidosState.activeTipoCambioLoaded = true;
+                                console.error('No se pudo consultar el tipo de cambio activo para evaluar la detracción:', error);
+                                showServiceMessage('No se pudo consultar el tipo de cambio activo de hoy. No se puede registrar este cobro en dólares hasta validar el umbral de detracción.');
+                            });
+                    }
                 } else {
                     resetVencidosState();
                 }
@@ -7565,7 +7789,13 @@
             }
             document.getElementById('factura-payment-exchange-rate')?.addEventListener('input', calcFacturaCurrencyConversion);
             document.getElementById('factura-payment-converted-amount')?.addEventListener('input', calcFacturaCurrencyConversion);
-            document.getElementById('factura-payment-currency')?.addEventListener('change', calcFacturaCurrencyConversion);
+            document.getElementById('factura-payment-currency')?.addEventListener('change', function () {
+                syncActiveTipoCambioForSol(
+                    document.getElementById('factura-payment-currency'),
+                    document.getElementById('factura-payment-exchange-rate')
+                );
+                calcFacturaCurrencyConversion();
+            });
 
             function handleFacturaFile(file) {
                 if (!file || !facturaFileInput) return;
@@ -7725,7 +7955,23 @@
                             || 0
                         );
                         const facturaDecision = document.getElementById('factura-withholding-decision');
-                        if (!usesOtherPaymentCurrency && invoiceAmount >= 700 && !facturaDecision?.value) {
+                        if (
+                            !usesOtherPaymentCurrency
+                            && isDollarServiceDetraction()
+                            && (
+                                !currentVencidosState.activeTipoCambioLoaded
+                                || !(Number(currentVencidosState.activeTipoCambio) > 0)
+                            )
+                        ) {
+                            event.preventDefault();
+                            showFacturaSubmitError('Se requiere un tipo de cambio activo de hoy para validar el umbral de detracción. Actualízalo e intenta nuevamente.');
+                            return;
+                        }
+
+                        const invoiceDeduction = usesOtherPaymentCurrency
+                            ? 0
+                            : currentServiceDeductionAmount(invoiceAmount, currentVencidosState.esRetencion);
+                        if (invoiceDeduction > 0 && !facturaDecision?.value) {
                             event.preventDefault();
                             const totalMode = document.querySelector('input[name="factura_modo_pago"][value="total"]')?.checked;
                             const partialAmountInput = document.getElementById('factura-partial-payment-amount');
@@ -7736,12 +7982,13 @@
                             const cashEntered = totalMode && hasConfiguredAmount ? configuredAmount : partialAmount;
                             const selectedNotesAmount = selectedCreditNotesAmount('factura');
                             const bankCreditAmount = selectedBankCreditAmount('factura', currentVencidosState.saldoFavorDisponible);
+                            const netBeforeCredits = Math.max(invoiceAmount - invoiceDeduction, 0);
                             const creditApplied = Math.min(
-                                calculateNetPayable(invoiceAmount, currentVencidosState.esRetencion),
+                                netBeforeCredits,
                                 selectedNotesAmount + bankCreditAmount
                             );
                             const netAmount = Math.max(
-                                calculateNetPayable(invoiceAmount, currentVencidosState.esRetencion) - creditApplied,
+                                netBeforeCredits - creditApplied,
                                 0
                             );
                             const grossDue = Math.max(invoiceAmount - creditApplied, 0);
@@ -7760,6 +8007,7 @@
                                     facturaDecision,
                                     {
                                         getEnteredAmount: () => cashEntered,
+                                        getDeductionAmount: () => invoiceDeduction,
                                         getNetAmount: () => netAmount,
                                         getGrossAmount: () => grossDue,
                                         submit: () => serviceFacturaForm.requestSubmit(),
@@ -8859,7 +9107,7 @@
                 }
                 if (paymentDateLabel) {
                     paymentDateLabel.textContent = isPending
-                        ? `Fecha de pago de ${deductionLabel}`
+                        ? `Fecha de pago ${deductionLabel}`  
                         : 'Fecha de Pago';
                 }
                 if (paymentOriginalLabel) {
@@ -9066,6 +9314,33 @@
 
                 if (!isViewOnly && !isPendingWithholding && clientId) {
                     checkAndRenderVencidosButton(clientId, cxcId, amount, resolvedCurrencySymbol, 'pay', serviceIds, clientName, resolvedMonedaId);
+                    if (isDollarServiceDetraction()) {
+                        currentVencidosState.activeTipoCambioLoaded = false;
+                        loadActiveTipoCambio()
+                            .then((rate) => {
+                                if (
+                                    requestToken !== paymentDetailsRequestToken
+                                    || currentVencidosState.targetModal !== 'pay'
+                                    || String(currentVencidosState.monedaId) !== String(resolvedMonedaId)
+                                ) return;
+
+                                currentVencidosState.activeTipoCambio = Number.isFinite(rate) && rate > 0
+                                    ? rate
+                                    : null;
+                                currentVencidosState.activeTipoCambioLoaded = true;
+                                if (currentVencidosState.activeTipoCambio === null) {
+                                    showServiceMessage('No hay un tipo de cambio activo para hoy. No se puede validar el umbral de detracción en soles.');
+                                }
+                                applyDeductionLogic();
+                            })
+                            .catch((error) => {
+                                if (requestToken !== paymentDetailsRequestToken) return;
+                                currentVencidosState.activeTipoCambio = null;
+                                currentVencidosState.activeTipoCambioLoaded = true;
+                                console.error('No se pudo consultar el tipo de cambio activo para evaluar la detracción:', error);
+                                showServiceMessage('No se pudo consultar el tipo de cambio activo de hoy. No se puede registrar este cobro en dólares hasta validar el umbral de detracción.');
+                            });
+                    }
                 } else {
                     resetVencidosState();
                 }
@@ -9506,6 +9781,7 @@
             const receiptWithholdingLabel = document.getElementById('quotation-receipt-withholding-label');
             const receiptWithholdingDate = document.getElementById('quotation-receipt-withholding-date');
             const receiptWithholdingAmount = document.getElementById('quotation-receipt-withholding-amount');
+            const receiptWithholdingComment = document.getElementById('quotation-receipt-withholding-comment');
             const receiptWithholdingAmountLabel = document.getElementById('quotation-receipt-withholding-amount-label');
             const receiptWithholdingTitle = document.getElementById('quotation-receipt-withholding-title');
             const quotationReceiptEditButton = document.getElementById('quotation-receipt-edit-payment');
@@ -9802,13 +10078,16 @@
                     }
                     if (receiptWithholdingLabel) {
                         const withholdingName = withholdingType.charAt(0).toUpperCase() + withholdingType.slice(1);
-                        receiptWithholdingLabel.textContent = `Fecha de pago de ${withholdingName}`;
+                        receiptWithholdingLabel.textContent = `Fecha de pago ${withholdingName}`;
                     }
                     if (receiptWithholdingDate) {
                         receiptWithholdingDate.value = receiptsButton.dataset.withholdingDate || emptyValue;
                     }
                     if (receiptWithholdingAmount) {
                         receiptWithholdingAmount.value = receiptsButton.dataset.withholdingAmount || emptyValue;
+                    }
+                    if (receiptWithholdingComment) {
+                        receiptWithholdingComment.value = receiptsButton.dataset.withholdingComment || emptyValue;
                     }
                     if (receiptWithholdingAmountLabel) {
                         const withholdingName = withholdingType.charAt(0).toUpperCase() + withholdingType.slice(1);
@@ -10589,14 +10868,25 @@
             });
             gestionOtherCurrency?.addEventListener('change', function () {
                 syncGestionCurrencyOptions();
+                syncActiveTipoCambioForSol(gestionOtherCurrency, gestionExchangeRate);
                 syncGestionConvertedAmount();
             });
             document.getElementById('erp-gestion-date')?.addEventListener('change', renderGestionInstallments);
 
             const setGestionWithholdingCompletionMode = function (enabled) {
                 gestionCompleteWithholding = enabled;
+                const isRetentionCompletion = enabled && gestionWithholdingType === 'retención';
                 const hiddenField = document.getElementById('erp-gestion-complete-withholding');
                 if (hiddenField) hiddenField.value = enabled ? '1' : '0';
+                const solesToggle = document.getElementById('erp-gestion-soles-toggle');
+                const solesPanel = document.getElementById('erp-gestion-soles-panel');
+                const solesExchangeRate = document.getElementById('erp-gestion-soles-exchange-rate');
+                const solesAmount = document.getElementById('erp-gestion-soles-amount');
+                solesToggle?.classList.toggle('hidden', !isRetentionCompletion);
+                solesPanel?.classList.add('hidden');
+                solesToggle?.setAttribute('aria-expanded', 'false');
+                if (solesExchangeRate) solesExchangeRate.value = '';
+                if (solesAmount) solesAmount.value = '';
                 const hiddenIds = [
                     'erp-gestion-format-field',
                     'erp-gestion-bank-field',
@@ -10639,6 +10929,10 @@
                         field.disabled = false;
                         return;
                     }
+                    if (field.id === 'erp-gestion-soles-exchange-rate') {
+                        field.disabled = !isRetentionCompletion;
+                        return;
+                    }
                     if (field === gestionCreditNoteInput) {
                         field.disabled = enabled || !field.value;
                         return;
@@ -10649,7 +10943,7 @@
                 const paymentDateLabel = document.querySelector('label[for="erp-gestion-date"]');
                 if (paymentDateLabel) {
                     paymentDateLabel.textContent = enabled
-                        ? `Fecha de pago de ${gestionWithholdingType}`
+                        ? `Fecha de pago ${gestionWithholdingType}`
                         : 'Fecha de pago';
                 }
                 const fileLabel = document.getElementById('erp-gestion-file-label');
@@ -10676,6 +10970,32 @@
                         : 'Registrar pago de cotización';
                 }
             };
+
+            const gestionSolesToggle = document.getElementById('erp-gestion-soles-toggle');
+            const gestionSolesPanel = document.getElementById('erp-gestion-soles-panel');
+            const gestionSolesExchangeRate = document.getElementById('erp-gestion-soles-exchange-rate');
+            const gestionSolesAmount = document.getElementById('erp-gestion-soles-amount');
+            const gestionCompletionAmount = document.getElementById('erp-gestion-completion-amount');
+            const updateGestionSolesAmount = function () {
+                if (!gestionSolesAmount) return;
+                const exchangeRate = Number(String(gestionSolesExchangeRate?.value || '').trim().replace(',', '.'));
+                const retentionAmount = Number(gestionCompletionAmount?.value || 0);
+                gestionSolesAmount.value = Number.isFinite(exchangeRate) && exchangeRate > 0
+                    ? (retentionAmount * exchangeRate).toFixed(2)
+                    : '';
+            };
+
+            gestionSolesToggle?.addEventListener('click', function () {
+                const isExpanded = gestionSolesToggle.getAttribute('aria-expanded') === 'true';
+                gestionSolesToggle.setAttribute('aria-expanded', String(!isExpanded));
+                gestionSolesPanel?.classList.toggle('hidden', isExpanded);
+                if (!isExpanded) {
+                    updateGestionSolesAmount();
+                    gestionSolesExchangeRate?.focus();
+                }
+            });
+            gestionSolesExchangeRate?.addEventListener('input', updateGestionSolesAmount);
+            gestionCompletionAmount?.addEventListener('input', updateGestionSolesAmount);
 
             const openGestionModal = function (number, approveUrl, clientName, clientId, amountDisplay, paymentFormat, paymentId, currencyId, balance, reference, cxcState, creditTotal, paidInstallments, currencySymbol, nextInstallmentNumber, nextInstallmentPaymentId, nextInstallmentAmount, nextInstallmentDate, serviceType, completeWithholding, cxcId) {
                 if (!gestionModal) {
@@ -10764,7 +11084,7 @@
                 const normalizedServiceType = String(serviceType || '').trim().toUpperCase();
                 gestionIsEquipmentQuotation = normalizedServiceType === 'EQUIPAMIENTO';
                 const normalizedCxcState = String(cxcState || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-                const existingRetentionPending = /retención/i.test(String(cxcState || ''));
+                const existingRetentionPending = normalizedCxcState.includes('retencion');
                 gestionWithholdingType = /autodetraccion|autodetraer/.test(normalizedCxcState)
                     ? 'autodetracción'
                     : existingRetentionPending
@@ -10878,6 +11198,7 @@
                         : '';
                 }
                 setGestionWithholdingCompletionMode(Boolean(completeWithholding));
+                updateGestionSolesAmount();
                 if (!completeWithholding) {
                     renderGestionInstallments();
                 }
@@ -12581,7 +12902,7 @@
                         Ver recibo de pago
                     </button>
                     <p id="quotation-payment-receipt-missing"
-                        class="hidden rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-center text-sm font-semibold text-slate-500">
+                        class="hidden rounded-lg border border-slate-300 bg-white px-4 py-3 text-center text-sm font-semibold text-danger">
                     </p>
                     <div id="quotation-receipt-edit-fields" class="hidden rounded-lg border border-slate-200 bg-slate-50 p-3">
                         <div class="mb-2 flex items-center justify-between gap-2">
@@ -12621,6 +12942,11 @@
                             <label class="flex flex-col gap-1 text-sm font-semibold text-slate-700">
                                 <span id="quotation-receipt-withholding-amount-label">Monto de detracción</span>
                                 <input id="quotation-receipt-withholding-amount" type="text" readonly
+                                    class="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-normal text-slate-700">
+                            </label>
+                            <label class="col-span-2 flex flex-col gap-1 text-sm font-semibold text-slate-700">
+                                Comentario
+                                <input id="quotation-receipt-withholding-comment" type="text" readonly
                                     class="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-normal text-slate-700">
                             </label>
                         </div>
@@ -12846,12 +13172,46 @@
                         <div id="erp-gestion-completion-amount-field" class="hidden">
                             <label id="erp-gestion-completion-amount-label" for="erp-gestion-completion-amount"
                                 class="block text-xs font-semibold text-slate-700 mb-1">Monto detracción</label>
-                            <div class="flex items-center overflow-hidden rounded-lg border border-slate-300 bg-slate-50">
-                                <span id="erp-gestion-completion-amount-currency"
-                                    class="px-2 text-sm font-semibold text-slate-600" aria-hidden="true"></span>
-                                <input id="erp-gestion-completion-amount" type="text" readonly
-                                    class="min-w-0 w-full border-0 bg-transparent p-2 text-sm font-bold text-slate-900 focus:ring-0"
-                                    value="0.00">
+                            <div class="flex items-center gap-2">
+                                <div class="flex min-w-0 flex-1 items-center overflow-hidden rounded-lg border border-slate-300 bg-slate-50">
+                                    <span id="erp-gestion-completion-amount-currency"
+                                        class="px-2 text-sm font-semibold text-slate-600" aria-hidden="true"></span>
+                                    <input id="erp-gestion-completion-amount" type="text" readonly
+                                        class="min-w-0 w-full border-0 bg-transparent p-2 text-sm font-bold text-slate-900 focus:ring-0"
+                                        value="0.00">
+                                </div>
+                                <button type="button" id="erp-gestion-soles-toggle"
+                                    class="hidden shrink-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                    aria-expanded="false" aria-controls="erp-gestion-soles-panel">
+                                    En Soles
+                                </button>
+                            </div>
+                        </div>
+                        <div id="erp-gestion-soles-panel"
+                            class="hidden mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5"
+                            style="grid-column: 1 / -1;">
+                            <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                                <label class="min-w-0 text-xs font-semibold text-slate-700">
+                                    Tipo de moneda
+                                    <input type="text" value="Sol (S/)" readonly
+                                        class="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-sm font-bold text-slate-700">
+                                </label>
+                                <label for="erp-gestion-soles-exchange-rate"
+                                    class="min-w-0 text-xs font-semibold text-slate-700">
+                                    Tipo de cambio (S/ por $)
+                                    <input id="erp-gestion-soles-exchange-rate" type="text"
+                                        inputmode="decimal" placeholder="Ej. 3.45"
+                                        class="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-sm font-bold text-slate-800">
+                                </label>
+                                <label for="erp-gestion-soles-amount"
+                                    class="min-w-0 text-xs font-semibold text-slate-700">
+                                    Monto cancelado
+                                    <span class="mt-1 flex items-center overflow-hidden rounded-lg border border-slate-300 bg-white">
+                                        <span class="px-2 text-sm font-semibold text-slate-600" aria-hidden="true">S/</span>
+                                        <input id="erp-gestion-soles-amount" type="text" readonly
+                                            class="min-w-0 w-full border-0 bg-transparent p-2 text-sm font-bold text-slate-900 focus:ring-0">
+                                    </span>
+                                </label>
                             </div>
                         </div>
                     </div>

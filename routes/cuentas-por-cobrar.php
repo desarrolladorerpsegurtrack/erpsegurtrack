@@ -6,6 +6,8 @@ use Illuminate\Support\Facades\Route;
 
 Route::middleware('erp.module:cuentasporcobrar')->group(function () {
     Route::get('/modulos/cuentas-por-cobrar', [CuentasPorCobrarController::class, 'index'])->name('modules.cuentasporcobrar');
+    Route::get('/modulos/cuentas-por-cobrar/tipo-cambio-activo', [CuentasPorCobrarController::class, 'activeTipoCambio'])
+        ->name('modules.cuentasporcobrar.tipo-cambio-activo');
     Route::get('/modulos/cuentas-por-cobrar/export/{format}', [CuentasPorCobrarController::class, 'export'])
         ->middleware('erp.action:cuentasporcobrar,exportar')
         ->name('modules.cuentasporcobrar.export')->where('format', 'pdf|xlsx');

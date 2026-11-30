@@ -175,9 +175,9 @@ class TicketVehicleCreationValidationTest extends TestCase
         $method = new \ReflectionMethod(TicketsController::class, 'validateVista3Assignments');
         $result = $method->invoke($controller, [
             'equipamiento' => [
-                (object) ['iddetalleCotizacion' => 100, 'availableImeis' => ['IMEI-1']],
-                (object) ['iddetalleCotizacion' => 101, 'availableImeis' => ['IMEI-2']],
-                (object) ['iddetalleCotizacion' => 102, 'availableImeis' => ['IMEI-3']],
+                (object) ['iddetalleCotizacion' => 100, 'almacen_idalmacen' => 500, 'availableImeis' => ['IMEI-1']],
+                (object) ['iddetalleCotizacion' => 101, 'almacen_idalmacen' => 501, 'availableImeis' => ['IMEI-2']],
+                (object) ['iddetalleCotizacion' => 102, 'almacen_idalmacen' => 502, 'availableImeis' => ['IMEI-3']],
             ],
             'vehiculosExistentes' => [(object) ['placa' => 'PLATE-1']],
             'numerosTelefonicos' => [(object) ['numeroTelefonico' => '5551000']],
@@ -185,7 +185,7 @@ class TicketVehicleCreationValidationTest extends TestCase
             100 => ['IMEI-1'],
             101 => ['IMEI-1'],
         ], [
-            100 => ['PLATE-1'],
+            100 => ['PLATE-1', 'plate-1'],
             101 => ['plate-1'],
         ], [
             100 => ['5551000'],
@@ -199,6 +199,44 @@ class TicketVehicleCreationValidationTest extends TestCase
         $this->assertStringContainsString('misma placa', $messages);
         $this->assertStringContainsString('mismo número telefónico', $messages);
         $this->assertStringContainsString('estado Disponible', $messages);
+    }
+
+    public function test_same_plate_can_be_assigned_to_different_products(): void
+    {
+        $controller = app(TicketsController::class);
+        $method = new \ReflectionMethod(TicketsController::class, 'validateVista3Assignments');
+        $result = $method->invoke($controller, [
+            'equipamiento' => [
+                (object) ['iddetalleCotizacion' => 100, 'almacen_idalmacen' => 500, 'availableImeis' => []],
+                (object) ['iddetalleCotizacion' => 101, 'almacen_idalmacen' => 501, 'availableImeis' => []],
+            ],
+            'vehiculosExistentes' => [(object) ['placa' => 'PLATE-1']],
+            'numerosTelefonicos' => [],
+        ], [], [
+            100 => ['PLATE-1'],
+            101 => ['plate-1'],
+        ], []);
+
+        $this->assertStringNotContainsString('misma placa', implode(' ', $result['messages']));
+    }
+
+    public function test_same_product_cannot_reuse_plate_across_quote_lines(): void
+    {
+        $controller = app(TicketsController::class);
+        $method = new \ReflectionMethod(TicketsController::class, 'validateVista3Assignments');
+        $result = $method->invoke($controller, [
+            'equipamiento' => [
+                (object) ['iddetalleCotizacion' => 100, 'almacen_idalmacen' => 500, 'availableImeis' => []],
+                (object) ['iddetalleCotizacion' => 101, 'almacen_idalmacen' => 500, 'availableImeis' => []],
+            ],
+            'vehiculosExistentes' => [(object) ['placa' => 'PLATE-1']],
+            'numerosTelefonicos' => [],
+        ], [], [
+            100 => ['PLATE-1'],
+            101 => ['PLATE-1'],
+        ], []);
+
+        $this->assertStringContainsString('misma placa', implode(' ', $result['messages']));
     }
 
     public function test_component_imei_validation_rejects_unavailable_duplicate_and_missing_values(): void
@@ -300,6 +338,56 @@ class TicketVehicleCreationValidationTest extends TestCase
         $this->assertSame(['Equipo GPS'], $vistaTresResult['missingImeis']);
         $this->assertSame(['Equipo GPS'], $vistaTresResult['missingPlacas']);
         $this->assertSame(['Equipo GPS'], $vistaTresResult['missingNumeros']);
+    }
+
+    public function test_vista_one_does_not_block_on_stale_imei_assignments_from_later_views(): void
+    {
+        $controller = app(TicketsController::class);
+        $inputsMethod = new \ReflectionMethod(TicketsController::class, 'assignmentValuesForValidation');
+        $validationMethod = new \ReflectionMethod(TicketsController::class, 'validateVista3Assignments');
+        $request = Request::create('/', 'POST', [
+            'imeis' => [100 => ['STALE-IMEI']],
+            'component_imeis' => [200 => [1 => 'STALE-COMPONENT-IMEI']],
+            'placas' => [100 => ['PLATE-1']],
+            'numeros' => [100 => ['5551000']],
+        ]);
+        $inputs = $inputsMethod->invoke($controller, 1, $request, [
+            'imeis' => [100 => ['STALE-IMEI']],
+            'component_imeis' => [200 => [1 => 'STALE-COMPONENT-IMEI']],
+            'placas' => [100 => ['PLATE-OLD']],
+            'numeros' => [100 => ['5550000']],
+        ]);
+
+        $result = $validationMethod->invoke($controller, [
+            'equipamiento' => [
+                (object) [
+                    'iddetalleCotizacion' => 100,
+                    'almacen_idalmacen' => 500,
+                    'cantidad' => 1,
+                    'availableImeis' => [],
+                ],
+            ],
+            'componentAssignments' => [
+                'sensors' => [
+                    [
+                        'detailId' => '200',
+                        'unitIndex' => 1,
+                        'category' => 'sensor',
+                        'producto' => 'Sensor',
+                        'availableImeis' => ['VALID-COMPONENT-IMEI'],
+                    ],
+                ],
+                'accessories' => [],
+            ],
+            'vehiculosExistentes' => [(object) ['placa' => 'PLATE-1']],
+            'numerosTelefonicos' => [(object) ['numeroTelefonico' => '5551000']],
+        ], $inputs['imeis'], $inputs['placas'], $inputs['numeros'], false, false, $inputs['component_imeis']);
+
+        $this->assertSame([], $result['messages']);
+        $this->assertSame([], $inputs['imeis']);
+        $this->assertSame([], $inputs['component_imeis']);
+        $this->assertSame([100 => ['PLATE-1']], $inputs['placas']);
+        $this->assertSame([100 => ['5551000']], $inputs['numeros']);
     }
 
     public function test_new_tickets_default_to_pending_and_pending_is_normalized(): void

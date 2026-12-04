@@ -187,6 +187,24 @@
                                 </div>
                                 <h2 id="approve-confirmation-title" style="font-size:22px;font-weight:600;margin:0;color:#111827;">Confirmar aprobación</h2>
                                 <p id="approve-confirmation-message" style="margin-top:12px;color:#6b7280;font-size:14px;line-height:1.6;">Vas a aprobar esta cotización. Esta acción cambiará su estado a Aprobada.</p>
+                                @if(($listResource ?? '') === 'ventas.cotizaciones')
+                                    <div id="approve-reference-file-field" style="margin-top:18px;">
+                                        <label for="approve-reference-file" style="display:block;margin-bottom:6px;color:#374151;font-size:13px;font-weight:600;">Documento de referencia (opcional)</label>
+                                        <label id="approve-reference-upload-box" class="erp-upload-box" for="approve-reference-file" tabindex="0" style="border:2px dashed #fca5a5;background-color:#fef2f2;border-radius:0.625rem;padding:1.25rem 1rem;text-align:center;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0.375rem;transition:all 0.2s ease;">
+                                            <svg class="erp-upload-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#475569" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="width:2rem;height:2rem;margin-bottom:0.25rem;">
+                                                <path d="M16 16l-4-4-4 4"></path>
+                                                <path d="M12 12v9"></path>
+                                                <path d="M20.39 17.39A5 5 0 0 0 18 8h-1.26A8 8 0 1 0 3 16.3"></path>
+                                            </svg>
+                                            <span class="erp-upload-title" style="font-size:0.875rem;font-weight:700;color:#1e293b;">Cargar documento de referencia</span>
+                                            <span class="erp-upload-help" style="font-size:0.75rem;color:#64748b;">Haz clic para buscar, arrastra o pega (Ctrl + V / Cmd + V)</span>
+                                            <span class="erp-upload-help" style="font-size:0.75rem;color:#94a3b8;">Archivos permitidos: JPG, PNG o PDF (máx. 5 MB)</span>
+                                            <span id="approve-reference-file-name" class="erp-upload-file-name" aria-live="polite" style="font-size:0.8125rem;font-weight:600;color:#b41b29;"></span>
+                                            <input id="approve-reference-file" name="archivoReferencia" type="file" accept="image/jpeg,image/png,application/pdf" style="display:none;">
+                                        </label>
+                                        <p id="approve-reference-file-error" class="hidden" style="margin:6px 0 0;color:#b91c1c;font-size:12px;" role="alert"></p>
+                                    </div>
+                                @endif
                                 <div id="approve-confirmation-details" class="mt-5 hidden rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-900" style="white-space: normal; overflow-wrap: anywhere; word-break: break-word; box-sizing: border-box;"></div>
                                 <div id="approve-confirmation-relations" class="mt-5 hidden rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" style="background-color: #ffe7e7; white-space: normal; overflow-wrap: anywhere; word-break: break-word; box-sizing: border-box;"></div>
                                 <div id="approve-confirmation-hint" class="mt-3 hidden text-sm text-slate-600"></div>
@@ -1117,22 +1135,22 @@
                                     <div id="detallesimcard-bulk-error" class="hidden rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"></div>
 
                                     @php
-                                        $activePhoneNumbers = collect($numeroTelefonicoStateList ?? [])->filter(function ($numeroRow) {
-                                            return !empty($numeroRow['isActive']);
+                                        $deactivatablePhoneNumbers = collect($numeroTelefonicoStateList ?? [])->filter(function ($numeroRow) {
+                                            return !empty($numeroRow['canDeactivate']);
                                         });
                                     @endphp
                                     <div id="detallesimcard-bulk-list" class="overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-2 flex-1" style="max-height: 260px;">
-                                        @if($activePhoneNumbers->isEmpty())
+                                        @if($deactivatablePhoneNumbers->isEmpty())
                                             <div class="rounded-lg border border-dashed border-slate-200 bg-white px-3 py-3 text-sm text-slate-500">No hay números.</div>
                                         @else
-                                            @foreach($activePhoneNumbers as $numeroRow)
+                                            @foreach($deactivatablePhoneNumbers as $numeroRow)
                                                 @php
                                                     $numero = (string) ($numeroRow['numero'] ?? '');
                                                 @endphp
                                                 <label data-bulk-numero-row="{{ mb_strtolower($numero) }}" class="flex items-center justify-between gap-3 rounded-lg border border-transparent bg-white px-3 py-2 text-sm transition hover:border-slate-200 hover:shadow-sm">
                                                     <span class="font-medium text-slate-700">{{ $numero }}</span>
                                                     <span class="inline-flex items-center gap-2">
-                                                        <span class="rounded-full bg-slate-200 px-2 py-0.5 text-xs font-semibold text-emerald-700">Activo</span>
+                                                        <span class="rounded-full bg-slate-200 px-2 py-0.5 text-xs font-semibold text-emerald-700">{{ $numeroRow['estadoLabel'] }}</span>
                                                         <input type="checkbox" name="selectedNumbers[]" value="{{ $numero }}" class="h-4 w-4 rounded border-slate-300 text-primary focus:ring-primary/30">
                                                     </span>
                                                 </label>
@@ -1162,7 +1180,7 @@
                                             <div class="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
                                                 <div><span class="block text-slate-500">Filas validas</span><span id="detallesimcard-bulk-stat-valid" class="font-semibold">0</span></div>
                                                 <div><span class="block text-slate-500">A dar de baja</span><span id="detallesimcard-bulk-stat-new" class="font-semibold text-emerald-700">0</span></div>
-                                                <div><span class="block text-slate-500">Vacías / inválidas</span><span id="detallesimcard-bulk-stat-empty-invalid" class="font-semibold text-amber-700">0</span></div>
+                                                <div><span class="block text-slate-500">Inválidas / En uso</span><span id="detallesimcard-bulk-stat-empty-invalid" class="font-semibold text-amber-700">0</span></div>
                                                 <div><span class="block text-slate-500">Dados de baja</span><span id="detallesimcard-bulk-stat-inactive" class="font-semibold text-slate-700">0</span></div>
                                                 <div><span class="block text-slate-500">Duplicadas archivo</span><span id="detallesimcard-bulk-stat-dup-file" class="font-semibold text-slate-700">0</span></div>
                                                 <div><span class="block text-slate-500">No existente en BD</span><span id="detallesimcard-bulk-stat-missing" class="font-semibold text-slate-700">0</span></div>
@@ -4053,13 +4071,114 @@
             let approveConfirmationRelations = null;
             let approveConfirmationHint = null;
             let approveConfirmationStatus = null;
+            let approveReferenceFileInput = null;
+            let approveReferenceUploadBox = null;
+            let approveReferenceFileField = null;
+            let approveReferenceFileName = null;
+            let approveReferenceFileError = null;
+            let approveReferenceFileInvalid = false;
+            let approveFormSequence = 0;
             let activeApproveForm = null;
             let activeApproveMode = '';
+
+            const handleApproveReferenceFile = (file) => {
+                if (!file || !approveReferenceFileInput) return;
+                approveReferenceFileInvalid = false;
+                approveReferenceFileError?.classList.add('hidden');
+                approveReferenceUploadBox?.classList.remove('is-invalid');
+                if (approveReferenceUploadBox) {
+                    approveReferenceUploadBox.style.borderColor = '#fca5a5';
+                    approveReferenceUploadBox.style.backgroundColor = '#fef2f2';
+                }
+
+                const allowedTypes = ['image/jpeg', 'image/png', 'application/pdf'];
+                if (!allowedTypes.includes(file.type) || file.size > 5 * 1024 * 1024) {
+                    approveReferenceFileInvalid = true;
+                    approveReferenceUploadBox?.classList.add('is-invalid');
+                    if (approveReferenceUploadBox) {
+                        approveReferenceUploadBox.style.borderColor = '#ef4444';
+                        approveReferenceUploadBox.style.backgroundColor = '#fef2f2';
+                    }
+                    if (approveReferenceFileName) approveReferenceFileName.textContent = '';
+                    if (approveReferenceFileError) {
+                        approveReferenceFileError.textContent = 'Selecciona un JPG, PNG o PDF de máximo 5 MB.';
+                        approveReferenceFileError.classList.remove('hidden');
+                    }
+                    return;
+                }
+
+                if (approveReferenceFileName) approveReferenceFileName.textContent = file.name;
+            };
+
+            const setApproveReferenceFile = (file) => {
+                if (!file || !approveReferenceFileInput) return;
+                const transfer = new DataTransfer();
+                transfer.items.add(file);
+                approveReferenceFileInput.files = transfer.files;
+                handleApproveReferenceFile(file);
+            };
+
+            const handleApproveReferenceFileChange = () => {
+                setApproveReferenceFile(approveReferenceFileInput?.files?.[0]);
+            };
+
+            const handleApproveReferenceDragOver = (event) => {
+                event.preventDefault();
+                approveReferenceUploadBox?.classList.add('is-dragging');
+                if (approveReferenceUploadBox) {
+                    approveReferenceUploadBox.style.borderColor = '#ef4444';
+                    approveReferenceUploadBox.style.backgroundColor = '#fee2e2';
+                }
+            };
+
+            const handleApproveReferenceDragLeave = (event) => {
+                event.preventDefault();
+                approveReferenceUploadBox?.classList.remove('is-dragging');
+                if (approveReferenceUploadBox && !approveReferenceFileInvalid) {
+                    approveReferenceUploadBox.style.borderColor = '#fca5a5';
+                    approveReferenceUploadBox.style.backgroundColor = '#fef2f2';
+                }
+            };
+
+            const handleApproveReferenceDrop = (event) => {
+                handleApproveReferenceDragLeave(event);
+                setApproveReferenceFile(event.dataTransfer?.files?.[0]);
+            };
+
+            const handleApproveReferencePaste = (event) => {
+                if (
+                    !approveConfirmationModal
+                    || approveConfirmationModal.style.display === 'none'
+                    || !approveReferenceFileInput
+                    || !approveReferenceFileField
+                    || approveReferenceFileField?.classList.contains('hidden')
+                ) {
+                    return;
+                }
+                const pastedItem = Array.from(event.clipboardData?.items || [])
+                    .find((item) => item.kind === 'file');
+                const pastedFile = pastedItem?.getAsFile();
+                if (pastedFile) {
+                    event.preventDefault();
+                    setApproveReferenceFile(pastedFile);
+                }
+            };
 
             const closeApproveConfirmation = () => {
                 if (!approveConfirmationModal) return;
                 approveConfirmationModal.style.display = 'none';
                 document.body.style.overflow = '';
+                approveReferenceFileInput?.removeAttribute('form');
+                if (approveReferenceFileInput) approveReferenceFileInput.value = '';
+                if (approveReferenceFileName) approveReferenceFileName.textContent = '';
+                approveReferenceFileError?.classList.add('hidden');
+                approveReferenceFileError && (approveReferenceFileError.textContent = '');
+                approveReferenceUploadBox?.classList.remove('is-invalid', 'is-dragging');
+                if (approveReferenceUploadBox) {
+                    approveReferenceUploadBox.style.borderColor = '#fca5a5';
+                    approveReferenceUploadBox.style.backgroundColor = '#fef2f2';
+                }
+                approveReferenceFileInvalid = false;
                 activeApproveForm = null;
                 activeApproveMode = '';
                 if (approveConfirmationStatus) approveConfirmationStatus.classList.add('hidden');
@@ -4069,6 +4188,28 @@
                 if (!approveConfirmationModal || !approveConfirmationMessage) return;
                 activeApproveForm = form;
                 activeApproveMode = actionMode;
+                const isQuotationApproval = form.dataset.relationResource === 'ventas.cotizaciones';
+                if (approveReferenceFileInput) {
+                    approveReferenceFileInput.value = '';
+                    approveReferenceFileInput.toggleAttribute('hidden', !isQuotationApproval);
+                    if (isQuotationApproval) {
+                        if (!form.id) form.id = `approve-quotation-form-${++approveFormSequence}`;
+                        approveReferenceFileInput.setAttribute('form', form.id);
+                        form.enctype = 'multipart/form-data';
+                    } else {
+                        approveReferenceFileInput.removeAttribute('form');
+                    }
+                }
+                approveReferenceFileField?.classList.toggle('hidden', !isQuotationApproval);
+                approveReferenceFileName && (approveReferenceFileName.textContent = '');
+                approveReferenceFileError?.classList.add('hidden');
+                approveReferenceFileError && (approveReferenceFileError.textContent = '');
+                approveReferenceUploadBox?.classList.remove('is-invalid', 'is-dragging');
+                if (approveReferenceUploadBox) {
+                    approveReferenceUploadBox.style.borderColor = '#fca5a5';
+                    approveReferenceUploadBox.style.backgroundColor = '#fef2f2';
+                }
+                approveReferenceFileInvalid = false;
                 renderApproveConfirmation(summary, actionMode);
                 approveConfirmationModal.style.display = 'flex';
                 approveConfirmationModal.style.justifyContent = 'center';
@@ -4128,10 +4269,31 @@
                 approveConfirmationRelations = approveConfirmationModal ? approveConfirmationModal.querySelector('#approve-confirmation-relations') : null;
                 approveConfirmationHint = approveConfirmationModal ? approveConfirmationModal.querySelector('#approve-confirmation-hint') : null;
                 approveConfirmationStatus = approveConfirmationModal ? approveConfirmationModal.querySelector('#approve-confirmation-status') : null;
+                approveReferenceFileField = approveConfirmationModal ? approveConfirmationModal.querySelector('#approve-reference-file-field') : null;
+                approveReferenceFileInput = approveConfirmationModal ? approveConfirmationModal.querySelector('#approve-reference-file') : null;
+                approveReferenceUploadBox = approveConfirmationModal ? approveConfirmationModal.querySelector('#approve-reference-upload-box') : null;
+                approveReferenceFileName = approveConfirmationModal ? approveConfirmationModal.querySelector('#approve-reference-file-name') : null;
+                approveReferenceFileError = approveConfirmationModal ? approveConfirmationModal.querySelector('#approve-reference-file-error') : null;
 
                 if (approveConfirmationModal && approveConfirmationModal.parentElement !== document.body) {
                     document.body.appendChild(approveConfirmationModal);
                 }
+
+                approveReferenceFileInput?.removeEventListener('change', handleApproveReferenceFileChange);
+                approveReferenceFileInput?.addEventListener('change', handleApproveReferenceFileChange);
+
+                if (approveReferenceUploadBox) {
+                    ['dragenter', 'dragover'].forEach((eventName) => {
+                        approveReferenceUploadBox.removeEventListener(eventName, handleApproveReferenceDragOver);
+                        approveReferenceUploadBox.addEventListener(eventName, handleApproveReferenceDragOver);
+                    });
+                    approveReferenceUploadBox.removeEventListener('dragleave', handleApproveReferenceDragLeave);
+                    approveReferenceUploadBox.addEventListener('dragleave', handleApproveReferenceDragLeave);
+                    approveReferenceUploadBox.removeEventListener('drop', handleApproveReferenceDrop);
+                    approveReferenceUploadBox.addEventListener('drop', handleApproveReferenceDrop);
+                }
+                document.removeEventListener('paste', handleApproveReferencePaste);
+                document.addEventListener('paste', handleApproveReferencePaste);
 
                 if (approveConfirmationModal) {
                     approveConfirmationModal.querySelectorAll('[data-approve-modal-close]').forEach((button) => {
@@ -4144,6 +4306,9 @@
                     approveConfirmationSubmit.removeEventListener('click', () => {});
                     approveConfirmationSubmit.addEventListener('click', () => {
                         if (activeApproveForm) {
+                            if (approveReferenceFileInvalid) {
+                                return;
+                            }
                             approveConfirmationSubmit.disabled = true;
                             approveConfirmationSubmit.classList.add('opacity-70', 'cursor-not-allowed');
                             approveConfirmationSubmit.textContent = 'Aprobando...';

@@ -179,21 +179,48 @@ class CuentasPorCobrarController extends Controller
                 ->pluck('nroCotizacion')
                 ->map(fn($quoteId): string => (string) $quoteId)
                 ->all();
-            $latestCxcStatuses = $this->latestQuotationCxcStatuses($quoteIdsForSorting);
+            $quotationCxcData = $this->latestQuotationCxcData($quoteIdsForSorting);
             $databaseSortOrder = [];
             foreach ($quoteSortRows as $index => $sortRow) {
                 $databaseSortOrder[(string) $sortRow->nroCotizacion] = $index;
             }
             $quoteSortRows = $quoteSortRows
-                ->sort(function ($left, $right) use ($latestCxcStatuses, $databaseSortOrder): int {
+                ->sort(function ($left, $right) use ($quotationCxcData, $databaseSortOrder): int {
                     $leftId = (string) $left->nroCotizacion;
                     $rightId = (string) $right->nroCotizacion;
+                    $leftStatus = $quotationCxcData[$leftId]['estado'] ?? null;
+                    $rightStatus = $quotationCxcData[$rightId]['estado'] ?? null;
+                    $leftQuoteState = (string) ($left->estado ?? '');
+                    $rightQuoteState = (string) ($right->estado ?? '');
+                    $groupDifference = $this->quotationStatusGroupSortRank($leftStatus, $leftQuoteState)
+                        <=> $this->quotationStatusGroupSortRank($rightStatus, $rightQuoteState);
+
+                    if ($groupDifference !== 0) {
+                        return $groupDifference;
+                    }
+
+                    $leftApprovalDate = trim((string) ($quotationCxcData[$leftId]['fechaRegistro'] ?? ''));
+                    $rightApprovalDate = trim((string) ($quotationCxcData[$rightId]['fechaRegistro'] ?? ''));
+
+                    if ($leftApprovalDate === '' || $rightApprovalDate === '') {
+                        $dateDifference = ($leftApprovalDate === '') <=> ($rightApprovalDate === '');
+                    } else {
+                        $dateDifference = strcmp(
+                            substr($rightApprovalDate, 0, 10),
+                            substr($leftApprovalDate, 0, 10)
+                        );
+                    }
+
+                    if ($dateDifference !== 0) {
+                        return $dateDifference;
+                    }
+
                     $rankDifference = $this->quotationStatusSortRank(
-                        $latestCxcStatuses[$leftId] ?? null,
-                        (string) ($left->estado ?? '')
+                        $leftStatus,
+                        $leftQuoteState
                     ) <=> $this->quotationStatusSortRank(
-                        $latestCxcStatuses[$rightId] ?? null,
-                        (string) ($right->estado ?? '')
+                        $rightStatus,
+                        $rightQuoteState
                     );
 
                     return $rankDifference !== 0
@@ -266,7 +293,7 @@ class CuentasPorCobrarController extends Controller
                     ->pluck('total', 'batch_id')
                     ->all();
 
-            $cotizacionesPendientes->transform(function ($row) use ($groupCounts): mixed {
+            $cotizacionesPendientes->transform(function ($row) use ($groupCounts, $quotationCxcData): mixed {
                 $row->monto_display = $this->formatCurrencyValue(
                     (float) ($row->total ?? 0),
                     $this->currencySymbol($row->moneda_detalle ?? null)
@@ -276,8 +303,9 @@ class CuentasPorCobrarController extends Controller
                 $row->es_grupo = $isGroup;
                 $row->grupo_count = $isGroup ? ($groupCounts[$batchIdClean] ?? 1) : 1;
                 $row->grupo_display = $batchIdClean !== '' ? $batchIdClean : 'Sin grupo';
-                $row->fecha_emision_display = $row->fechaHoraEmision
-                    ? Carbon::parse($row->fechaHoraEmision)->format('d/m/Y')
+                $approvalDate = $quotationCxcData[(string) $row->nroCotizacion]['fechaRegistro'] ?? null;
+                $row->fecha_aprob_display = $approvalDate
+                    ? Carbon::parse($approvalDate)->format('d/m/Y')
                     : '-';
                 $row->vigencia_display = trim((string) ($row->vigencia_detalle ?? '')) !== '' ? trim((string) $row->vigencia_detalle) : '-';
 
@@ -289,6 +317,13 @@ class CuentasPorCobrarController extends Controller
                 $row->forma_pago_display = $formaPagoDetalle !== '' ? $formaPagoDetalle : '-';
                 $row->tiene_archivo = !empty($row->archivoPago);
                 $row->archivo_pago_url = $row->tiene_archivo ? asset('storage/' . $row->archivoPago) : null;
+                $referencePath = $this->cotizacionService->quotationReferenceDocumentPath(
+                    (string) $row->nroCotizacion,
+                    $row->batch_id ?? null
+                );
+                $row->archivo_referencia_url = $referencePath
+                    ? asset('storage/' . $referencePath)
+                    : null;
                 $row->is_integrador = in_array(
                     strtolower(str_replace('í', 'i', trim((string) ($row->flag_integrador ?? '')))),
                     ['si', '1', 'true', 'on', 'yes', 'y'],
@@ -1431,10 +1466,14 @@ class CuentasPorCobrarController extends Controller
 
             try {
                 $completion = DB::transaction(function () use ($id, $request): array {
+                    $quoteColumns = ['nroCotizacion', 'estado'];
+                    if (Schema::hasColumn('cotizacion', 'batch_id')) {
+                        $quoteColumns[] = 'batch_id';
+                    }
                     $quote = DB::table('cotizacion')
                         ->where('nroCotizacion', $id)
                         ->lockForUpdate()
-                        ->first(['nroCotizacion', 'estado']);
+                        ->first($quoteColumns);
                     if (!$quote || (string) $quote->estado !== '1') {
                         abort(422, 'La cotización ya no tiene una detracción/retención pendiente.');
                     }
@@ -1462,6 +1501,7 @@ class CuentasPorCobrarController extends Controller
 
                     return [
                         'cxc_id' => (int) $cxc->idcuentasPorCobrar,
+                        'batch_id' => $quote->batch_id ?? null,
                         'withholding_type' => $withholdingType,
                     ];
                 });
@@ -1469,6 +1509,7 @@ class CuentasPorCobrarController extends Controller
                 return $respond(false, $exception->getMessage());
             }
 
+            $this->cleanupQuotationReferenceDocumentIfGroupPaid($id, $completion['batch_id']);
             $this->publishQuotationPaymentEventsAfterResponse($id, $completion['cxc_id'], '2');
 
             $withholdingArticle = $completion['withholding_type'] === 'autodetracción' ? 'la ' : '';
@@ -1509,9 +1550,20 @@ class CuentasPorCobrarController extends Controller
             'descripcion_detraccion' => ['nullable', 'string', 'max:100'],
         ]);
 
+        $quoteColumns = [
+            'nroCotizacion',
+            'estado',
+            'cliente_idcliente',
+            'moneda_idmoneda',
+            'formaPago_idformaPago',
+            'total',
+        ];
+        if (Schema::hasColumn('cotizacion', 'batch_id')) {
+            $quoteColumns[] = 'batch_id';
+        }
         $quote = DB::table('cotizacion')
             ->where('nroCotizacion', $id)
-            ->first(['nroCotizacion', 'estado', 'cliente_idcliente', 'moneda_idmoneda', 'formaPago_idformaPago', 'total']);
+            ->first($quoteColumns);
         if (!$quote) {
             abort(404, 'No se encontró la cotización solicitada.');
         }
@@ -1539,10 +1591,21 @@ class CuentasPorCobrarController extends Controller
             }
 
             $result = DB::transaction(function () use ($id, $validated, $storedPath, $isCredit): array {
+                $quoteColumns = [
+                    'nroCotizacion',
+                    'estado',
+                    'cliente_idcliente',
+                    'moneda_idmoneda',
+                    'formaPago_idformaPago',
+                    'total',
+                ];
+                if (Schema::hasColumn('cotizacion', 'batch_id')) {
+                    $quoteColumns[] = 'batch_id';
+                }
                 $quote = DB::table('cotizacion')
                     ->where('nroCotizacion', $id)
                     ->lockForUpdate()
-                    ->first(['nroCotizacion', 'estado', 'cliente_idcliente', 'moneda_idmoneda', 'formaPago_idformaPago', 'total']);
+                    ->first($quoteColumns);
 
                 if (!$quote) {
                     abort(404, 'No se encontró la cotización solicitada.');
@@ -1991,6 +2054,7 @@ class CuentasPorCobrarController extends Controller
             return $respond(false, $exception->getMessage());
         }
 
+        $this->cleanupQuotationReferenceDocumentIfGroupPaid($id, $quote->batch_id ?? null);
         $this->publishQuotationPaymentEventsAfterResponse(
             $id,
             $result['cxc_id'],
@@ -2004,6 +2068,28 @@ class CuentasPorCobrarController extends Controller
                 : ($result['paid']
                     ? 'Cotización aprobada correctamente.'
                     : 'Pago registrado.')));
+    }
+
+    private function cleanupQuotationReferenceDocumentIfGroupPaid(string $quoteId, ?string $batchId): void
+    {
+        $reference = trim((string) $batchId);
+        $quotesQuery = DB::table('cotizacion');
+        if ($reference !== '' && Schema::hasColumn('cotizacion', 'batch_id')) {
+            $quotesQuery->where('batch_id', $reference);
+        } else {
+            $quotesQuery->where('nroCotizacion', $quoteId);
+        }
+
+        $hasUnpaidQuotes = $quotesQuery
+            ->where(function ($query): void {
+                $query->whereNull('estado')
+                    ->orWhere('estado', '<>', CotizacionService::STATE_APROBADO);
+            })
+            ->exists();
+
+        if (!$hasUnpaidQuotes) {
+            $this->cotizacionService->deleteQuotationReferenceDocuments($quoteId, $reference !== '' ? $reference : null);
+        }
     }
 
     private static function quotationPendingWithholdingSuccessMessage(string $cxcState): string
@@ -3314,12 +3400,13 @@ class CuentasPorCobrarController extends Controller
             }
 
             if ($isPartialPaymentCompletion) {
-                $partialCxcIds = array_values(array_unique(array_map('intval', array_merge(
+                $partialOriginalCxcIds = array_values(array_unique(array_map('intval', array_merge(
                     [(int) $validated['idcuentasPorCobrar']],
-                    $currentCxcIds
+                    $currentCxcIds,
+                    $validated['partial_original_cxc_ids'] ?? []
                 ))));
-                $partialCxcs = DB::table('cuentasporcobrar')
-                    ->whereIn('idcuentasPorCobrar', $partialCxcIds)
+                $partialOriginalCxcs = DB::table('cuentasporcobrar')
+                    ->whereIn('idcuentasPorCobrar', $partialOriginalCxcIds)
                     ->lockForUpdate()
                     ->get([
                         'idcuentasPorCobrar',
@@ -3338,36 +3425,28 @@ class CuentasPorCobrarController extends Controller
                     'pendiente',
                     '1',
                     '2',
+                    'cancelado detracción',
+                    'pendiente autodetracción',
+                    'pendiente autoretención',
+                    'pendiente a detracción',
+                    'pendiente a retención',
                 ];
+                $outstandingPartialCxcs = $partialOriginalCxcs
+                    ->filter(fn($cxc): bool => (float) $cxc->montoActual > 0.005)
+                    ->values();
                 if (
-                    $partialCxcs->count() !== count($partialCxcIds)
-                    || $partialCxcs->contains(fn($cxc): bool =>
+                    $partialOriginalCxcs->count() !== count($partialOriginalCxcIds)
+                    || $outstandingPartialCxcs->isEmpty()
+                    || $outstandingPartialCxcs->contains(fn($cxc): bool =>
                         !in_array(mb_strtolower(trim((string) $cxc->estado), 'UTF-8'), $allowedPartialGroupStates, true)
                         || trim((string) $cxc->docReferencia) === ''
-                        || (float) $cxc->montoActual <= 0
                     )
                 ) {
                     abort(422, 'La cuenta ya no tiene un saldo pendiente de pago parcial.');
                 }
-                $partialOriginalCxcIds = array_values(array_unique(array_map('intval', array_merge(
-                    $partialCxcIds,
-                    $validated['partial_original_cxc_ids'] ?? []
-                ))));
-                $partialOriginalCxcs = DB::table('cuentasporcobrar')
-                    ->whereIn('idcuentasPorCobrar', $partialOriginalCxcIds)
-                    ->get([
-                        'idcuentasPorCobrar',
-                        'cliente_idcliente',
-                        'moneda_idmoneda',
-                        'fechaCancelacion',
-                        'docReferencia',
-                        'montoOriginal',
-                    ]);
-                $firstPartialCxc = $partialCxcs->first();
+                $firstPartialCxc = $outstandingPartialCxcs->first();
                 if (
-                    !$firstPartialCxc
-                    || $partialOriginalCxcs->count() !== count($partialOriginalCxcIds)
-                    || $partialOriginalCxcs->contains(fn($cxc): bool =>
+                    $partialOriginalCxcs->contains(fn($cxc): bool =>
                         (string) $cxc->cliente_idcliente !== (string) $firstPartialCxc->cliente_idcliente
                         || (int) $cxc->moneda_idmoneda !== (int) $firstPartialCxc->moneda_idmoneda
                         || substr((string) $cxc->fechaCancelacion, 0, 10) !== substr((string) $firstPartialCxc->fechaCancelacion, 0, 10)
@@ -3386,13 +3465,16 @@ class CuentasPorCobrarController extends Controller
                 $partialPaymentOriginalGross = round((float) $partialOriginalCxcs->sum(
                     fn($cxc): float => max(0, (float) $cxc->montoOriginal)
                 ), 2);
-                $partialCurrentBalance = round((float) $partialCxcs->sum(
+                $partialCurrentBalance = round((float) $outstandingPartialCxcs->sum(
                     fn($cxc): float => max(0, (float) $cxc->montoActual)
                 ), 2);
                 if ($partialPaymentOriginalGross + 0.005 < $partialCurrentBalance) {
                     abort(422, 'El monto original de las cuentas no puede ser menor que el saldo pendiente.');
                 }
-                $currentCxcIds = $partialCxcIds;
+                $currentCxcIds = $outstandingPartialCxcs
+                    ->pluck('idcuentasPorCobrar')
+                    ->map(fn($id): int => (int) $id)
+                    ->all();
             }
 
             if (empty($currentCxcIds) && !empty($validated['servicio_ids'])) {
@@ -4523,11 +4605,16 @@ class CuentasPorCobrarController extends Controller
         }
 
         if ($date !== '') {
-            $query->whereDate('c.fechaHoraEmision', $date);
+            $query->whereExists(function ($subquery) use ($quoteCxcMatch, $date): void {
+                $subquery->selectRaw('1')
+                    ->from('cuentasporcobrar as quote_cxc')
+                    ->whereRaw($quoteCxcMatch)
+                    ->whereDate('quote_cxc.fechaRegistro', $date);
+            });
         }
     }
 
-    private function latestQuotationCxcStatuses(array $quoteIds): array
+    private function latestQuotationCxcData(array $quoteIds): array
     {
         $quoteIds = array_values(array_unique(array_filter(array_map(
             static fn($quoteId): string => (string) $quoteId,
@@ -4554,11 +4641,11 @@ class CuentasPorCobrarController extends Controller
             unset($node);
         }
 
-        $statuses = [];
+        $quotationCxcData = [];
         $receivables = DB::table('cuentasporcobrar')
             ->whereNotNull('descripcion')
             ->orderByDesc('idcuentasPorCobrar')
-            ->get(['descripcion', 'estado']);
+            ->get(['descripcion', 'estado', 'fechaRegistro']);
 
         foreach ($receivables as $receivable) {
             $description = mb_strtolower((string) $receivable->descripcion, 'UTF-8');
@@ -4583,13 +4670,16 @@ class CuentasPorCobrarController extends Controller
             }
 
             foreach (array_unique($matchedIds) as $quoteId) {
-                if (!array_key_exists($quoteId, $statuses)) {
-                    $statuses[$quoteId] = (string) ($receivable->estado ?? '');
+                if (!array_key_exists($quoteId, $quotationCxcData)) {
+                    $quotationCxcData[$quoteId] = [
+                        'estado' => (string) ($receivable->estado ?? ''),
+                        'fechaRegistro' => $receivable->fechaRegistro,
+                    ];
                 }
             }
         }
 
-        return $statuses;
+        return $quotationCxcData;
     }
 
     private function quotationStatusSortRank(?string $status, string $quoteState): int
@@ -4608,6 +4698,28 @@ class CuentasPorCobrarController extends Controller
             $quoteState === '2' => 7,
             default => 8,
         };
+    }
+
+    private function quotationStatusGroupSortRank(?string $status, string $quoteState): int
+    {
+        $normalizedStatus = Str::ascii(mb_strtolower((string) $status, 'UTF-8'));
+        if (
+            $normalizedStatus === 'nuevo'
+            || str_contains($normalizedStatus, 'pendiente')
+            || in_array($normalizedStatus, ['pagocredito', 'pendiente cuota credito'], true)
+            || $quoteState === CotizacionService::STATE_APROBADO_SP
+        ) {
+            return 0;
+        }
+
+        if (
+            in_array($normalizedStatus, ['cancelado', 'cancelado detraccion', 'aprobado'], true)
+            || $quoteState === CotizacionService::STATE_APROBADO
+        ) {
+            return 1;
+        }
+
+        return 2;
     }
 
     private function currencySymbol(?string $currency): string

@@ -12,6 +12,333 @@ use Tests\TestCase;
 
 class TicketsServiceTest extends TestCase
 {
+    public function test_view_can_advance_only_when_it_has_data_to_process_or_confirm(): void
+    {
+        $service = new TicketsService();
+        $incompleteAssignment = (object) [
+            'iddetalleCotizacion' => 10,
+            'cantidad' => 1,
+            'imeis_seleccionados' => [],
+            'placas_seleccionadas' => [],
+            'numeros_seleccionados' => [],
+            'operadores_seleccionados' => [],
+        ];
+        $completeAssignment = clone $incompleteAssignment;
+        $completeAssignment->imeis_seleccionados = [0 => 'IMEI-10'];
+        $completeAssignment->placas_seleccionadas = [0 => 'ABC-123'];
+        $completeAssignment->numeros_seleccionados = [0 => '999111222'];
+        $completeAssignment->operadores_seleccionados = [0 => '7'];
+        $operatorCatalog = [(object) ['idoperador' => 7, 'nombre' => 'CLARO']];
+
+        $this->assertTrue($service->canAdvanceView(1, [
+            'equipamiento' => [$incompleteAssignment],
+            'operadores' => $operatorCatalog,
+        ], [
+            'placas' => ['10' => ['ABC-123']],
+        ]));
+        $this->assertTrue($service->canAdvanceView(1, [
+            'equipamiento' => [$incompleteAssignment],
+            'operadores' => $operatorCatalog,
+        ], [
+            'placas' => ['10' => ['ABC-123']],
+            'operadores' => ['10' => ['7']],
+        ]));
+        $this->assertTrue($service->canAdvanceView(2, [
+            'equipamiento' => [$incompleteAssignment],
+            'operadores' => $operatorCatalog,
+        ]));
+        $this->assertTrue($service->canAdvanceView(2, [
+            'equipamiento' => [$completeAssignment],
+            'operadores' => $operatorCatalog,
+        ], [
+            'imeis' => ['10' => ['IMEI-10']],
+            'numeros' => ['10' => ['999111222']],
+        ]));
+        $multiOperatorData = [
+            'equipamiento' => [$completeAssignment],
+            'operadores' => [
+                (object) ['idoperador' => 7, 'nombre' => 'MULTIOPERADOR'],
+                (object) ['idoperador' => 8, 'nombre' => 'CLARO'],
+            ],
+        ];
+        $this->assertTrue($service->hasMultiOperatorAssignment($multiOperatorData));
+        $this->assertFalse($service->hasMultiOperatorAssignment($multiOperatorData, ['10' => ['8']]));
+        $this->assertTrue($service->hasMultiOperatorAssignment($multiOperatorData, ['10' => ['7']]));
+        $this->assertTrue($service->canAdvanceView(2, $multiOperatorData, [
+            'imeis' => ['10' => ['IMEI-10']],
+            'numeros' => ['10' => ['999111222']],
+            'operadores' => ['10' => ['7']],
+        ]));
+        $this->assertTrue($service->canAdvanceView(2, $multiOperatorData, [
+            'imeis' => ['10' => ['IMEI-10']],
+            'numeros' => ['10' => ['999111222']],
+            'operadores' => ['10' => ['8']],
+        ]));
+        $this->assertFalse($service->canAdvanceView(5, [
+            'credentialServices' => [['detailId' => '10']],
+            'equipamiento' => [$incompleteAssignment],
+        ]));
+        $this->assertTrue($service->canAdvanceView(5, [
+            'credentialServices' => [['detailId' => '10']],
+            'equipamiento' => [$completeAssignment],
+        ]));
+        $this->assertTrue($service->canAdvanceView(5, [
+            'tempData' => ['cliente_nuevo' => false],
+            'credentialServices' => [],
+            'equipamiento' => [$completeAssignment],
+        ]));
+        $this->assertFalse($service->canAdvanceView(5, [
+            'tempData' => ['cliente_nuevo' => true],
+            'credentialServices' => [],
+            'equipamiento' => [$completeAssignment],
+        ]));
+        $this->assertFalse($service->canAdvanceView(4, ['programmedAssignments' => [['detail_id' => 10]]]));
+        $this->assertFalse($service->canAdvanceView(4, ['equipamiento' => [$incompleteAssignment]]));
+        $this->assertTrue($service->canAdvanceView(4, ['equipamiento' => [$completeAssignment]]));
+        $this->assertTrue($service->canAdvanceView(6, ['programmedAssignments' => [['detail_id' => 10]]]));
+        $this->assertFalse($service->canAdvanceView(1, ['equipamiento' => []]));
+        $this->assertFalse($service->canAdvanceView(2, ['equipamiento' => []]));
+        $this->assertFalse($service->canAdvanceView(4, ['programmedAssignments' => []]));
+        $this->assertFalse($service->canAdvanceView(5, ['credentialServices' => []]));
+        $this->assertFalse($service->canAdvanceView(6, ['programmedAssignments' => []]));
+        $this->assertFalse($service->canAdvanceView(8, ['equipamiento' => [(object) ['id' => 1]]]));
+    }
+
+    public function test_actions_partial_hides_save_button_when_view_has_no_data(): void
+    {
+        $html = view('vistas._actions', [
+            'ticket' => (object) ['idticket' => 1],
+            'vista' => (object) ['idvista' => 5],
+            'actionLabel' => 'Guardar',
+            'canAdvance' => false,
+        ])->render();
+
+        $this->assertStringContainsString('Cancelar', $html);
+        $this->assertStringNotContainsString('Guardar', $html);
+    }
+
+    public function test_actions_keep_advance_button_visible_on_views_one_and_two(): void
+    {
+        foreach ([1, 2] as $vistaId) {
+            $html = view('vistas._actions', [
+                'ticket' => (object) ['idticket' => 1],
+                'vista' => (object) ['idvista' => $vistaId],
+                'actionLabel' => 'Continuar',
+                'canAdvance' => true,
+            ])->render();
+
+            $this->assertStringContainsString('Continuar', $html);
+            $this->assertStringNotContainsString('data-advance-input-requirement', $html);
+        }
+    }
+
+    public function test_reader_mode_hides_actions_and_shows_edit_only_when_allowed(): void
+    {
+        $actions = view('vistas._actions', [
+            'ticket' => (object) ['idticket' => 1],
+            'vista' => (object) ['idvista' => 1],
+            'readerMode' => true,
+            'canAdvance' => true,
+        ])->render();
+        $editAction = view('vistas._reader_mode_action', [
+            'readerMode' => true,
+            'canEditCompletedView' => true,
+            'editUrl' => '/edit',
+        ])->render();
+        $readOnlyAction = view('vistas._reader_mode_action', [
+            'readerMode' => true,
+            'canEditCompletedView' => false,
+            'editUrl' => '/edit',
+        ])->render();
+        $dispatchReturnUrl = route('modules.almacen.despacho.index');
+        $dispatchReturnAction = view('vistas._reader_mode_action', [
+            'readerMode' => true,
+            'canEditCompletedView' => false,
+            'ticketUrl' => $dispatchReturnUrl,
+        ])->render();
+
+        $this->assertStringNotContainsString('Cancelar', $actions);
+        $this->assertStringNotContainsString('form-action-input', $actions);
+        $this->assertStringContainsString('Editar', $editAction);
+        $this->assertStringContainsString('Volver', $editAction);
+        $this->assertStringContainsString('href="' . $dispatchReturnUrl . '"', $dispatchReturnAction);
+        $this->assertStringContainsString('select.tomselect', $editAction);
+        $this->assertStringContainsString('.leaflet-container', $editAction);
+        $this->assertStringNotContainsString('Editar', $readOnlyAction);
+        $this->assertStringNotContainsString('MutationObserver', view('vistas._reader_mode_action', [
+            'readerMode' => false,
+        ])->render());
+    }
+
+    public function test_view_two_shows_previous_vista_one_comment(): void
+    {
+        $html = view('vistas.vista_2', [
+            'title' => 'Despacho de mercadería',
+            'ticket' => (object) ['idticket' => 1],
+            'vista' => (object) ['idvista' => 2],
+            'currentStep' => 2,
+            'totalSteps' => 7,
+            'clienteNuevo' => true,
+            'previousViewComments' => [[
+                'name' => 'Asignación de placas y servicios',
+                'comment' => 'Observación guardada en Vista 1',
+            ]],
+            'tempData' => [
+                'comentario_vista1' => 'Observación guardada en Vista 1',
+                'comentario_devolucion' => 'Completa el IMEI pendiente.',
+            ],
+            'cotizaciones' => [(object) [
+                'nroCotizacion' => 'COT-1',
+                'cliente_idcliente' => 'CLIENTE-1',
+            ]],
+            'equipamiento' => [],
+        ])->render();
+
+        $this->assertStringContainsString('<details', $html);
+        $this->assertStringContainsString('Cliente Nuevo', $html);
+        $this->assertStringContainsString('Comentario de Asignación de placas y servicios', $html);
+        $this->assertStringContainsString('Observación guardada en Vista 1', $html);
+        $this->assertStringContainsString('Observación de devolución', $html);
+        $this->assertStringNotContainsString('name="comentario_devolucion"', $html);
+        $this->assertStringContainsString('textarea id="comentario" name="comentario"', $html);
+        $this->assertStringContainsString('Completa el IMEI pendiente.', $html);
+        $this->assertStringContainsString("if (select.matches(':disabled')) instance.disable();", $html);
+        $this->assertStringNotContainsString('id="comentario" required', $html);
+    }
+
+    public function test_client_status_uses_vista_one_new_client_selection(): void
+    {
+        $newClient = view('vistas._client_status', ['clienteNuevo' => true])->render();
+        $existingClient = view('vistas._client_status', ['clienteNuevo' => false])->render();
+
+        $this->assertStringContainsString('Cliente Nuevo', $newClient);
+        $this->assertStringContainsString('Cliente no es nuevo', $existingClient);
+    }
+
+    public function test_previous_view_comments_use_stage_names_and_preserve_flow_order(): void
+    {
+        $comments = (new TicketsService())->previousViewComments([
+            'comentario_vista1' => 'Comentario inicial',
+            'comentario' => 'Comentario de despacho',
+            'comentario_vista3' => '   ',
+            'comentario_vista4' => 'Comentario de recepción',
+            'comentarios' => [
+                2 => 'Comentario de carga',
+                3 => 'Comentario de programación',
+            ],
+        ], [
+            (object) ['vista_idvista' => 1, 'vista_nombre' => 'Asignación de placas y servicios'],
+            (object) ['vista_idvista' => 2, 'vista_nombre' => 'Despacho de mercadería'],
+            (object) ['vista_idvista' => 3, 'vista_nombre' => 'Confirmación de equipamiento'],
+            (object) ['vista_idvista' => 4, 'vista_nombre' => 'Confirmación de recepción'],
+            (object) ['vista_idvista' => 5, 'vista_nombre' => 'Carga en sistema'],
+            (object) ['vista_idvista' => 6, 'vista_nombre' => 'Programación'],
+        ]);
+
+        $this->assertSame([
+            ['name' => 'Asignación de placas y servicios', 'comment' => 'Comentario inicial'],
+            ['name' => 'Despacho de mercadería', 'comment' => 'Comentario de despacho'],
+            ['name' => 'Confirmación de recepción', 'comment' => 'Comentario de recepción'],
+            ['name' => 'Carga en sistema', 'comment' => 'Comentario de carga'],
+            ['name' => 'Programación', 'comment' => 'Comentario de programación'],
+        ], $comments);
+    }
+
+    public function test_vista_three_does_not_offer_return_when_some_equipment_data_is_missing(): void
+    {
+        $html = view('vistas.vista_3', [
+            'title' => 'Confirmación de equipamiento',
+            'ticket' => (object) ['idticket' => 1],
+            'vista' => (object) ['idvista' => 3],
+            'currentStep' => 3,
+            'totalSteps' => 7,
+            'previousViewComments' => [
+                [
+                    'name' => 'Asignación de placas y servicios',
+                    'comment' => 'Comentario inicial',
+                ],
+                [
+                    'name' => 'Despacho de mercadería',
+                    'comment' => 'Comentario de despacho',
+                ],
+            ],
+            'cotizaciones' => [(object) [
+                'nroCotizacion' => 'COT-1',
+                'cliente_idcliente' => 'CLIENTE-1',
+            ]],
+            'equipamiento' => [(object) [
+                'iddetalleCotizacion' => 10,
+                'producto' => 'Equipo de prueba',
+                'cantidad' => 1,
+                'imeis_seleccionados' => ['IMEI-10'],
+                'placas_seleccionadas' => ['ABC-123'],
+                'numeros_seleccionados' => [''],
+            ]],
+            'componentAssignments' => ['sensors' => [], 'accessories' => []],
+            'tempData' => [],
+            'advanceUrl' => '/advance',
+            'cancelUrl' => '/cancel',
+            'lockResource' => 'ticket.vista',
+            'lockId' => '1',
+        ])->render();
+
+        $this->assertStringNotContainsString('back_to_2', $html);
+        $this->assertStringNotContainsString('>Devolver</button>', $html);
+        $tablePosition = strpos($html, '</table>');
+        $commentsPosition = strpos($html, '<details');
+        $this->assertNotFalse($tablePosition);
+        $this->assertNotFalse($commentsPosition);
+        $this->assertTrue($tablePosition < $commentsPosition);
+        $this->assertStringContainsString('#f0f9ff', $html);
+        $this->assertStringContainsString('#fffbeb', $html);
+    }
+
+    public function test_view_four_displays_the_vista_three_observation(): void
+    {
+        $html = view('vistas.vista_4', [
+            'title' => 'Confirmación de recepción de equipo',
+            'ticket' => (object) ['idticket' => 1],
+            'vista' => (object) ['idvista' => 4],
+            'currentStep' => 4,
+            'totalSteps' => 7,
+            'previousViewComments' => [[
+                'name' => 'Confirmación de equipamiento',
+                'comment' => 'Validar los datos observados.',
+            ]],
+            'cotizaciones' => [],
+            'equipamiento' => [],
+            'tempData' => [
+                'comentario_vista3' => 'Validar los datos observados.',
+                'comentario_vista4' => 'Equipo recibido conforme.',
+            ],
+            'canAdvance' => true,
+            'actionLabel' => 'Confirmar',
+            'actionValue' => 'complete',
+            'errors' => new \Illuminate\Support\MessageBag(),
+            'advanceUrl' => '/advance',
+            'cancelUrl' => '/cancel',
+            'lockResource' => 'ticket.vista',
+            'lockId' => '1',
+        ])->render();
+
+        $this->assertStringContainsString('Comentario de Confirmación de equipamiento', $html);
+        $this->assertStringContainsString('Validar los datos observados.', $html);
+        $this->assertStringContainsString('Equipo recibido conforme.', $html);
+        $this->assertStringContainsString('¿Estás seguro que deseas guardar y continuar con el proceso?', $html);
+        $this->assertStringContainsString('¿Estás seguro que deseas devolver la gestión a la Vista 2?', $html);
+        $this->assertStringNotContainsString('>Devolver</button>', $html);
+        $this->assertStringContainsString('Confirmar', $html);
+        $formStart = strpos($html, '<form method="POST" action="/advance" data-lock-action="ticket.vista" class="mt-6">');
+        $commentField = strpos($html, 'id="comentario"');
+        $actionField = strpos($html, 'id="form-action-input"');
+        $formEnd = strpos($html, '</form>', $formStart);
+        $this->assertNotFalse($formStart);
+        $this->assertNotFalse($commentField);
+        $this->assertNotFalse($actionField);
+        $this->assertNotFalse($formEnd);
+        $this->assertTrue($formStart < $commentField && $commentField < $actionField && $actionField < $formEnd);
+    }
+
     public function test_resolve_cliente_data_uses_razon_social_and_idcliente_when_available(): void
     {
         $service = new TicketsService();
@@ -85,6 +412,43 @@ class TicketsServiceTest extends TestCase
         }
     }
 
+    public function test_persist_temp_session_stores_new_client_choice_and_clears_credentials_for_existing_client(): void
+    {
+        Schema::dropIfExists('ticket');
+        Schema::create('ticket', function (Blueprint $table): void {
+            $table->unsignedBigInteger('idticket')->primary();
+            $table->text('temp_data')->nullable();
+        });
+        DB::table('ticket')->insert([
+            'idticket' => 1,
+            'temp_data' => json_encode(['credenciales' => ['10' => ['usuario' => 'anterior', 'clave' => 'anterior']]]),
+        ]);
+
+        try {
+            $service = new TicketsService();
+            $newClientData = $service->persistTempSession(
+                Request::create('/', 'POST', ['cliente_nuevo' => '1']),
+                1,
+                'ticket_temp_1',
+                1,
+                'operador'
+            );
+            $existingClientData = $service->persistTempSession(
+                Request::create('/', 'POST', ['cliente_nuevo' => '0']),
+                1,
+                'ticket_temp_1',
+                1,
+                'operador'
+            );
+
+            $this->assertTrue($newClientData['cliente_nuevo']);
+            $this->assertFalse($existingClientData['cliente_nuevo']);
+            $this->assertSame([], $existingClientData['credenciales']);
+        } finally {
+            Schema::dropIfExists('ticket');
+        }
+    }
+
     public function test_persist_temp_session_keeps_each_view_comment_separate(): void
     {
         Schema::dropIfExists('ticket');
@@ -97,6 +461,8 @@ class TicketsServiceTest extends TestCase
         try {
             $service = new TicketsService();
             $commentsByView = [
+                3 => 'Observación de Vista 3',
+                4 => 'Comentario de Vista 4',
                 2 => 'Comentario de la vista 2',
                 5 => 'Comentario de la vista 5',
                 6 => 'Comentario de la vista 6',
@@ -118,6 +484,173 @@ class TicketsServiceTest extends TestCase
                 2 => 'Comentario de la vista 5',
                 3 => 'Comentario de la vista 6',
             ], $savedData['comentarios']);
+            $this->assertSame('Observación de Vista 3', $savedData['comentario_vista3']);
+            $this->assertSame('Comentario de Vista 4', $savedData['comentario_vista4']);
+        } finally {
+            Schema::dropIfExists('ticket');
+        }
+    }
+
+    public function test_persist_temp_session_updates_return_observation_without_replacing_view_comment(): void
+    {
+        Schema::dropIfExists('ticket');
+        Schema::create('ticket', function (Blueprint $table): void {
+            $table->unsignedBigInteger('idticket')->primary();
+            $table->text('temp_data')->nullable();
+        });
+        DB::table('ticket')->insert([
+            'idticket' => 1,
+            'temp_data' => json_encode([
+                'comentario_vista1' => 'Comentario propio de Vista 1',
+                'comentario_vista3' => 'Observación original',
+                'comentario_devolucion' => 'Observación original',
+            ]),
+        ]);
+
+        try {
+            $savedData = (new TicketsService())->persistTempSession(
+                Request::create('/', 'POST', [
+                    'comentario' => 'Comentario propio actualizado',
+                    'comentario_devolucion' => 'Observación editada en Vista 1',
+                ]),
+                1,
+                'ticket_temp_1',
+                1,
+                'operador'
+            );
+
+            $this->assertSame('Comentario propio actualizado', $savedData['comentario_vista1']);
+            $this->assertSame('Observación original', $savedData['comentario_vista3']);
+            $this->assertSame('Observación editada en Vista 1', $savedData['comentario_devolucion']);
+        } finally {
+            Schema::dropIfExists('ticket');
+        }
+    }
+
+    public function test_vista_one_persists_operators_and_clears_previous_phone_numbers(): void
+    {
+        Schema::dropIfExists('ticket');
+        Schema::create('ticket', function (Blueprint $table): void {
+            $table->unsignedBigInteger('idticket')->primary();
+            $table->text('temp_data')->nullable();
+        });
+        DB::table('ticket')->insert([
+            'idticket' => 1,
+            'temp_data' => json_encode([
+                'numeros' => ['10' => ['999111222']],
+                'planes' => ['10' => [0 => ['20_1']]],
+                'comentario' => 'Comentario previo de Vista 2',
+            ]),
+        ]);
+
+        try {
+            $savedData = (new TicketsService())->persistTempSession(
+                Request::create('/', 'POST', [
+                    'operadores' => ['10' => ['7']],
+                    'comentario' => ' Observación de Vista 1 ',
+                    'referencia_cliente' => [
+                        'fecha_inicio' => '2026-12-03T08:30',
+                        'fecha_fin' => '2026-12-03T10:30',
+                        'ubicacion' => 'Av. Lima 123',
+                        'latitud' => '-12.0464',
+                        'longitud' => '-77.0428',
+                    ],
+                ]),
+                1,
+                'ticket_temp_1',
+                1,
+                'operador'
+            );
+
+            $this->assertSame(['10' => ['7']], $savedData['operadores']);
+            $this->assertSame([], $savedData['numeros']);
+            $this->assertSame(['10' => [0 => ['20_1']]], $savedData['planes']);
+            $this->assertSame('Observación de Vista 1', $savedData['comentario_vista1']);
+            $this->assertSame('Comentario previo de Vista 2', $savedData['comentario']);
+            $this->assertSame([
+                'fecha_inicio' => '2026-12-03T08:30',
+                'fecha_fin' => '2026-12-03T10:30',
+                'ubicacion' => 'Av. Lima 123',
+                'latitud' => '-12.0464',
+                'longitud' => '-77.0428',
+            ], $savedData['referencia_cliente']);
+        } finally {
+            Schema::dropIfExists('ticket');
+        }
+    }
+
+    public function test_vista_one_keeps_phone_numbers_for_unchanged_operators(): void
+    {
+        Schema::dropIfExists('ticket');
+        Schema::create('ticket', function (Blueprint $table): void {
+            $table->unsignedBigInteger('idticket')->primary();
+            $table->text('temp_data')->nullable();
+        });
+        DB::table('ticket')->insert([
+            'idticket' => 1,
+            'temp_data' => json_encode([
+                'operadores' => ['10' => ['7', '8']],
+                'numeros' => ['10' => ['555111111', '555222222']],
+            ]),
+        ]);
+
+        try {
+            $savedData = (new TicketsService())->persistTempSession(
+                Request::create('/', 'POST', [
+                    'operadores' => ['10' => ['7', '9']],
+                ]),
+                1,
+                'ticket_temp_1',
+                1,
+                'operador'
+            );
+
+            $this->assertSame(['10' => ['555111111']], $savedData['numeros']);
+            $this->assertSame(['10' => ['7', '9']], $savedData['operadores']);
+        } finally {
+            Schema::dropIfExists('ticket');
+        }
+    }
+
+    public function test_partial_save_preserves_existing_unit_assignments_and_adds_missing_values(): void
+    {
+        Schema::dropIfExists('ticket');
+        Schema::create('ticket', function (Blueprint $table): void {
+            $table->unsignedBigInteger('idticket')->primary();
+            $table->text('temp_data')->nullable();
+        });
+        DB::table('ticket')->insert([
+            'idticket' => 1,
+            'temp_data' => json_encode([
+                'persisted_units' => ['10:0' => '2026-12-04 10:00:00'],
+                'imeis' => ['10' => [0 => 'IMEI-GUARDADO', 1 => '']],
+                'placas' => ['10' => [0 => 'ABC-123', 1 => '']],
+                'numeros' => ['10' => [0 => '999111222', 1 => '']],
+                'operadores' => ['10' => [0 => '1', 1 => '']],
+            ]),
+        ]);
+
+        try {
+            $savedData = (new TicketsService())->persistTempSession(
+                Request::create('/', 'POST', [
+                    'action' => 'partial_save',
+                    'imeis' => ['10' => [0 => 'IMEI-ALTERADO', 1 => 'IMEI-NUEVO']],
+                    'placas' => ['10' => [0 => 'XYZ-999', 1 => 'DEF-456']],
+                    'numeros' => ['10' => [0 => '999000000', 1 => '988111222']],
+                    'operadores' => ['10' => [0 => '2', 1 => '2']],
+                ]),
+                2,
+                'ticket_temp_1',
+                1,
+                'operador'
+            );
+
+            $this->assertSame('IMEI-GUARDADO', $savedData['imeis']['10'][0]);
+            $this->assertSame('ABC-123', $savedData['placas']['10'][0]);
+            $this->assertSame('999111222', $savedData['numeros']['10'][0]);
+            $this->assertSame('IMEI-NUEVO', $savedData['imeis']['10'][1]);
+            $this->assertSame('DEF-456', $savedData['placas']['10'][1]);
+            $this->assertSame('988111222', $savedData['numeros']['10'][1]);
         } finally {
             Schema::dropIfExists('ticket');
         }

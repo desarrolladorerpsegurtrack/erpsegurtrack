@@ -1475,6 +1475,42 @@ class CxcAutomaticPeriodGenerationTest extends TestCase
         $this->assertSame(2217.5, $pendingVehicle['monto_pagado_periodo']);
     }
 
+    public function test_partial_payment_takes_priority_over_withholding_for_group_balance_and_actions(): void
+    {
+        $partialService = $this->serviceCxcRow(
+            901,
+            'CXC 23/10/2026 a 23/11/2026 SC-41',
+            '2026-11-23',
+            'Pendiente Pago parcial',
+            'F001-DET'
+        );
+        $partialService->cxc_montoOriginal = 1837.87;
+        $partialService->cxc_montoActual = 221.47;
+        $partialService->monto = 1837.87;
+        $partialService->dias_restantes = 0;
+
+        $withholdingService = clone $partialService;
+        $withholdingService->idcuentasPorCobrar = 902;
+        $withholdingService->idservicioCliente = 42;
+        $withholdingService->cxc_estado = 'Pendiente a Detracción';
+        $withholdingService->cxc_montoOriginal = 1102.13;
+        $withholdingService->cxc_montoActual = 132.33;
+        $withholdingService->monto = 1102.13;
+        $withholdingService->dias_restantes = 0;
+
+        $groups = (new \ReflectionMethod(CuentasPorCobrarService::class, 'groupServices'))
+            ->invoke(new CuentasPorCobrarService(), collect([$partialService, $withholdingService]), collect(), [], collect());
+
+        $this->assertCount(1, $groups);
+        $this->assertSame('Pendiente Pago parcial', $groups[0]['cxc_estado']);
+        $this->assertSame(901, $groups[0]['cxc_id']);
+        $this->assertSame(353.8, $groups[0]['monto_saldo']);
+        $this->assertSame([901, 902], $groups[0]['cxc_ids']);
+        $this->assertSame('Pendiente Pago parcial', $groups[0]['tipos_servicios'][0]['cxc_estado']);
+        $this->assertSame(353.8, $groups[0]['tipos_servicios'][0]['monto_saldo']);
+        $this->assertSame([901, 902], $groups[0]['tipos_servicios'][0]['cxc_ids']);
+    }
+
     public function test_pending_withholding_paid_amount_uses_only_active_customer_payments_for_its_cxc(): void
     {
         Schema::create('bancos', function (Blueprint $table): void {

@@ -518,9 +518,7 @@ use Illuminate\Support\Carbon; @endphp
         {{-- ===== TABLAS DE ÍTEMS ===== --}}
         @foreach($quotesData as $qData)
             @php
-                $groupItems = collect($qData['items'] ?? [])->sortByDesc(function ($item) {
-                    return (float) ($item->precioUnitario ?? 0);
-                });
+                $groupItems = collect($qData['items'] ?? []);
                 $showDiscountColumn = $groupItems->contains(function ($item) {
                     return isset($item->descuento)
                         && is_numeric($item->descuento)

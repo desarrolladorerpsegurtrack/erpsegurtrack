@@ -9,6 +9,11 @@ import '../tailwise/js/vendors/calendar/plugins/list.js';
 const calendarElement = document.querySelector('[data-programaciones-calendar]');
 
 if (calendarElement) {
+    const config = window.programacionesCalendarConfig;
+    if (!config) {
+        throw new Error('Falta la configuración de acciones del calendario de Programaciones.');
+    }
+
     if (typeof window.Calendar !== 'function') {
         throw new Error('No se pudo cargar el calendario de Programaciones.');
     }
@@ -39,15 +44,49 @@ if (calendarElement) {
 
     const DAY_NAMES = ['DOM', 'LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB'];
     const eventModal = document.querySelector('[data-programaciones-event-modal]');
+    if (!eventModal) {
+        throw new Error('No se encontró el modal de detalle de Programaciones.');
+    }
     document.body.append(eventModal);
-    const eventModalTitle = eventModal.querySelector('[data-event-detail-title]');
-    const eventModalTicket = eventModal.querySelector('[data-event-detail-ticket]');
-    const eventModalComponents = eventModal.querySelector('[data-event-detail-components]');
-    const eventModalCloseButton = eventModal.querySelector('.programaciones-event-modal__close');
+    const requireModalElement = (selector) => {
+        const element = eventModal.querySelector(selector);
+        if (!element) {
+            throw new Error(`Falta el elemento ${selector} en el modal de Programaciones.`);
+        }
+
+        return element;
+    };
+    const eventModalCompany = requireModalElement('[data-event-detail-company]');
+    const eventModalTicket = requireModalElement('[data-event-detail-ticket]');
+    const eventModalActions = requireModalElement('[data-event-detail-actions]');
+    const eventModalReprogramLink = requireModalElement('[data-event-detail-reprogram]');
+    const eventModalComponents = requireModalElement('[data-event-detail-components]');
+    const eventModalCloseButton = requireModalElement('.programaciones-event-modal__close');
+    const eventModalTechnicians = requireModalElement('[data-event-detail-technicians]');
+    const eventModalDetails = {
+        plate: requireModalElement('[data-event-detail-plate]'),
+        vehicle: requireModalElement('[data-event-detail-vehicle]'),
+        start: requireModalElement('[data-event-detail-start]'),
+        end: requireModalElement('[data-event-detail-end]'),
+        service: requireModalElement('[data-event-detail-service]'),
+        equipment: requireModalElement('[data-event-detail-equipment]'),
+        imei: requireModalElement('[data-event-detail-imei]'),
+        phoneNumber: requireModalElement('[data-event-detail-phone-number]'),
+        operator: requireModalElement('[data-event-detail-operator]'),
+        location: requireModalElement('[data-event-detail-location]'),
+        contactName: requireModalElement('[data-event-detail-contact-name]'),
+        contactPhone: requireModalElement('[data-event-detail-contact-phone]'),
+        contactType: requireModalElement('[data-event-detail-contact-type]'),
+        observation: requireModalElement('[data-event-detail-observation]'),
+    };
     let eventModalTrigger = null;
 
     const asDate = (value) => value instanceof Date ? value : new Date(value);
     const formatDateAndTime = (value) => {
+        if (value === null || value === undefined || value === '') {
+            return '-';
+        }
+
         const date = asDate(value);
         if (Number.isNaN(date.getTime())) {
             return '-';
@@ -64,11 +103,11 @@ if (calendarElement) {
             hourCycle: 'h23',
         });
 
-        return `${datePart}\n${timePart}`;
+        return `${datePart} ${timePart}`;
     };
 
-    const setDetailText = (selector, value, fallback = '-') => {
-        eventModal.querySelector(selector).textContent = value || fallback;
+    const setDetailText = (element, value, fallback = '-') => {
+        element.textContent = value || fallback;
     };
 
     const normalizedComponentText = (component) => `${component.type || ''} ${component.product || ''}`
@@ -103,33 +142,41 @@ if (calendarElement) {
 
     const openEventDetails = (event, trigger) => {
         const details = event.extendedProps || {};
-        eventModalTitle.textContent = details.service || 'Programación técnica';
+        setDetailText(eventModalCompany, details.company, 'Sin datos');
         eventModalTicket.textContent = `Gestión #${details.ticket || '-'}`;
+        eventModalReprogramLink.hidden = !details.canReprogram;
+        eventModalActions.hidden = eventModalReprogramLink.hidden;
+        if (details.canReprogram) {
+            const reprogramUrl = new URL(config.operationsUrl, window.location.origin);
+            reprogramUrl.searchParams.set('reprogram', String(details.operationId));
+            eventModalReprogramLink.href = reprogramUrl.toString();
+        }
         eventModalComponents.replaceChildren();
 
-        setDetailText('[data-event-detail-plate]', details.plate);
-        setDetailText('[data-event-detail-vehicle]', [details.vehicleBrand, details.vehicleModel].filter(Boolean).join(' · '));
-        setDetailText('[data-event-detail-start]', formatDateAndTime(event.start));
-        setDetailText('[data-event-detail-end]', formatDateAndTime(event.end));
-        setDetailText('[data-event-detail-service]', details.service);
-        setDetailText('[data-event-detail-equipment]', details.equipment);
-        setDetailText('[data-event-detail-imei]', details.imei);
-        setDetailText('[data-event-detail-location]', details.location);
-        setDetailText('[data-event-detail-contact-name]', details.contactName, 'Sin datos');
-        setDetailText('[data-event-detail-contact-phone]', details.contactPhone, 'Sin datos');
-        setDetailText('[data-event-detail-contact-type]', details.contactType, 'Sin datos');
-        setDetailText('[data-event-detail-observation]', details.observation, 'Sin observación');
+        setDetailText(eventModalDetails.plate, details.plate);
+        setDetailText(eventModalDetails.vehicle, [details.vehicleBrand, details.vehicleModel].filter(Boolean).join(' · '));
+        setDetailText(eventModalDetails.start, formatDateAndTime(details.startDateTime || event.start));
+        setDetailText(eventModalDetails.end, formatDateAndTime(details.endDateTime || event.end));
+        setDetailText(eventModalDetails.service, details.service);
+        setDetailText(eventModalDetails.equipment, details.equipment);
+        setDetailText(eventModalDetails.imei, details.imei);
+        setDetailText(eventModalDetails.phoneNumber, details.phoneNumber);
+        setDetailText(eventModalDetails.operator, details.operator);
+        setDetailText(eventModalDetails.location, details.location);
+        setDetailText(eventModalDetails.contactName, details.contactName, 'Sin datos');
+        setDetailText(eventModalDetails.contactPhone, details.contactPhone, 'Sin datos');
+        setDetailText(eventModalDetails.contactType, details.contactType, 'Sin datos');
+        setDetailText(eventModalDetails.observation, details.observation, 'Sin observación');
 
-        const techniciansContainer = eventModal.querySelector('[data-event-detail-technicians]');
-        techniciansContainer.replaceChildren();
+        eventModalTechnicians.replaceChildren();
         (details.technician || '').split(',').map((name) => name.trim()).filter(Boolean).forEach((name) => {
             const chip = document.createElement('span');
             chip.className = 'programaciones-event-modal__technician';
             chip.textContent = name;
-            techniciansContainer.append(chip);
+            eventModalTechnicians.append(chip);
         });
-        if (!techniciansContainer.childElementCount) {
-            techniciansContainer.textContent = 'Sin datos';
+        if (!eventModalTechnicians.childElementCount) {
+            eventModalTechnicians.textContent = 'Sin datos';
         }
 
         const components = Array.isArray(details.components) ? details.components : [];
@@ -138,6 +185,8 @@ if (calendarElement) {
 
         eventModalTrigger = trigger;
         eventModal.hidden = false;
+        document.documentElement.classList.add('programaciones-event-modal-open');
+        document.body.classList.add('programaciones-event-modal-open');
         eventModalCloseButton.focus();
     };
 
@@ -147,10 +196,43 @@ if (calendarElement) {
         }
 
         eventModal.hidden = true;
+        document.documentElement.classList.remove('programaciones-event-modal-open');
+        document.body.classList.remove('programaciones-event-modal-open');
         if (eventModalTrigger?.isConnected) {
             eventModalTrigger.focus();
         }
         eventModalTrigger = null;
+    };
+
+    const calendarFilterSelect = document.querySelector('[data-calendar-filter]');
+    const calendarEventsForDisplay = () => {
+        const filterType = calendarFilterSelect.value;
+        if (!filterType) {
+            return initialEvents;
+        }
+
+        return initialEvents
+            .map((event) => {
+                const details = event.extendedProps || {};
+                let title = event.title;
+
+                switch (filterType) {
+                    case 'technician':
+                        title = details.technician || title;
+                        break;
+                    case 'company':
+                        title = details.company || title;
+                        break;
+                    case 'time':
+                        title = details.timeLabel || title;
+                        break;
+                    case 'operationType':
+                        title = details.operationTypeLabel || title;
+                        break;
+                }
+
+                return { ...event, title };
+            });
     };
 
     eventModalCloseButton.addEventListener('click', closeEventDetails);
@@ -191,7 +273,12 @@ if (calendarElement) {
         nowIndicator: true, // Línea roja con la hora actual en tiempo real
         dayMaxEvents: true,
         editable: false,
-        events: initialEvents,
+        events: function (_fetchInfo, successCallback) {
+            successCallback(calendarEventsForDisplay());
+        },
+        eventDidMount: function (info) {
+            info.el.title = info.event.title;
+        },
         eventClick: function (info) {
             info.jsEvent.preventDefault();
             openEventDetails(info.event, info.el);
@@ -245,6 +332,10 @@ if (calendarElement) {
     });
 
     calendar.render();
+    document.querySelector('[data-calendar-filter-apply]').addEventListener('click', () => {
+        calendarElement.classList.toggle('programaciones-calendar--filtered', Boolean(calendarFilterSelect.value));
+        calendar.refetchEvents();
+    });
 
     window.programacionesCalendar = calendar;
     calendarElement._fullCalendar = calendar;

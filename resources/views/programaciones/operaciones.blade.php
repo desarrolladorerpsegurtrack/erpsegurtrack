@@ -6,7 +6,16 @@
             max-width: 380px !important;
         }
 
-        #list-table-wrapper.programaciones-operaciones-table table tr > td:nth-child(7) {
+        #list-table-wrapper.programaciones-operaciones-table table tbody tr > td:nth-child(3) > span,
+        #list-table-wrapper.programaciones-operaciones-table table tbody tr > td:nth-child(5) > span {
+            display: block;
+            max-width: 110px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap !important;
+        }
+
+        #list-table-wrapper.programaciones-operaciones-table table tr > td:nth-child(8) {
             text-align: center !important;
         }
     </style>
@@ -16,9 +25,12 @@
     <script>
         window.programacionesAttendanceConfig = {
             dataUrlTemplate: @json(route('modules.programaciones.operaciones.attendance.show', ['operationId' => '__OPERATION_ID__'])),
+            serviceStatusUrlTemplate: @json(route('modules.programaciones.operaciones.service-status.update', ['operationId' => '__OPERATION_ID__'])),
+            technicianAvailabilityUrl: @json(route('modules.programaciones.operaciones.technicians.availability')),
             locationSearchUrl: @json(route('modules.programaciones.operaciones.location.search')),
             locationReverseUrl: @json(route('modules.programaciones.operaciones.location.reverse')),
             storeUrl: @json(route('modules.programaciones.operaciones.attend')),
+            canEditServiceStatus: @json($canEditServiceStatus),
             csrfToken: @json(csrf_token()),
         };
     </script>

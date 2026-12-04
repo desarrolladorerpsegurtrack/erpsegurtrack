@@ -63,6 +63,8 @@ class PlanesServiciosController extends Controller
                 ['key' => 'empresa_label', 'label' => 'Empresa', 'type' => 'text', 'wrap' => true],
                 ['key' => 'detalle', 'label' => 'Detalle', 'type' => 'text', 'wrap' => true],
                 ['key' => 'tipo_elemento_label', 'label' => 'Tipo elemento', 'type' => 'text', 'wrap' => true],
+                ['key' => 'operador_label', 'label' => 'Operador', 'type' => 'text', 'wrap' => true],
+                ['key' => 'cantidad_datos', 'label' => 'Datos', 'type' => 'text'],
                 ['key' => 'precio_label', 'label' => 'Precio', 'type' => 'text'],
                 ['key' => 'periodo_label', 'label' => 'Periodo', 'type' => 'text', 'wrap' => true],
                 ['key' => 'renovacion_label', 'label' => 'Renovación', 'type' => 'text', 'wrap' => true],
@@ -84,6 +86,18 @@ class PlanesServiciosController extends Controller
                     'label' => 'Tipo elemento',
                     'type' => 'text',
                     'placeholder' => 'Buscar por tipo...',
+                ],
+                [
+                    'name' => 'operador_search',
+                    'label' => 'Operador',
+                    'type' => 'text',
+                    'placeholder' => 'Buscar por operador...',
+                ],
+                [
+                    'name' => 'datos_search',
+                    'label' => 'Datos',
+                    'type' => 'text',
+                    'placeholder' => 'Buscar por datos...',
                 ],
                 [
                     'name' => 'precio_search',
@@ -144,6 +158,8 @@ class PlanesServiciosController extends Controller
             ['key' => 'empresa_label', 'label' => 'Empresa'],
             ['key' => 'detalle', 'label' => 'Detalle'],
             ['key' => 'tipo_elemento_label', 'label' => 'Tipo elemento'],
+            ['key' => 'operador_label', 'label' => 'Operador'],
+            ['key' => 'cantidad_datos', 'label' => 'Datos'],
             ['key' => 'precio_label', 'label' => 'Precio'],
             ['key' => 'renovacion_label', 'label' => 'Renovación'],
             ['key' => 'periodo_label', 'label' => 'Periodo'],
@@ -293,6 +309,7 @@ class PlanesServiciosController extends Controller
             ->leftJoin('tecnologia as tg', 'a.tecnologia_idtecnologia', '=', 'tg.idtecnologia')
             ->leftJoin('unidadmedida as um', 'a.unidadMedida_idunidadMedida', '=', 'um.idunidadMedida')
             ->leftJoin('moneda as mn', 'a.moneda_idmoneda', '=', 'mn.idmoneda')
+            ->leftJoin('operador as o', 'a.operador_idoperador', '=', 'o.idoperador')
             ->where(function ($builder) {
                 $builder
                     ->whereRaw("LOWER(TRIM(COALESCE(te.nombre, ''))) LIKE '%plan%'")
@@ -312,13 +329,16 @@ class PlanesServiciosController extends Controller
                 'a.precio',
                 'a.renovacion',
                 'a.periodo',
-                DB::raw("CONCAT(COALESCE(ep.razonSocial, 'Sin razón social')) as empresa_label"),
+                'a.operador_idoperador',
+                'a.cantidad_datos',
+                DB::raw("COALESCE(ep.razonSocial, 'Sin razón social') as empresa_label"),
                 DB::raw("COALESCE(m.nombreModelo, 'Sin modelo') as modelo_label"),
                 DB::raw("COALESCE(ma.nombreMarca, 'Sin marca') as marca_label"),
                 DB::raw("COALESCE(NULLIF(CONCAT_WS('-', te.nombre, te.detalle, p.nombrePlataforma), ''), 'Sin tipo') as tipo_elemento_label"),
                 DB::raw("COALESCE(tg.nombreTecnologia, 'Sin tecnología') as tecnologia_label"),
                 DB::raw("COALESCE(um.nomenclatura, 'Sin unidad') as unidad_medida_label"),
-                DB::raw('COALESCE(mn.simbolo, "") as moneda_simbolo')
+                DB::raw('COALESCE(mn.simbolo, "") as moneda_simbolo'),
+                DB::raw("COALESCE(o.nombre, '-') as operador_label")
             );
 
         $search = trim((string) $request->input('q', ''));
@@ -337,6 +357,8 @@ class PlanesServiciosController extends Controller
                     ->orWhere('tg.nombreTecnologia', 'like', $term)
                     ->orWhere('um.detalle', 'like', $term)
                     ->orWhere('um.nomenclatura', 'like', $term)
+                    ->orWhere('o.nombre', 'like', $term)
+                    ->orWhere('a.cantidad_datos', 'like', $term)
                     ->orWhere('a.periodo', 'like', $term);
             });
         }
@@ -358,6 +380,16 @@ class PlanesServiciosController extends Controller
                         ->orWhere('te.detalle', 'like', $term)
                         ->orWhere('p.nombrePlataforma', 'like', $term);
             });
+        }
+
+        $operadorSearch = trim((string) $request->input('operador_search', ''));
+        if ($operadorSearch !== '') {
+            $query->where('o.nombre', 'like', '%' . $operadorSearch . '%');
+        }
+
+        $datosSearch = trim((string) $request->input('datos_search', ''));
+        if ($datosSearch !== '') {
+            $query->where('a.cantidad_datos', 'like', '%' . $datosSearch . '%');
         }
 
         $detalleSearch = trim((string) $request->input('detalle_search', ''));
@@ -492,6 +524,25 @@ class PlanesServiciosController extends Controller
                 'datalistOptions' => ['No','Mensual', '3 Meses', '6 Meses', '12 Meses', '18 Meses', '24 Meses', '36 Meses', '48 Meses'],
             ],
             [
+                'name' => 'operador_idoperador',
+                'type' => 'select',
+                'label' => 'Operador',
+                'required' => true,
+                'tomSelect' => true,
+                'optionsData' => $this->operadorOptions(),
+                'optionKey' => 'value',
+                'optionLabel' => 'label',
+                'placeholder' => 'Selecciona un operador',
+                'planOnly' => true,
+            ],
+            [
+                'name' => 'cantidad_datos',
+                'type' => 'data_quantity',
+                'label' => 'Datos',
+                'required' => true,
+                'planOnly' => true,
+            ],
+            [
                 'name' => 'detalle',
                 'type' => 'textarea',
                 'label' => 'Detalle',
@@ -508,10 +559,16 @@ class PlanesServiciosController extends Controller
             ->pluck('value')
             ->map(fn ($value) => (int) $value)
             ->all();
+        $tipoElementoId = $request->input('tipoElemento_idtipoElemento');
+        $isPlan = is_numeric($tipoElementoId)
+            && $this->isPlanTipoElemento((int) $tipoElementoId);
 
         $validated = $request->validate([
             'empresaPropietaria_RUC' => ['required', 'integer', Rule::exists('empresapropietaria', 'RUC')],
             'tipoElemento_idtipoElemento' => ['required', 'integer', Rule::in($allowedTipoElementoIds)],
+            'operador_idoperador' => [Rule::excludeIf(!$isPlan), Rule::requiredIf($isPlan), 'nullable', 'integer', Rule::exists('operador', 'idoperador')],
+            'cantidad_datos_cantidad' => [Rule::excludeIf(!$isPlan), Rule::requiredIf($isPlan), 'nullable', 'string', 'max:48', 'regex:/^\d+(?:\.\d+)?$/'],
+            'cantidad_datos_unidad' => [Rule::excludeIf(!$isPlan), Rule::requiredIf($isPlan), 'nullable', Rule::in(['MB', 'GB'])],
             'detalle' => ['nullable', 'string', 'max:200', 'regex:' . self::SAFE_TEXT_REGEX],
             'periodo' => [
                 'nullable',
@@ -530,10 +587,20 @@ class PlanesServiciosController extends Controller
 
     private function preparePayload(array $validated): array
     {
+        $isPlan = $this->isPlanTipoElemento((int) $validated['tipoElemento_idtipoElemento']);
+        $cantidadDatos = $validated['cantidad_datos_cantidad'] ?? null;
+        $cantidadDatosUnidad = $validated['cantidad_datos_unidad'] ?? null;
+
         return [
             'empresaPropietaria_RUC' => (int) $validated['empresaPropietaria_RUC'],
             'modelo_idmodelo' => null,
             'tipoElemento_idtipoElemento' => (int) $validated['tipoElemento_idtipoElemento'],
+            'operador_idoperador' => $isPlan && !empty($validated['operador_idoperador'])
+                ? (int) $validated['operador_idoperador']
+                : null,
+            'cantidad_datos' => $isPlan && $cantidadDatos !== null && $cantidadDatos !== '' && $cantidadDatosUnidad !== null
+                ? $cantidadDatos . strtoupper($cantidadDatosUnidad)
+                : null,
             'tecnologia_idtecnologia' => null,
             'unidadMedida_idunidadMedida' => null,
             'moneda_idmoneda' => !empty($validated['moneda_idmoneda']) ? (int) $validated['moneda_idmoneda'] : null,
@@ -548,6 +615,14 @@ class PlanesServiciosController extends Controller
         ];
     }
 
+    private function isPlanTipoElemento(int $tipoElementoId): bool
+    {
+        return DB::table('tipoelemento')
+            ->where('idtipoElemento', $tipoElementoId)
+            ->whereRaw("LOWER(TRIM(COALESCE(nombre, ''))) LIKE 'plan%'")
+            ->exists();
+    }
+
     private function defaultMonedaId(): int
     {
         $monedaId = DB::table('moneda')
@@ -560,7 +635,7 @@ class PlanesServiciosController extends Controller
     private function monedaOptions(): Collection
     {
         return DB::table('moneda')
-            ->select(['idmoneda', DB::raw('CONCAT(detalle) as moneda_label')])
+            ->select(['idmoneda', 'detalle as moneda_label'])
             ->where('idmoneda', '!=', 4)
             ->orderBy('detalle')
             ->get()
@@ -582,6 +657,22 @@ class PlanesServiciosController extends Controller
                 'value' => (string) $row->RUC,
                 'label' => trim((string) $row->RUC . ' - ' . trim((string) ($row->razonSocial ?? 'Sin razón social'))),
             ]);
+    }
+
+    private function operadorOptions(): Collection
+    {
+        return DB::table('operador')
+            ->orderBy('nombre')
+            ->orderBy('idoperador')
+            ->get()
+            ->map(function ($row): array {
+                $label = trim((string) ($row->nombre ?? ''));
+
+                return [
+                    'value' => (string) $row->idoperador,
+                    'label' => $label !== '' ? $label : (string) $row->idoperador,
+                ];
+            });
     }
 
     private function listaprecioOptions(): Collection

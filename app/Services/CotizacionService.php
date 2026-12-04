@@ -6,10 +6,13 @@ use App\Support\ErpPermission;
 use App\Support\ServicePeriod;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 
 class CotizacionService
 {
@@ -26,6 +29,59 @@ class CotizacionService
     public const STATE_FINALIZADO = '4';
 
     public const STATE_ANULADO = '5';
+
+    public function storeQuotationReferenceDocument(UploadedFile $file, string $quoteId, ?string $batchId = null): string
+    {
+        $path = $file->store($this->quotationReferenceDirectory($quoteId, $batchId), 'public');
+        if (!$path) {
+            throw new \RuntimeException('No se pudo guardar el documento de referencia de la cotización.');
+        }
+
+        return $path;
+    }
+
+    public function quotationReferenceDocumentPath(string $quoteId, ?string $batchId = null): ?string
+    {
+        $files = Storage::disk('public')->files($this->quotationReferenceDirectory($quoteId, $batchId));
+
+        foreach ($files as $path) {
+            if (preg_match('/\.(?:jpe?g|png|pdf)$/i', $path) === 1) {
+                return $path;
+            }
+        }
+
+        return null;
+    }
+
+    public function deleteQuotationReferenceDocuments(string $quoteId, ?string $batchId = null): void
+    {
+        $directory = $this->quotationReferenceDirectory($quoteId, $batchId);
+        $disk = Storage::disk('public');
+        if ($disk->files($directory) !== [] && !$disk->deleteDirectory($directory)) {
+            Log::warning('No se pudieron eliminar los documentos temporales de referencia de la cotización.', [
+                'directory' => $directory,
+            ]);
+        }
+    }
+
+    public function deleteOtherQuotationReferenceDocuments(string $quoteId, ?string $batchId, string $keepPath): void
+    {
+        $disk = Storage::disk('public');
+        foreach ($disk->files($this->quotationReferenceDirectory($quoteId, $batchId)) as $path) {
+            if ($path !== $keepPath && !$disk->delete($path)) {
+                Log::warning('No se pudo eliminar un documento de referencia anterior de la cotización.', [
+                    'path' => $path,
+                ]);
+            }
+        }
+    }
+
+    private function quotationReferenceDirectory(string $quoteId, ?string $batchId): string
+    {
+        $reference = trim((string) $batchId) !== '' ? trim((string) $batchId) : trim($quoteId);
+
+        return 'comprobante-cot/' . hash('sha256', $reference);
+    }
 
     public function prepareCreateViewData(Request $request): array
     {

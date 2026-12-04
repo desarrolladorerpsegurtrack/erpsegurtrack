@@ -1,14 +1,23 @@
 <tr class="[&_td]:last:border-b-0">
     @foreach($columns as $columnIndex => $column)
-        <td title="{{ data_get($row, $column['key']) ?? '-' }}" class="px-5 border-b dark:border-darkmode-300 border-dashed py-4 @if(($column['key'] ?? '') === 'estado') text-center align-middle @endif" style="max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+        <td title="{{ data_get($row, $column['key']) ?? '-' }}" class="px-1 border-b dark:border-darkmode-300 border-dashed py-4 @if(($column['key'] ?? '') === 'estado') text-center align-middle @endif" style="max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; @if(($column['key'] ?? '') === 'etapa_pendiente') background-color: #fed7aa !important; @elseif(($column['key'] ?? '') === 'etapa_realizada') background-color: #bfdbfe !important; @endif">
             @switch($column['type'] ?? 'text')
                 @case('text')
-                    @if(($column['key'] ?? '') === 'vista_actual')
+                    @if(($column['key'] ?? '') === 'etapa_realizada')
+                        <span class="block w-full truncate whitespace-nowrap font-bold">
+                            {{ data_get($row, $column['key']) ?? '-' }}
+                        </span>
+                        @if(!empty($row->etapa_realizada_usuario))
+                            <span class="block w-full truncate whitespace-nowrap text-[11px] font-medium text-slate-500">
+                                Último en atender: {{ $row->etapa_realizada_usuario }}
+                            </span>
+                        @endif
+                    @elseif(($column['key'] ?? '') === 'vista_actual')
                         <span class="block w-full truncate whitespace-nowrap font-bold">
                             {{ data_get($row, $column['key']) ?? '-' }}
                         </span>
                     @else
-                        <span class="block w-full truncate whitespace-nowrap font-medium">
+                        <span class="block w-full truncate whitespace-nowrap {{ ($column['key'] ?? '') === 'etapa_pendiente' ? 'font-bold' : 'font-medium' }}">
                             @if($column['key'] === 'idticket' && data_get($row, $column['key']))
                                 # {{ data_get($row, $column['key']) }}
                             @else
@@ -73,9 +82,22 @@
                             default       => ['bg' => '#f9fafb', 'text' => '#6b7280'],
                         };
                     @endphp
-                    <span class="inline-flex items-center whitespace-nowrap rounded-md border px-2.5 py-2 text-xs font-semibold" style="background-color: {{ $estadoColores['bg'] }}; color: {{ $estadoColores['text'] }};">
-                        {{ $estadoLabel }}
-                    </span>
+                    <button
+                        type="button"
+                        class="ticket-flow-status-trigger flex w-full flex-col items-center gap-1 focus:outline-none focus:ring-2 focus:ring-red-300"
+                        data-ticket-flow-status-trigger
+                        data-ticket-flow-status-url="{{ route('modules.tickets.flow-status', ['ticketId' => $row->idticket]) }}"
+                        data-ticket-id="{{ $row->idticket }}"
+                        aria-haspopup="dialog"
+                        aria-expanded="false"
+                        aria-label="Ver etapas de la gestión {{ $row->idticket }}">
+                        <span class="inline-flex items-center whitespace-nowrap rounded-md border px-2 py-1 text-xs font-semibold" style="background-color: {{ $estadoColores['bg'] }}; color: {{ $estadoColores['text'] }};">
+                            {{ $estadoLabel }}
+                        </span>
+                        @if(!empty($row->estado_fase_texto))
+                            <span class="whitespace-nowrap text-xs font-bold text-slate-500">{{ $row->estado_fase_texto }}</span>
+                        @endif
+                    </button>
                 @break
                 @case('custom')
                     {!! data_get($row, $column['key']) ?? '-' !!}
@@ -117,63 +139,12 @@
                 @break
             @endswitch
         </td>
+        @if(($showActionsColumn ?? true) && ($actionsColumnAfterFirst ?? false) && $loop->first)
+            @include('ticket.partials.actions-cell')
+        @endif
     @endforeach
 
-    @if($showActionsColumn ?? true)
-        <td class="px-5 border-b dark:border-darkmode-300 relative border-dashed py-4 dark:bg-darkmode-600">
-            <div class="flex items-center justify-center h-full">
-                @php
-                    $currentUser = session('erp_auth.usuario', '');
-                    $lockedByOther = !empty($row->locked_by_other);
-                    $lockedUser = $row->lock_usuario ?? ($row->historial_usuario ?? null);
-                    $estadoLabel = mb_strtolower(trim((string) ($row->estado ?? '')));
-                    $isResolved = in_array($estadoLabel, ['resuelto', 'cancelado', 'anulado'], true);
-                @endphp
-                @if(!$canAttend)
-                    <div class="flex flex-col items-center gap-2">
-                        <span class="inline-flex items-center justify-center rounded-md border px-3 py-2 text-sm font-semibold text-slate-500 bg-slate-100 border-slate-200">
-                            Seguimiento
-                        </span>
-                        @if($lockedUser)
-                            <span class="text-xs text-slate-500">Último en atender: {{ $lockedUser }}</span>
-                        @endif
-                    </div>
-                @elseif($isResolved)
-                    <div class="flex flex-col items-center gap-2">
-                        <button type="button" disabled class="inline-flex items-center justify-center rounded-md border px-3 py-2 text-sm font-semibold transition duration-200 opacity-60 cursor-not-allowed" style="color: #ffffff; background-color: #c71010;">
-                            Finalizado
-                        </button>
-                        @if($lockedUser)
-                            <span class="text-xs text-slate-500">Último en atender: {{ $lockedUser }}</span>
-                        @endif
-                    </div>
-                @else
-                    <div class="flex flex-col items-center gap-2">
-                        <div
-                            class="relative inline-flex"
-                            data-ticket-vistas-dropdown
-                            data-ticket-vistas-url="{{ route('modules.tickets.available-views', ['ticketId' => $row->idticket]) }}">
-                            <button
-                                type="button"
-                                data-ticket-vistas-toggle
-                                aria-haspopup="menu"
-                                aria-expanded="false"
-                                class="inline-flex items-center justify-center rounded-l-md border px-3 py-2 text-sm font-semibold transition duration-200"
-                                style="color: #ffffff; background-color: #c71010;">
-                                Atender
-                            </button>                           
-                            <div
-                                data-ticket-vistas-menu
-                                role="menu"
-                                class="fixed z-[99999] hidden max-h-64 min-w-56 overflow-y-auto rounded-md border border-slate-200 bg-white py-1 text-left text-xs shadow-xl">
-                            </div>
-                        </div>
-                        @if($lockedUser)
-                            <span class="text-xs text-slate-500">Último en atender: {{ $lockedUser }}</span>
-                        @endif
-                    </div>
-                @endif
-            </div>
-        </td>
+    @if(($showActionsColumn ?? true) && !($actionsColumnAfterFirst ?? false))
+        @include('ticket.partials.actions-cell')
     @endif
 </tr>

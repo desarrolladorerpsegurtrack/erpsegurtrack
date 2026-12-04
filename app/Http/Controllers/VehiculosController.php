@@ -446,7 +446,7 @@ class VehiculosController extends Controller
                     'consultButton' => true,
                     'consultButtonLabel' => 'Consultar',
                     'consultButtonUrl' => route('api.consultar.placa'),
-                    'consultTargetFields' => ['anio', 'marca', 'modelo', 'tipoUnidad_idtable1'],
+                    'consultTargetFields' => ['anio', 'marca', 'modelo', 'color', 'tipoUnidad_idtable1'],
                 ],
                 [
                     'name' => 'cliente_idcliente',
@@ -474,7 +474,7 @@ class VehiculosController extends Controller
                     'name' => 'anio',
                     'type' => 'text',
                     'label' => 'Año',
-                    'required' => true,
+                    'required' => false,
                     'minlength' => 4,
                     'maxlength' => 4,
                     'inputmode' => 'numeric',
@@ -542,7 +542,7 @@ class VehiculosController extends Controller
             'placa' => ['required', 'string', 'max:20', 'unique:vehiculo,placa', 'regex:' . self::SAFE_TEXT_REGEX],
             'cliente_idcliente' => ['required', 'exists:cliente,idcliente'],
             'tipoUnidad_idtable1' => ['required', 'exists:tipovehiculo,idtipoVehiculo'],
-            'anio' => ['required', 'integer', 'digits:4', 'min:1900', 'max:' . ((int) date('Y') + 1)],
+            'anio' => ['nullable', 'integer', 'digits:4', 'min:1900', 'max:' . ((int) date('Y') + 1)],
             'color' => ['nullable', 'string', 'max:20', 'regex:' . self::SAFE_TEXT_REGEX],
             'marca' => ['required', 'string', 'max:50', 'regex:' . self::SAFE_TEXT_REGEX],
             'modelo' => ['nullable', 'string', 'max:50', 'regex:' . self::SAFE_TEXT_REGEX],
@@ -607,7 +607,7 @@ class VehiculosController extends Controller
                     'consultButton' => true,
                     'consultButtonLabel' => 'Consultar',
                     'consultButtonUrl' => route('api.consultar.placa'),
-                    'consultTargetFields' => ['anio', 'marca', 'modelo', 'tipoUnidad_idtable1'],
+                    'consultTargetFields' => ['anio', 'marca', 'modelo', 'color', 'tipoUnidad_idtable1'],
                 ],
                 [
                     'name' => 'cliente_idcliente',
@@ -637,7 +637,7 @@ class VehiculosController extends Controller
                     'name' => 'anio',
                     'type' => 'text',
                     'label' => 'Año',
-                    'required' => true,
+                    'required' => false,
                     'minlength' => 4,
                     'maxlength' => 4,
                     'inputmode' => 'numeric',
@@ -882,7 +882,7 @@ class VehiculosController extends Controller
             ],
             'cliente_idcliente' => ['required', 'exists:cliente,idcliente'],
             'tipoUnidad_idtable1' => ['required', 'exists:tipovehiculo,idtipoVehiculo'],
-            'anio' => ['required', 'integer', 'digits:4', 'min:1900', 'max:' . ((int) date('Y') + 1)],
+            'anio' => ['nullable', 'integer', 'digits:4', 'min:1900', 'max:' . ((int) date('Y') + 1)],
             'color' => ['nullable', 'string', 'max:20', 'regex:' . self::SAFE_TEXT_REGEX],
             'marca' => ['required', 'string', 'max:50', 'regex:' . self::SAFE_TEXT_REGEX],
             'modelo' => ['nullable', 'string', 'max:50', 'regex:' . self::SAFE_TEXT_REGEX],
@@ -1004,10 +1004,10 @@ class VehiculosController extends Controller
         $apiData = is_array($payload['data'] ?? null)
             ? $payload['data']
             : (is_array($payload) ? $payload : []);
-        $clase = trim((string) ($apiData['clase'] ?? ''));
-        $tipoId = $this->resolveTipoVehiculoId($clase);
+        $tipo = trim((string) ($apiData['tipo'] ?? ''));
+        $tipoId = $this->resolveTipoVehiculoId($tipo);
 
-        if (!is_array($apiData) || ($clase === '' && empty($apiData['marca']) && empty($apiData['modelo']) && empty($apiData['anioFabricacion']))) {
+        if (!is_array($apiData) || ($tipo === '' && empty($apiData['marca']) && empty($apiData['modelo']) && empty($apiData['anioFabricacion']) && empty($apiData['color']))) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'No se encontraron datos para la placa indicada.',
@@ -1019,27 +1019,28 @@ class VehiculosController extends Controller
             'data' => [
                 'marca' => $apiData['marca'] ?? '',
                 'modelo' => $apiData['modelo'] ?? '',
+                'color' => $apiData['color'] ?? '',
                 'anio' => $apiData['anioFabricacion'] ?? '',
                 'tipoUnidad_idtable1' => $tipoId,
             ],
-            'message' => $tipoId === null && $clase !== ''
-                ? 'Se obtuvieron los datos, pero la clase no coincide con un tipo de vehículo registrado.'
+            'message' => $tipoId === null && $tipo !== ''
+                ? 'Se obtuvieron los datos, pero el tipo no coincide con un tipo de vehículo registrado.'
                 : null,
         ]);
     }
 
-    private function resolveTipoVehiculoId(string $clase): ?string
+    private function resolveTipoVehiculoId(string $tipo): ?string
     {
-        if ($clase === '') {
+        if ($tipo === '') {
             return null;
         }
 
-        $normalizedClase = Str::lower(Str::ascii(trim($clase)));
+        $normalizedTipo = Str::lower(Str::ascii(trim($tipo)));
         $tipo = DB::table('tipovehiculo')
             ->select('idtipoVehiculo', 'nombre')
             ->get()
-            ->first(function ($item) use ($normalizedClase) {
-                return Str::lower(Str::ascii(trim((string) $item->nombre))) === $normalizedClase;
+            ->first(function ($item) use ($normalizedTipo) {
+                return Str::lower(Str::ascii(trim((string) $item->nombre))) === $normalizedTipo;
             });
 
         return $tipo ? (string) $tipo->idtipoVehiculo : null;

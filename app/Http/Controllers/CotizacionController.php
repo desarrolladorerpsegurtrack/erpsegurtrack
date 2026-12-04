@@ -15,6 +15,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 
 class CotizacionController extends Controller
@@ -728,7 +729,7 @@ class CotizacionController extends Controller
                 'd.descuento',
                 'd.total',
             ])
-            ->orderBy('a.detalle')
+            ->orderBy('d.iddetalleCotizacion')
             ->get()
             ->map(function ($item) use ($quote) {
                 $item->tipo_nombre = trim((string) ($item->tipo_nombre ?? ''));
@@ -842,7 +843,7 @@ class CotizacionController extends Controller
                 'd.descuento',
                 'd.total',
             ])
-            ->orderBy('a.detalle')
+            ->orderBy('d.iddetalleCotizacion')
             ->get()
             ->map(function ($item) use ($quote) {
                 $item->tipo_nombre = trim((string) ($item->tipo_nombre ?? ''));
@@ -964,7 +965,7 @@ class CotizacionController extends Controller
                     'd.descuento',
                     'd.total',
                 ])
-                ->orderBy('a.detalle')
+                ->orderBy('d.iddetalleCotizacion')
                 ->get()
                 ->map(function ($item) use ($quote) {
                     $item->tipo_nombre = trim((string) ($item->tipo_nombre ?? ''));
@@ -1739,6 +1740,10 @@ class CotizacionController extends Controller
 
     public function approve(Request $request, string $id): RedirectResponse
     {
+        $request->validate([
+            'archivoReferencia' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
+        ]);
+
         if ($redirect = $this->assertLockAvailable($request, self::LOCK_RESOURCE, (string) $id, 'registro de cotización', 'modules.ventas.cotizaciones.index')) {
             return $redirect;
         }
@@ -1777,47 +1782,72 @@ class CotizacionController extends Controller
         $ticketId = null;
         $isGroup = $this->isCotizacionGroup($record);
         $referenciaToUse = trim((string) ($record->batch_id ?? '')) ?: $id;
+        $storedReferencePath = null;
 
-        DB::transaction(function () use ($id, $isGroup, $record, $newEstado, $currentUser, &$ticketId, $referenciaToUse) {
-            $lockedQuotesQuery = DB::table('cotizacion')
-                ->where($isGroup ? 'batch_id' : 'nroCotizacion', $isGroup ? $record->batch_id : $id)
-                ->orderBy('nroCotizacion')
-                ->lockForUpdate();
-            $lockedQuotes = $lockedQuotesQuery->get(['nroCotizacion', 'estado']);
+        if ($request->hasFile('archivoReferencia')) {
+            $storedReferencePath = $this->cotizacionService->storeQuotationReferenceDocument(
+                $request->file('archivoReferencia'),
+                $id,
+                $record->batch_id ?? null
+            );
+        }
 
-            if ($lockedQuotes->isEmpty() || $lockedQuotes->contains(
-                fn ($quote): bool => (string) ($quote->estado ?? '') !== CotizacionService::STATE_GENERADO
-            )) {
-                abort(422, 'Solo se puede aprobar una cotización en estado Generado.');
-            }
-
-            if ($isGroup) {
-                DB::table('cotizacion')
-                    ->where('batch_id', $record->batch_id)
-                    ->update(['estado' => $newEstado]);
-            } else {
-                DB::table('cotizacion')
-                    ->where('nroCotizacion', $id)
-                    ->update(['estado' => $newEstado]);
-            }
-
-            if ($newEstado === CotizacionService::STATE_APROBADO_SP) {
-                $approvedQuoteIds = DB::table('cotizacion')
+        try {
+            DB::transaction(function () use ($id, $isGroup, $record, $newEstado, $currentUser, &$ticketId, $referenciaToUse) {
+                $lockedQuotesQuery = DB::table('cotizacion')
                     ->where($isGroup ? 'batch_id' : 'nroCotizacion', $isGroup ? $record->batch_id : $id)
                     ->orderBy('nroCotizacion')
-                    ->pluck('nroCotizacion');
-                $this->cxcService->ensureQuotationReceivables(
-                    $approvedQuoteIds->map(static fn($quoteId): string => (string) $quoteId)->all()
-                );
-                DB::table('cuentasporcobrar')
-                    ->whereIn('descripcion', $approvedQuoteIds->map(
-                        static fn ($quoteId): string => 'COTIZACION:'.$quoteId
-                    ))
-                    ->update(['fechaRegistro' => now()->format('Y-m-d H:i:s')]);
+                    ->lockForUpdate();
+                $lockedQuotes = $lockedQuotesQuery->get(['nroCotizacion', 'estado']);
+
+                if ($lockedQuotes->isEmpty() || $lockedQuotes->contains(
+                    fn ($quote): bool => (string) ($quote->estado ?? '') !== CotizacionService::STATE_GENERADO
+                )) {
+                    abort(422, 'Solo se puede aprobar una cotización en estado Generado.');
+                }
+
+                if ($isGroup) {
+                    DB::table('cotizacion')
+                        ->where('batch_id', $record->batch_id)
+                        ->update(['estado' => $newEstado]);
+                } else {
+                    DB::table('cotizacion')
+                        ->where('nroCotizacion', $id)
+                        ->update(['estado' => $newEstado]);
+                }
+
+                if ($newEstado === CotizacionService::STATE_APROBADO_SP) {
+                    $approvedQuoteIds = DB::table('cotizacion')
+                        ->where($isGroup ? 'batch_id' : 'nroCotizacion', $isGroup ? $record->batch_id : $id)
+                        ->orderBy('nroCotizacion')
+                        ->pluck('nroCotizacion');
+                    $this->cxcService->ensureQuotationReceivables(
+                        $approvedQuoteIds->map(static fn($quoteId): string => (string) $quoteId)->all()
+                    );
+                    DB::table('cuentasporcobrar')
+                        ->whereIn('descripcion', $approvedQuoteIds->map(
+                            static fn ($quoteId): string => 'COTIZACION:'.$quoteId
+                        ))
+                        ->update(['fechaRegistro' => now()->format('Y-m-d H:i:s')]);
+                }
+
+                $ticketId = $this->createTicketForApprovedCotizacion($referenciaToUse, $currentUser);
+            });
+        } catch (\Throwable $exception) {
+            if ($storedReferencePath !== null) {
+                Storage::disk('public')->delete($storedReferencePath);
             }
 
-            $ticketId = $this->createTicketForApprovedCotizacion($referenciaToUse, $currentUser);
-        });
+            throw $exception;
+        }
+
+        if ($storedReferencePath !== null) {
+            $this->cotizacionService->deleteOtherQuotationReferenceDocuments(
+                $id,
+                $record->batch_id ?? null,
+                $storedReferencePath
+            );
+        }
 
         if ($isGroup) {
             $updatedCotizaciones = DB::table('cotizacion')->where('batch_id', $record->batch_id)->pluck('nroCotizacion');

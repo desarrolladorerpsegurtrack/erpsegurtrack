@@ -1,13 +1,13 @@
 @extends('dashboard.overview-1')
-@section('title', $title ?? 'Finalizar Ticket')
-@section('header', $title ?? 'Finalizar Ticket')
+@section('title', $title ?? 'Resumen Final del Ticket')
+@section('header', $title ?? 'Resumen Final del Ticket')
 @section('breadcrumb')
     <nav aria-label="breadcrumb" class="flex hidden flex-1 xl:block">
         <ol class="flex items-center text-theme-1">
             <li><a href="{{ route('home') }}">Inicio</a></li>
             <li
                 class="relative ml-5 pl-0.5 before:content-[''] before:w-[14px] before:h-[14px] before:bg-chevron-black before:transform before:rotate-[-90deg] before:bg-[length:100%] before:-ml-[1.125rem] before:absolute before:my-auto before:inset-y-0 text-slate-600 cursor-text">
-                <span>{{ $title ?? 'Finalizar Ticket' }}</span>
+                <span>{{ $title ?? 'Resumen Final del Ticket' }}</span>
             </li>
         </ol>
     </nav>
@@ -22,25 +22,16 @@
             aria-label="Paso {{ $currentStep }} de {{ $totalSteps }}">
             Fase {{ $currentStep }} de {{ $totalSteps }}
         </span>
-        @if(($vista->idvista ?? 0) >= 2 && ($vista->idvista ?? 0) <= 7)
-            <form method="POST" action="{{ $advanceUrl ?? '#' }}" class="shrink-0" id="rechazar-form" data-lock-action="ticket.vista">
-                @csrf
-                <input type="hidden" name="action" value="back_to_previous">
-                <input type="hidden" name="current_vista_id" value="{{ $vista->idvista ?? '' }}">
-                <button type="button" onclick="abrirModalRechazar()"
-                    class="inline-flex items-center justify-center rounded-md border border-slate-600 px-4 py-2 text-sm font-semibold text-slate-600 transition duration-200 hover:bg-slate-100" style="background-color: white;">
-                    <i data-lucide="x-circle" class="mr-2 h-4 w-4"></i>
-                    Rechazar
-                </button>
-            </form>
-        @endif
+        @include('vistas._reader_mode_action')
     </div>
+    @if($readerMode ?? false)
+        <fieldset disabled class="contents">
+    @endif
     @include('vistas._ticket-contacto')
     <div class="grid grid-cols-12 gap-6">
         <div class="col-span-12">
             @if(isset($cotizaciones) && count($cotizaciones) > 0)
                 @php
-                    $hasMissingImeis = false;
                 @endphp
                 @php
                     $cotizacionesToShow = collect($cotizaciones)->take(1);
@@ -50,6 +41,7 @@
                     <h2 class="mb-3 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
                         <i data-lucide="contact-round" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
                         Datos del Cliente y Cotización
+                        @include('vistas._client_status')
                     </h2>
                     @foreach($cotizacionesToShow as $cot)
                         @php
@@ -123,10 +115,6 @@
                                                     $numeroSeleccionado = $item->numeros_seleccionados[$i] ?? 'Sin número';
                                                     $imeiRaw = $item->imeis_seleccionados[$i] ?? '';
                                                     $imeiSeleccionado = trim((string) $imeiRaw) !== '' ? $imeiRaw : 'No asignado';
-                                                    if (trim((string) $imeiRaw) === '') {
-                                                        $hasMissingImeis = true;
-                                                    }
-
                                                     $placaSeleccionada = $item->placas_seleccionadas[$i] ?? 'Falta placa';
                                                     $planIds = $item->planes_seleccionados[$i] ?? [];
 
@@ -168,35 +156,22 @@
                         </div>
                     @endif
                 </div>
-                {{-- Comentario --}}
-                @if(!empty($comentarioTemporal))
-                    <div class="box p-5 mb-5">
-                        <h3 class="text-md font-semibold border-b pb-2 mb-3 text-slate-700">Comentario del Pedido</h3>
-                        <p class="text-slate-600 bg-slate-50 p-4 rounded-md border border-slate-200">{{ $comentarioTemporal }}</p>
-                    </div>
-                @endif
                 {{-- Formulario de Finalización --}}
+                @include('vistas._previous_comments')
                 <form id="ticket-flow-form" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista">
                     @csrf
                     <input type="hidden" name="current_vista_id" value="{{ $vista->idvista ?? '' }}">
                     <input type="hidden" id="erp-lock-resource" value="{{ $lockResource ?? 'ticket.vista' }}">
                     <input type="hidden" id="erp-lock-id" value="{{ $lockId ?? ($ticket->idticket ?? '') }}">
 
-                    @if($hasMissingImeis)
-                        <div class="alert alert-danger mt-5 p-4 rounded-md" role="alert">
-                            Faltan IMEIs por asignar. Regresa a la Vista 2 para completar la asignación antes de finalizar.
+                    @unless($canAdvance ?? false)
+                        <div class="alert alert-warning mt-5 rounded-md p-4" role="status">
+                            No se puede cerrar la gestión todavía. Deben estar completas y guardadas todas las unidades, y todos sus servicios deben figurar como finalizados en Operaciones.
                         </div>
-                        <input type="hidden" name="action" value="back_to_2">
-                        <div class="mt-6 flex justify-end">
-                            <button type="submit" class="inline-flex items-center justify-center rounded-md border border-primary bg-primary px-4 py-2 font-semibold text-white">
-                                Regresar a completar IMEIs
-                            </button>
-                        </div>
-                    @else
-                        <div class="mt-6 flex flex-wrap items-center justify-end gap-3">
-                            @include('vistas._actions')
-                        </div>
-                    @endif
+                    @endunless
+                    <div class="mt-6 flex flex-wrap items-center justify-end gap-3">
+                        @include('vistas._actions')
+                    </div>
                 </form>
 
             @else
@@ -206,6 +181,9 @@
             @endif
         </div>
     </div>
+    @if($readerMode ?? false)
+        </fieldset>
+    @endif
 @endsection
 @push('scripts')
     <script>

@@ -193,7 +193,7 @@
                             </select>
                         </label>
                         <label class="erp-service-filter-field">
-                            <span>Fecha Emisión</span>
+                            <span>Fecha Aprob.</span>
                             <input type="date" id="quote-filter-date" value="{{ $quoteFilters['quote_date'] ?? '' }}">
                         </label>
                         <div class="erp-service-filter-actions">
@@ -215,7 +215,7 @@
                                 <table class="erp-table erp-quotations-table">
                                     <thead>
                                         <tr>
-                                            @foreach(['', 'N° Cotiz', 'Cliente', 'Monto', 'Vigencia de oferta', 'Formato de pago', 'Fecha Emision', 'Grupo', 'Servicio', 'Estado', 'Acción'] as $heading)
+                                            @foreach(['', 'N° Cotiz', 'Cliente', 'Monto', 'Vigencia de oferta', 'Formato de pago', 'Fecha Aprob.', 'Grupo', 'Servicio', 'Estado', 'Acción'] as $heading)
                                                 <th>{{ $heading }}</th>
                                             @endforeach
                                         </tr>
@@ -262,7 +262,7 @@
                                             <th class="bg-slate-50">Monto</th>
                                             <th class="bg-slate-50">Vigencia de oferta</th>
                                             <th class="bg-slate-50">Formato de pago</th>
-                                            <th class="bg-slate-50">Fecha Emision</th>
+                                            <th class="bg-slate-50">Fecha Aprob.</th>
                                             <th class="bg-slate-50">Grupo</th>
                                             <th class="bg-slate-50">Servicio</th>
                                             <th class="bg-slate-50">Estado</th>
@@ -318,8 +318,8 @@
                                                 <td title="{{ $cotizacion->forma_pago_display ?? '-' }}">
                                                     {{ $cotizacion->forma_pago_display ?? '-' }}
                                                 </td>
-                                                <td title="{{ $cotizacion->fecha_emision_display ?? '-' }}">
-                                                    {{ $cotizacion->fecha_emision_display ?? '-' }}
+                                                <td title="{{ $cotizacion->fecha_aprob_display ?? '-' }}">
+                                                    {{ $cotizacion->fecha_aprob_display ?? '-' }}
                                                 </td>
                                                 <td title="{{ $cotizacion->grupo_display ?? 'Sin grupo' }}">
                                                     {{ $cotizacion->grupo_display ?? 'Sin grupo' }}
@@ -396,6 +396,7 @@
                                                                 style="width:76px;white-space:normal;line-height:1.1;text-align:center;"
                                                             @endif data-cotizacion-id="{{ $cotizacion->nroCotizacion ?? '' }}"
                                                             data-cotizacion-number="{{ $cotizacion->nroCotizacion ?? '' }}"
+                                                            data-cotizacion-reference-file-url="{{ $cotizacion->archivo_referencia_url ?? '' }}"
                                                             data-cotizacion-client="{{ $cotizacion->cliente_nombre ?? '-' }}"
                                                             data-cotizacion-client-id="{{ $cotizacion->cliente_idcliente ?? '' }}"
                                                             data-cotizacion-amount="{{ $cotizacion->monto_display ?? '-' }}"
@@ -3285,7 +3286,7 @@
                             : 'erp-table erp-quotations-table';
                         const headerLabels = tab === 'servicios'
                             ? ['', 'RUC', 'Cliente', 'N° UNID', 'N° SERV', 'Fecha Registro', 'Fecha Límite', 'Mes', 'Documento', 'Estado', 'Días Serv', 'Monto', 'Acción']
-                            : ['', 'N° Cotiz', 'Cliente', 'Monto', 'Vigencia de oferta', 'Formato de pago', 'Fecha Emision', 'Grupo', 'Servicio', 'Estado', 'Acción'];
+                            : ['', 'N° Cotiz', 'Cliente', 'Monto', 'Vigencia de oferta', 'Formato de pago', 'Fecha Aprob.', 'Grupo', 'Servicio', 'Estado', 'Acción'];
                         const thead = document.createElement('thead');
                         const headerRow = document.createElement('tr');
                         headerLabels.forEach((label) => {
@@ -10179,8 +10180,12 @@
             const gestionTitle = document.getElementById('erp-gestion-title');
             const gestionUploadBox = document.getElementById('erp-gestion-upload-box');
             const gestionFileName = document.getElementById('erp-gestion-file-name');
+            const gestionReferenceActions = document.getElementById('erp-gestion-reference-actions');
+            const gestionUseReferenceButton = document.getElementById('erp-gestion-use-reference');
+            const gestionPreviewReferenceButton = document.getElementById('erp-gestion-preview-reference');
             const gestionSaveButton = document.getElementById('erp-gestion-save');
             const gestionSavingStatus = document.getElementById('erp-gestion-saving-status');
+            let gestionReferenceFileUrl = '';
 
             const gestionForm = document.getElementById('erp-gestion-form');
             const gestionPaymentFormat = document.getElementById('erp-gestion-payment-format');
@@ -10997,10 +11002,12 @@
             gestionSolesExchangeRate?.addEventListener('input', updateGestionSolesAmount);
             gestionCompletionAmount?.addEventListener('input', updateGestionSolesAmount);
 
-            const openGestionModal = function (number, approveUrl, clientName, clientId, amountDisplay, paymentFormat, paymentId, currencyId, balance, reference, cxcState, creditTotal, paidInstallments, currencySymbol, nextInstallmentNumber, nextInstallmentPaymentId, nextInstallmentAmount, nextInstallmentDate, serviceType, completeWithholding, cxcId) {
+            const openGestionModal = function (number, approveUrl, clientName, clientId, amountDisplay, paymentFormat, paymentId, currencyId, balance, reference, cxcState, creditTotal, paidInstallments, currencySymbol, nextInstallmentNumber, nextInstallmentPaymentId, nextInstallmentAmount, nextInstallmentDate, serviceType, completeWithholding, cxcId, referenceFileUrl) {
                 if (!gestionModal) {
                     return;
                 }
+                gestionReferenceFileUrl = referenceFileUrl || '';
+                gestionReferenceActions?.classList.toggle('hidden', !gestionReferenceFileUrl);
                 if (gestionSaveButton) {
                     gestionSaveButton.disabled = false;
                 }
@@ -11273,7 +11280,8 @@
                         gestionButton.dataset.cotizacionNextInstallmentDate || '',
                         gestionButton.dataset.cotizacionService || '',
                         gestionButton.dataset.cotizacionCompleteWithholding === '1',
-                        gestionButton.dataset.cotizacionCxcId || ''
+                        gestionButton.dataset.cotizacionCxcId || '',
+                        gestionButton.dataset.cotizacionReferenceFileUrl || ''
                     );
                     return;
                 }
@@ -11361,6 +11369,52 @@
                     reader.readAsDataURL(file);
                 }
             };
+
+            gestionUseReferenceButton?.addEventListener('click', async function () {
+                if (!gestionReferenceFileUrl || !gestionFileInput) {
+                    return;
+                }
+
+                const originalLabel = gestionUseReferenceButton.textContent;
+                gestionUseReferenceButton.disabled = true;
+                gestionUseReferenceButton.textContent = 'Cargando...';
+                try {
+                    const response = await fetch(gestionReferenceFileUrl, { credentials: 'same-origin' });
+                    if (!response.ok) {
+                        throw new Error('No se pudo descargar el documento de referencia.');
+                    }
+
+                    const blob = await response.blob();
+                    const fileName = decodeURIComponent(new URL(gestionReferenceFileUrl, window.location.href).pathname.split('/').pop() || 'documento-referencia');
+                    const extension = fileName.slice(fileName.lastIndexOf('.')).toLowerCase();
+                    const mimeByExtension = {
+                        '.pdf': 'application/pdf',
+                        '.jpg': 'image/jpeg',
+                        '.jpeg': 'image/jpeg',
+                        '.png': 'image/png',
+                    };
+                    const allowedTypes = ['image/jpeg', 'image/png', 'application/pdf'];
+                    const mimeType = allowedTypes.includes(blob.type) ? blob.type : mimeByExtension[extension];
+                    if (!mimeType) {
+                        throw new Error('El documento de referencia no tiene un formato permitido.');
+                    }
+
+                    handleGestionFile(new File([blob], fileName, { type: mimeType }));
+                } catch (error) {
+                    gestionFileInput.value = '';
+                    gestionFileName.textContent = error.message || 'No se pudo cargar el documento de referencia.';
+                    gestionUploadBox?.classList.add('is-invalid');
+                } finally {
+                    gestionUseReferenceButton.disabled = false;
+                    gestionUseReferenceButton.textContent = originalLabel;
+                }
+            });
+
+            gestionPreviewReferenceButton?.addEventListener('click', function () {
+                if (!openDocumentPreview(gestionReferenceFileUrl, 'Vista previa del documento de referencia')) {
+                    gestionFileName.textContent = 'No se encontró el documento de referencia.';
+                }
+            });
 
             if (gestionFileInput) {
                 gestionFileInput.addEventListener('change', function (event) {
@@ -13059,9 +13113,21 @@
                 <input type="hidden" id="gestion-credit-note-id" name="nota_credito_ids[]" disabled>
                 <div class="erp-modal-body" style="padding: 1.25rem; display: flex; flex-direction: column; gap: 5px;">
                     <div>
-                        <span id="erp-gestion-section-title"
-                            style="font-size: 0.75rem; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: 0.05em; display: block; margin-bottom: 0.5rem;">DATOS
-                            DE COTIZACIÓN</span>
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:0.5rem;">
+                            <span id="erp-gestion-section-title"
+                                style="font-size: 0.75rem; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: 0.05em;">DATOS
+                                DE COTIZACIÓN</span>
+                            <div id="erp-gestion-reference-actions" class="hidden flex items-center gap-1">
+                                <button type="button" id="erp-gestion-use-reference"
+                                    class="rounded border  bg-danger px-2 py-1 text-xs font-semibold text-white">
+                                    Doc. referencia
+                                </button>
+                                <button type="button" id="erp-gestion-preview-reference"
+                                    class="rounded border px-2 py-1 text-xs font-semibold text-white" style="background-color: #334155;">
+                                    Ver
+                                </button>
+                            </div>
+                        </div>
 
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-2" style="margin-bottom: 0.30rem;">
                             <label style="font-size: 0.8125rem; font-weight: 600; color: #334155;">Cliente

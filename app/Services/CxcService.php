@@ -3053,7 +3053,43 @@ class CxcService
                     'pendiente',
                     '1',
                     '2',
+                    'cancelado detracción',
+                    'pendiente autodetracción',
+                    'pendiente autoretención',
+                    'pendiente a detracción',
+                    'pendiente a retención',
                 ];
+                $existingPendingWithholdingAmount = 0.0;
+                $existingPendingWithholdingByCxc = [];
+                if ($isPartialPaymentCompletion) {
+                    $pendingDetails = DB::table('detallecxc')
+                        ->whereIn('cuentasPorCobrar_idcuentasPorCobrar', $cxcs->pluck('idcuentasPorCobrar'))
+                        ->where('estado', '0')
+                        ->where(function ($query): void {
+                            $query->where('descripcion', 'like', 'Detracción pendiente:%')
+                                ->orWhere('descripcion', 'like', 'Retención pendiente:%');
+                        })
+                        ->get([
+                            'cuentasPorCobrar_idcuentasPorCobrar',
+                            'descripcion',
+                        ]);
+                    foreach ($pendingDetails as $pendingDetail) {
+                        if (preg_match(
+                            '/:\s*([0-9]+(?:\.[0-9]{1,2})?)/',
+                            (string) $pendingDetail->descripcion,
+                            $pendingAmountMatch
+                        ) !== 1) {
+                            continue;
+                        }
+                        $pendingCxcId = (int) $pendingDetail->cuentasPorCobrar_idcuentasPorCobrar;
+                        $pendingAmount = round((float) $pendingAmountMatch[1], 2);
+                        $existingPendingWithholdingByCxc[$pendingCxcId] = round(
+                            ($existingPendingWithholdingByCxc[$pendingCxcId] ?? 0) + $pendingAmount,
+                            2
+                        );
+                    }
+                    $existingPendingWithholdingAmount = round(array_sum($existingPendingWithholdingByCxc), 2);
+                }
                 if ($isPartialPaymentCompletion && $cxcs->contains(
                     fn ($cxc): bool => mb_strtolower(trim((string) $cxc->estado), 'UTF-8') !== 'pendiente pago parcial'
                         && (
@@ -3064,9 +3100,30 @@ class CxcService
                 )) {
                     throw new \RuntimeException('Una de las cuentas ya no está pendiente de completar su pago.');
                 }
-                if ($cxcs->contains(fn ($cxc): bool => (float) $cxc->montoActual < -0.005
-                    || in_array((string) $cxc->estado, ['3', 'CANCELADO', 'Cancelado Detracción', 'Pendiente Autodetracción', 'Pendiente Autoretención', 'Pendiente a Detracción', 'Pendiente a Retención'], true)
-                    || ((float) $cxc->montoActual <= 0.005 && !$this->isZeroValueServiceReceivable($cxc)))) {
+                $pendingWithholdingStates = [
+                    'cancelado detracción',
+                    'pendiente autodetracción',
+                    'pendiente autoretención',
+                    'pendiente a detracción',
+                    'pendiente a retención',
+                ];
+                if ($cxcs->contains(function ($cxc) use (
+                    $isPartialPaymentCompletion,
+                    $existingPendingWithholdingByCxc,
+                    $pendingWithholdingStates
+                ): bool {
+                    $cxcId = (int) $cxc->idcuentasPorCobrar;
+                    $state = mb_strtolower(trim((string) $cxc->estado), 'UTF-8');
+                    $hasPendingWithholding = in_array($state, $pendingWithholdingStates, true);
+
+                    return (float) $cxc->montoActual < -0.005
+                        || in_array($state, ['3', 'cancelado'], true)
+                        || ($hasPendingWithholding && (
+                            !$isPartialPaymentCompletion
+                            || ($existingPendingWithholdingByCxc[$cxcId] ?? 0) <= 0
+                        ))
+                        || ((float) $cxc->montoActual <= 0.005 && !$this->isZeroValueServiceReceivable($cxc));
+                })) {
                     throw new \RuntimeException('Una de las cuentas seleccionadas ya no tiene deuda pendiente.');
                 }
                 $paymentMethod = DB::table('formapago')
@@ -3199,8 +3256,13 @@ class CxcService
                         : round((float) $cxcs->sum(
                         fn ($cxc): float => max(0, (float) $cxc->montoOriginal)
                         ), 2);
-                    $partialCompletionDeduction = $applyWithholding
-                        ? self::calculatePaymentBreakdown(
+                    if ($existingPendingWithholdingAmount > $currentDebt + 0.01) {
+                        throw new \RuntimeException('La detracción/retención pendiente supera el saldo actual de las cuentas.');
+                    }
+                    $partialCompletionDeduction = $existingPendingWithholdingAmount > 0
+                        ? $existingPendingWithholdingAmount
+                        : ($applyWithholding
+                            ? self::calculatePaymentBreakdown(
                             $originalDebt,
                             $isRetention,
                             0,
@@ -3211,7 +3273,7 @@ class CxcService
                             $usdServiceDetractionEligible,
                             !$isUsdServiceDetraction
                         )['deduction']
-                        : 0.0;
+                            : 0.0);
                     $partialCompletionDeduction = round(min($currentDebt, $partialCompletionDeduction), 2);
                     $withholdingDecision = $partialCompletionDeduction > 0 ? 'pending' : '';
                     $expectedCashPayment = round($currentDebt - $partialCompletionDeduction, 2);
@@ -3248,28 +3310,6 @@ class CxcService
                         ? strtolower(trim((string) ($pagoData['withholding_decision'] ?? '')))
                         : '');
                 $partialWithholdingPayment = $quotationOperation && $withholdingDecision === 'partial_pending';
-                $existingPendingWithholdingAmount = 0.0;
-                if (
-                    $quotationOperation
-                    && mb_strtolower(trim((string) ($cxcs->first()->estado ?? '')), 'UTF-8') === 'pendiente pago parcial'
-                ) {
-                    $pendingDetail = DB::table('detallecxc')
-                        ->where('cuentasPorCobrar_idcuentasPorCobrar', $cxcs->first()->idcuentasPorCobrar)
-                        ->where('estado', '0')
-                        ->where(function ($query): void {
-                            $query->where('descripcion', 'like', 'Detracción pendiente:%')
-                                ->orWhere('descripcion', 'like', 'Retención pendiente:%');
-                        })
-                        ->orderByDesc('iddetalleCXC')
-                        ->first(['descripcion']);
-                    if ($pendingDetail && preg_match(
-                        '/:\s*([0-9]+(?:\.[0-9]{1,2})?)/',
-                        (string) $pendingDetail->descripcion,
-                        $pendingAmountMatch
-                    ) === 1) {
-                        $existingPendingWithholdingAmount = round((float) $pendingAmountMatch[1], 2);
-                    }
-                }
                 $serviceGrossRetentionPayment = !$quotationOperation
                     && $mode === 'total'
                     && $isRetention
@@ -3319,7 +3359,11 @@ class CxcService
                 } else {
                     $rate = 1.0;
                     if ($mode === 'total' && $withholdingDecision === 'full_pending') {
-                        $cashReceived = round(max(0, $gross - $preview['credit_applied']), 2);
+                        $cashReceived = round(max(0, (float) (
+                            $pagoData['montoPago']
+                            ?? $pagoData['monto_factura']
+                            ?? $gross
+                        )), 2);
                     } elseif ($mode === 'total' && $advancePeriods <= 0) {
                         $cashReceived = round(max(0, (float) (
                             $pagoData['montoPago']
@@ -3356,20 +3400,10 @@ class CxcService
                         && $cashReceived + 0.01 < $withholdingBreakdown['cash_due']
                         && $withholdingBreakdown['cash_due'] - $cashReceived <= 1.00
                     ) {
-                        $currencySymbol = (string) DB::table('moneda')
-                            ->where('idmoneda', $currencyId)
-                            ->value('simbolo');
-                        $currencySymbol = $currencySymbol !== '' ? $currencySymbol : 'S/';
-                        if (mb_strtolower($currencySymbol, 'UTF-8') === 's') {
-                            $currencySymbol = 'S/';
-                        }
-                        throw new \RuntimeException(sprintf(
-                            'Confirma la detracción/retención: el efectivo neto es %s %s y la detracción/retención es %s %s.',
-                            $currencySymbol,
-                            number_format($withholdingBreakdown['cash_due'], 2, '.', ','),
-                            $currencySymbol,
-                            number_format($withholdingBreakdown['deduction'], 2, '.', ',')
-                        ));
+                        $withholdingDecision = 'partial_pending';
+                        $partialWithholdingPayment = true;
+                        $pagoData['withholding_decision'] = $withholdingDecision;
+                        $preview = $withholdingBreakdown;
                     }
                 }
 
@@ -3445,7 +3479,7 @@ class CxcService
                         $expectedReceived = $withholdingDecision === 'full_pending'
                             ? round($gross - $preview['credit_applied'], 2)
                             : $preview['cash_due'];
-                        if ($withholdingDecision === 'full_pending' && abs($cashReceived - $expectedReceived) > 0.01) {
+                        if ($withholdingDecision === 'full_pending' && $cashReceived + 0.01 < $expectedReceived) {
                             throw new \RuntimeException('El monto no coincide con la opción de detracción/retención seleccionada.');
                         }
 
@@ -3465,9 +3499,11 @@ class CxcService
                         $breakdown['cash_due'] = $preview['cash_due'];
                         $breakdown['cash_received'] = $cashReceived;
                         $breakdown['cash_applied'] = $preview['cash_due'];
-                        $breakdown['new_credit'] = $withholdingDecision === 'pending'
-                            ? round(max(0, $cashReceived - $preview['cash_due']), 2)
-                            : 0.0;
+                        $breakdown['new_credit'] = $withholdingDecision === 'full_pending'
+                            ? round(max(0, $cashReceived - $expectedReceived), 2)
+                            : ($withholdingDecision === 'pending'
+                                ? round(max(0, $cashReceived - $preview['cash_due']), 2)
+                                : 0.0);
                         $breakdown['remaining_debt'] = $preview['deduction'];
                         $withholdingPending = $preview['deduction'];
                         $cashHeldForWithholding = $withholdingDecision === 'full_pending'
@@ -3551,14 +3587,24 @@ class CxcService
                 $pendingWithholdingByCxc = [];
                 if ($withholdingPending > 0 && $currentDebt > 0) {
                     $pendingWithholdingRemaining = $withholdingPending;
-                    foreach ($cxcs as $index => $pendingCxc) {
-                        $pendingDebt = round((float) $pendingCxc->montoActual, 2);
-                        $pendingAmount = $index === $cxcs->count() - 1
-                            ? $pendingWithholdingRemaining
-                            : round($withholdingPending * $pendingDebt / $currentDebt, 2);
-                        $pendingAmount = round(min($pendingDebt, max(0, $pendingAmount)), 2);
-                        $pendingWithholdingByCxc[(int) $pendingCxc->idcuentasPorCobrar] = $pendingAmount;
-                        $pendingWithholdingRemaining = round($pendingWithholdingRemaining - $pendingAmount, 2);
+                    if ($existingPendingWithholdingByCxc !== []) {
+                        if (abs($existingPendingWithholdingAmount - $withholdingPending) > 0.01) {
+                            throw new \RuntimeException('El detalle de detracción/retención pendiente no coincide con el saldo pendiente del grupo.');
+                        }
+                        foreach ($cxcs as $pendingCxc) {
+                            $pendingWithholdingByCxc[(int) $pendingCxc->idcuentasPorCobrar] =
+                                $existingPendingWithholdingByCxc[(int) $pendingCxc->idcuentasPorCobrar] ?? 0.0;
+                        }
+                    } else {
+                        foreach ($cxcs as $index => $pendingCxc) {
+                            $pendingDebt = round((float) $pendingCxc->montoActual, 2);
+                            $pendingAmount = $index === $cxcs->count() - 1
+                                ? $pendingWithholdingRemaining
+                                : round($withholdingPending * $pendingDebt / $currentDebt, 2);
+                            $pendingAmount = round(min($pendingDebt, max(0, $pendingAmount)), 2);
+                            $pendingWithholdingByCxc[(int) $pendingCxc->idcuentasPorCobrar] = $pendingAmount;
+                            $pendingWithholdingRemaining = round($pendingWithholdingRemaining - $pendingAmount, 2);
+                        }
                     }
                 }
                 $isGroupedCreditPlan = $cxcs->count() > 1

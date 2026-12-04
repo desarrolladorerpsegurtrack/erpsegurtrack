@@ -6,7 +6,9 @@ use App\Http\Controllers\CotizacionController;
 use App\Services\CotizacionService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
@@ -254,6 +256,32 @@ class CotizacionGestionStatusLinkTest extends TestCase
 
         $this->assertCount(1, $rows);
         $this->assertSame('CT-007', $rows->first()->nroCotizacion);
+    }
+
+    public function test_approval_saves_the_optional_reference_document(): void
+    {
+        config(['locks.enabled' => false]);
+        Storage::fake('public');
+        $this->createQuote('CT-009', 'IND-009', CotizacionService::STATE_GENERADO);
+        DB::table('tipooperacion')->delete();
+
+        $session = app('session')->driver();
+        $session->start();
+        $session->flush();
+        $session->put('erp_auth.usuario', 'test-user');
+        $request = Request::create('/modulos/ventas/cotizaciones/CT-009/aprobar', 'POST', ['origen' => 'cxc']);
+        $request->files->set('archivoReferencia', UploadedFile::fake()->image('referencia.png'));
+        $request->setLaravelSession($session);
+        app()->instance('request', $request);
+
+        $response = app(CotizacionController::class)->approve($request, 'CT-009');
+
+        $storedPath = app(CotizacionService::class)->quotationReferenceDocumentPath('CT-009', 'IND-009');
+        $this->assertSame(CotizacionService::STATE_APROBADO, DB::table('cotizacion')->where('nroCotizacion', 'CT-009')->value('estado'));
+        $this->assertNotNull($storedPath);
+        $this->assertStringStartsWith('comprobante-cot/', $storedPath);
+        Storage::disk('public')->assertExists($storedPath);
+        $this->assertSame(route('modules.ventas.cotizaciones.index'), $response->getTargetUrl());
     }
 
     private function createQuote(string $quoteId, string $reference, string $state, string $clientId = 'CLIENT-1'): void

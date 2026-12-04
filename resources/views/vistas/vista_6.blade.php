@@ -13,7 +13,6 @@
     </nav>
 @endsection
 @section('content')
-    @php $hasMissingImeis = false; @endphp
     <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-2xl font-semibold text-slate-900">
             <span class="h-5 w-1.5 shrink-0 rounded-full bg-danger" aria-hidden="true"></span>
@@ -23,19 +22,11 @@
             aria-label="Paso {{ $currentStep }} de {{ $totalSteps }}">
             Fase {{ $currentStep }} de {{ $totalSteps }}
         </span>
-        @if(($vista->idvista ?? 0) >= 2 && ($vista->idvista ?? 0) <= 7)
-            <form method="POST" action="{{ $advanceUrl ?? '#' }}" class="shrink-0" id="rechazar-form" data-lock-action="ticket.vista">
-                @csrf
-                <input type="hidden" name="action" value="back_to_previous">
-                <input type="hidden" name="current_vista_id" value="{{ $vista->idvista ?? '' }}">
-                <button type="button" onclick="abrirModalRechazar()"
-                    class="inline-flex items-center justify-center rounded-md border border-slate-600 bg-white px-4 py-2 text-sm font-semibold text-slate-600 transition duration-200 hover:bg-slate-100">
-                    <i data-lucide="x-circle" class="mr-2 h-4 w-4"></i>
-                    Rechazar
-                </button>
-            </form>
-        @endif
+        @include('vistas._reader_mode_action')
     </div>
+    @if($readerMode ?? false)
+        <fieldset disabled class="contents">
+    @endif
     <div class="box box--stacked grid grid-cols-12 gap-6">
         <div class="col-span-12 min-w-0">
             @if(isset($cotizaciones) && count($cotizaciones) > 0)
@@ -46,66 +37,60 @@
                     <h2 class="mb-3 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
                         <i data-lucide="file-text" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
                         Información de la Cotización
+                        @include('vistas._client_status')
                     </h2>
-                    @foreach($cotizacionesToShow as $cot)
-                        @php
-                            $fechaEmision = data_get($cot, 'fechaEmision') ?? data_get($cot, 'fechaHoraEmision');
-                        @endphp
-                        <div class="mb-4 rounded-xl border p-5" style="border: 2px solid #93c5fd; background-color: #eff6ff;">
-                            @php
-                                $clienteDocumento = preg_replace('/\D/', '', data_get($cot, 'cliente_idcliente', ''));
-                                $clienteTipo = strlen($clienteDocumento) === 8 ? 'DNI' : (strlen($clienteDocumento) > 8 ? 'RUC' : 'Documento');
-                                $grupoCliente = trim((string) data_get($cot, 'grupo_cliente_label', ''));
-                                $comentarioCotizacion = trim((string) data_get($cot, 'comentario', ''));
-                            @endphp
-                            <h3 class="mb-4 flex items-center gap-3 text-lg font-bold text-slate-900">
-                                <span class="flex h-9 w-9 items-center justify-center rounded-full" style="background-color: #dbeafe; color: #2563eb;">
-                                    <i data-lucide="user" class="h-5 w-5" aria-hidden="true"></i>
-                                </span>
-                                Datos del Cliente
-                            </h3>
-                            <div class="grid grid-cols-1 gap-x-8 gap-y-3 md:grid-cols-3">
-                                <div class="space-y-2 text-sm text-slate-800 md:border-r md:border-slate-200 md:pr-6">
-                                    <div><strong class="font-semibold text-slate-900">Fecha Emisión:</strong> {{ $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-' }}</div>
-                                    <div><strong class="font-semibold text-slate-900">Teléfono:</strong> {{ $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono' }}</div>
-                                    <div><strong class="font-semibold text-slate-900">Dirección:</strong> {{ $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección' }}</div>
-                                </div>
-                                <div class="pl-2 space-y-2 text-sm text-slate-800 md:border-r md:border-slate-200 md:px-6">
-                                    <div><strong class="font-semibold text-slate-900">Cliente:</strong> {{ $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-' }}</div>
-                                    <div><strong class="font-semibold text-slate-900">Correo:</strong> {{ $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo' }}</div>
-                                </div>
-                                <div class="pl-2 space-y-2 text-sm text-slate-800 md:pl-6">
-                                    <div><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong> {{ data_get($cot, 'cliente_idcliente', '-') }}</div>
-                                    <div><strong class="font-semibold text-slate-900">Grupo Cliente:</strong> {{ $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo' }}</div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="grid grid-cols-1 md:grid-cols-1 gap-4 mb-4">
-                            <div class="rounded-xl border p-4" style="border: 2px solid #fde68a; background-color: #fffbeb;">
-                                <h3 class="mb-3 flex items-center gap-3 text-base font-bold text-slate-900">
-                                    <span class="flex h-9 w-9 items-center justify-center rounded-full" style="background-color: #fef3c7; color: #d97706;">
-                                        <i data-lucide="message-circle" class="h-5 w-5" aria-hidden="true"></i>
-                                    </span>
-                                    Comentarios de la Cotización:
-                                </h3>
+                    @php
+                        $cotizacionesComentarios = $cotizacionesComentarios ?? collect([]);
+                    @endphp
+                    <div class="mb-4 overflow-x-auto">
+                        <div class="grid items-stretch gap-4" style="min-width: 640px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);">
+                            @foreach($cotizacionesToShow as $cot)
                                 @php
-                                    $cotizacionesComentarios = $cotizacionesComentarios ?? collect([]);
+                                    $fechaEmision = data_get($cot, 'fechaEmision') ?? data_get($cot, 'fechaHoraEmision');
+                                    $clienteDocumento = preg_replace('/\D/', '', data_get($cot, 'cliente_idcliente', ''));
+                                    $clienteTipo = strlen($clienteDocumento) === 8 ? 'DNI' : (strlen($clienteDocumento) > 8 ? 'RUC' : 'Documento');
+                                    $grupoCliente = trim((string) data_get($cot, 'grupo_cliente_label', ''));
                                 @endphp
-                                @if($cotizacionesComentarios->isNotEmpty())
-                                    <ol class="m-0 space-y-1 pl-5 text-sm text-slate-700">
-                                        @foreach($cotizacionesComentarios as $idx => $comentario)
-                                            @if(!empty($comentario->comentario))
-                                                <li class="mb-2 list-decimal break-words">{{ $comentario->comentario }}</li>
-                                            @endif
-                                        @endforeach
-                                    </ol>
-                                @else
-                                    <div class="pl-5 text-sm text-slate-600">No hay comentarios</div>
-                                @endif
-                            </div>
+                                <div class="min-w-0" style="padding: 18px 20px; border: 2px solid #93c5fd; border-radius: 12px; background-color: #eff6ff;">
+                                    <h3 class="mb-4 flex items-center gap-3 text-lg font-bold text-slate-900">
+                                        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style="background-color: #dbeafe; color: #2563eb;">
+                                            <i data-lucide="user" class="h-5 w-5" aria-hidden="true"></i>
+                                        </span>
+                                        Datos del Cliente
+                                    </h3>
+                                    <div class="space-y-2 text-sm text-slate-800">
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Fecha Emisión:</strong> {{ $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong> {{ data_get($cot, 'cliente_idcliente', '-') }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Cliente:</strong> {{ $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Correo:</strong> {{ $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Teléfono:</strong> {{ $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Dirección:</strong> {{ $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Grupo Cliente:</strong> {{ $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo' }}</div>
+                                    </div>
+                                </div>
+
+                                <div class="min-w-0" style="padding: 16px 20px; border: 2px solid #fde68a; border-radius: 12px; background-color: #fffbeb;">
+                                    <h3 class="mb-4 flex items-center gap-3 text-base font-bold text-slate-900">
+                                        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style="background-color: #fef3c7; color: #d97706;">
+                                            <i data-lucide="message-circle" class="h-5 w-5" aria-hidden="true"></i>
+                                        </span>
+                                        Comentarios de la Cotización
+                                    </h3>
+                                    @if($cotizacionesComentarios->isNotEmpty())
+                                        <ol class="m-0 space-y-1 pl-5 text-sm text-slate-700">
+                                            @foreach($cotizacionesComentarios as $comentario)
+                                                @if(!empty($comentario->comentario))
+                                                    <li class="mb-3 list-decimal break-words">{{ $comentario->comentario }}</li>
+                                                @endif
+                                            @endforeach
+                                        </ol>
+                                    @else
+                                        <div class="pl-5 text-sm text-slate-600">No hay comentarios</div>
+                                    @endif
+                                </div>
+                            @endforeach
                         </div>
-                    @endforeach
+                    </div>
 
                     @include('vistas._ticket-contacto')
 
@@ -115,12 +100,18 @@
                                 <i data-lucide="calendar-check-2" class="h-4 w-4 text-slate-500" aria-hidden="true"></i>
                                 Servicios programados
                             </h2>
-                            @if(!empty($programmedOperation))
-                                <span class="rounded-full px-3 py-1 text-xs font-semibold {{ ($programmedOperation['status'] ?? '') === '2' ? : 'bg-danger text-white' }}">
-                                    Operación: {{ $programmedOperation['status_label'] ?? 'Programado' }}
-                                </span>
-                            @endif
                         </div>
+
+                        @if(!empty($readyEquipmentUnitKeys))
+                            <div class="mb-4 flex items-start gap-2 rounded-lg  px-4 py-3 text-sm text-danger" role="status">
+                                <span>{{ count($readyEquipmentUnitKeys) }} vehículo(s) tienen todos sus servicios finalizados y se guardarán al confirmar esta vista. Los demás permanecerán pendientes.</span>
+                            </div>
+                        @else
+                            <div class="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800" role="status">
+                                <i data-lucide="triangle-alert" class="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true"></i>
+                                <span>No hay vehículos nuevos listos para guardar. Completa la programación de los pendientes antes de continuar.</span>
+                            </div>
+                        @endif
 
                         @if(count($programmedAssignments ?? []) > 0)
                             @php
@@ -133,19 +124,20 @@
                                         $hasAccessoryColumn = $hasAccessoryColumn || str_contains($programmedDeviceType, 'accesor');
                                     }
                                 }
-                                $tableMinWidth = 1725 + ($hasSensorColumn ? 220 : 0) + ($hasAccessoryColumn ? 220 : 0);
+                                $tableMinWidth = 2350 + ($hasSensorColumn ? 220 : 0) + ($hasAccessoryColumn ? 220 : 0);
                             @endphp
-                            <div class="mb-6 w-full min-w-0 max-w-full overflow-hidden rounded-2xl border border-slate-300 bg-slate-50 shadow-sm">
+                            <div class="mb-6 w-full min-w-0 max-w-full overflow-hidden rounded-md border border-slate-300 bg-slate-50 shadow-sm">
                                 <div class="max-h-[28rem] w-full min-w-0 max-w-full overflow-auto overscroll-contain">
                                     <table class="w-full table-fixed text-left text-sm text-slate-600" style="min-width: {{ $tableMinWidth }}px;">
                                         <colgroup>
                                             <col style="width: 90px;">
-                                            <col style="width: 145px;">
-                                            <col style="width: 190px;">
+                                            <col style="width: 135px;">
+                                            <col style="width: 210px;">
+                                            <col style="width: 160px;">
                                             <col style="width: 250px;">
                                             <col style="width: 120px;">
-                                            <col style="width: 140px;">
-                                            <col style="width: 180px;">
+                                            <col style="width: 120px;">
+                                            <col style="width: 120px;">
                                             <col style="width: 220px;">
                                             <col style="width: 220px;">
                                             @if($hasSensorColumn)
@@ -154,13 +146,14 @@
                                             @if($hasAccessoryColumn)
                                                 <col style="width: 220px;">
                                             @endif
-                                            <col style="width: 170px;">
+                                            <col style="width: 140px;">
                                         </colgroup>
                                         <thead class="text-[11px] uppercase tracking-wide text-slate-700">
                                             <tr>
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Placa</th>
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Vehículo</th>
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Equipo / IMEI</th>
+                                                <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Número Telefónico</th>
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Servicio</th>
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Fecha</th>
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Horario / duración</th>
@@ -173,7 +166,7 @@
                                                 @if($hasAccessoryColumn)
                                                     <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Accesorio</th>
                                                 @endif
-                                                <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Estado / acción</th>
+                                                <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Estado</th>
                                             </tr>
                                         </thead>
                                         <tbody class="divide-y divide-slate-200 bg-white">
@@ -216,6 +209,7 @@
                                                             <span class="text-xs text-slate-500">Sin equipo registrado</span>
                                                         @endforelse
                                                     </td>
+                                                    <td class="break-words px-3 py-3 text-slate-800">{{ trim((string) ($assignment['phone_number'] ?? '')) ?: '—' }}</td>
                                                     <td class="break-words px-3 py-3 text-xs text-slate-700">{{ $assignment['service_name'] }}</td>
                                                     <td class="px-3 py-3">
                                                         @if($startAt && $endAt)
@@ -275,17 +269,10 @@
                                                         </td>
                                                     @endif
                                                     <td class="px-3 py-3">
-                                                        <span class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold {{ $isAssignmentFinished ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700' }}">
+                                                        <span class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold {{ $isAssignmentFinished ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800' }}"
+                                                            style="{{ $isAssignmentFinished ? 'background-color: #dcfce7; color: #166534;' : 'background-color: #fef3c7; color: #92400e;' }}">
                                                             {{ $assignment['status'] }}
                                                         </span>
-                                                        @unless($isAssignmentFinished)
-                                                            <form method="POST" action="{{ route('modules.tickets.programaciones.finalize', ['ticketId' => $ticket->idticket, 'detailId' => $assignment['detail_id']]) }}" class="mt-2" onsubmit="return confirm('¿Confirmas que este servicio ya fue instalado y finalizado?');">
-                                                                @csrf
-                                                                <button type="submit" class="rounded-md border border-slate-300 bg-danger px-2 py-1.5 text-xs font-semibold text-white transition ">
-                                                                    Marcar finalizado
-                                                                </button>
-                                                            </form>
-                                                        @endunless
                                                     </td>
                                                 </tr>
                                             @endforeach
@@ -299,54 +286,38 @@
                             </div>
                         @endif
                     </section>
+                    @include('vistas._previous_comments')
                     <form id="ticket-flow-form" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista">
                         @csrf
                         <input type="hidden" name="current_vista_id" value="{{ $vista->idvista ?? '' }}">
                         <input type="hidden" id="erp-lock-resource" value="{{ $lockResource ?? 'ticket.vista' }}">
                         <input type="hidden" id="erp-lock-id" value="{{ $lockId ?? ($ticket->idticket ?? '') }}">
 
-                        @if($hasMissingImeis)
-                            <div class="alert alert-danger mb-5 p-4 rounded-md flex items-center">
-                                <i data-lucide="alert-circle" class="w-6 h-6 mr-3"></i>
-                                <div>
-                                    <strong>¡Atención!</strong> Faltan IMEIs por asignar. No puedes avanzar a la finalización del
-                                    ticket hasta que todos los equipos tengan su IMEI.
-                                </div>
-                            </div>
-
-                            <!-- Regresa a la vista 2, donde se asignan los IMEIs -->
-                            <input type="hidden" name="action" value="back_to_2">
-                            <div class="mt-6 flex justify-end">
-                                <button type="submit"
-                                    class="transition duration-200 border shadow-sm inline-flex items-center justify-center py-2 px-3 rounded-md font-medium cursor-pointer focus:ring-4 focus:ring-primary focus:ring-opacity-20 focus-visible:outline-none dark:focus:ring-slate-700 dark:focus:ring-opacity-50 bg-primary border-primary text-white">
-                                    <i data-lucide="corner-up-left" class="w-4 h-4 mr-2"></i>
-                                    Regresar a Completar IMEIs
-                                </button>
-                            </div>
-                        @else
-                            <div class="mt-2">
-                                <label for="comentario" class="mb-2 inline-block text-sm font-semibold text-slate-700">Comentario / Observaciones *</label>
-                                <textarea
-                                    id="comentario"
-                                    name="comentario"
-                                    rows="3"
-                                    required
-                                    maxlength="100"
-                                    class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
-                                    placeholder="Añade un comentario sobre esta etapa...">{{ old('comentario', data_get($tempData, 'comentarios.3', '')) }}</textarea>
-                                @if($errors->has('comentario'))
-                                    <p class="mt-1 text-xs text-danger">{{ $errors->first('comentario') }}</p>
-                                @endif
-                            </div>
-                            <div class="mt-6 flex flex-wrap items-center justify-end gap-3">
-                                @include('vistas._actions')
-                            </div>
-                        @endif
+                        <div class="mt-2">
+                            <label for="comentario" class="mb-2 inline-block text-sm font-semibold text-slate-700">Comentario / Observaciones *</label>
+                            <textarea
+                                id="comentario"
+                                name="comentario"
+                                rows="3"
+                                required
+                                maxlength="100"
+                                class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
+                                placeholder="Añade un comentario sobre esta etapa...">{{ old('comentario', data_get($tempData, 'comentarios.3', '')) }}</textarea>
+                            @if($errors->has('comentario'))
+                                <p class="mt-1 text-xs text-danger">{{ $errors->first('comentario') }}</p>
+                            @endif
+                        </div>
+                        <div class="mt-6 flex flex-wrap items-center justify-end gap-3">
+                            @include('vistas._actions')
+                        </div>
                     </form>
                 </div>
             @endif
         </div>
     </div>
+    @if($readerMode ?? false)
+        </fieldset>
+    @endif
 @endsection
 @push('scripts')
     <script>

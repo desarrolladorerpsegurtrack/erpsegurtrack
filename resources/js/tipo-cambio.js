@@ -30,6 +30,7 @@ if (modal) {
     const saveButton = modal.querySelector('[data-tipo-cambio-save]');
     const canEdit = modal.dataset.canEdit === 'true';
     const canCreate = modal.dataset.canCreate === 'true';
+    const canSync = modal.dataset.canSync === 'true';
     const recordsUrl = modal.dataset.indexUrl;
     const syncTodayUrl = modal.dataset.syncTodayUrl;
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
@@ -279,7 +280,7 @@ if (modal) {
         loadRecords({ includeSearch: false, includeDateRange: true });
     });
     syncButton?.addEventListener('click', async () => {
-        if (!canCreate || syncButton.disabled) return;
+        if (!canSync || syncButton.disabled) return;
 
         clearNotice(mainNotice);
         syncButton.disabled = true;

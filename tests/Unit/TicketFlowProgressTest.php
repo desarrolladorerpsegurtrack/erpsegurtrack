@@ -44,6 +44,22 @@ class TicketFlowProgressTest extends TestCase
         $this->assertTrue(TicketFlowProgress::isEligible($rules[6], $rules, $progress));
     }
 
+    public function test_completed_view_can_be_edited_until_two_later_views_are_completed(): void
+    {
+        $rules = new Collection([
+            (object) ['idflujoregla' => 1, 'vista_idvista' => 1],
+            (object) ['idflujoregla' => 2, 'vista_idvista' => 2],
+            (object) ['idflujoregla' => 3, 'vista_idvista' => 3],
+        ]);
+        $progress = [1 => 'completado', 2 => 'completado'];
+
+        $this->assertTrue(TicketFlowProgress::canEditCompletedRule($rules[0], $rules, $progress));
+
+        $progress[3] = 'completado';
+        $this->assertFalse(TicketFlowProgress::canEditCompletedRule($rules[0], $rules, $progress));
+        $this->assertTrue(TicketFlowProgress::canEditCompletedRule($rules[1], $rules, $progress));
+    }
+
     public function test_locking_one_view_does_not_block_another_view_of_the_same_ticket(): void
     {
         config(['locks.enabled' => true, 'cache.default' => 'array']);

@@ -220,6 +220,58 @@ class TicketVehicleCreationValidationTest extends TestCase
         $this->assertStringNotContainsString('misma placa', implode(' ', $result['messages']));
     }
 
+    public function test_phone_number_must_match_the_selected_operator_sim(): void
+    {
+        $controller = app(TicketsController::class);
+        $method = new \ReflectionMethod(TicketsController::class, 'validateVista3Assignments');
+        $result = $method->invoke($controller, [
+            'equipamiento' => [
+                (object) [
+                    'iddetalleCotizacion' => 100,
+                    'cantidad' => 1,
+                    'availableImeis' => [],
+                    'numeros_disponibles_por_operador' => [
+                        '1' => ['5551000'],
+                        '2' => ['5552000'],
+                    ],
+                ],
+            ],
+            'numerosTelefonicos' => [
+                (object) ['numeroTelefonico' => '5551000'],
+                (object) ['numeroTelefonico' => '5552000'],
+            ],
+        ], [], [], [
+            100 => ['5552000'],
+        ], false, false, [], [
+            100 => ['1'],
+        ]);
+
+        $this->assertStringContainsString('números telefónicos ya no están disponibles', implode(' ', $result['messages']));
+
+        $changedOperatorResult = $method->invoke($controller, [
+            'equipamiento' => [
+                (object) [
+                    'iddetalleCotizacion' => 100,
+                    'cantidad' => 1,
+                    'availableImeis' => [],
+                    'numeros_disponibles_por_operador' => [
+                        '1' => ['5551000'],
+                        '2' => ['5552000'],
+                    ],
+                ],
+            ],
+            'numerosTelefonicos' => [
+                (object) ['numeroTelefonico' => '5551000'],
+                (object) ['numeroTelefonico' => '5552000'],
+            ],
+        ], [], [], [
+            100 => ['5552000'],
+        ], false, false, [], [
+            100 => ['2'],
+        ]);
+        $this->assertSame([], $changedOperatorResult['messages']);
+    }
+
     public function test_same_product_cannot_reuse_plate_across_quote_lines(): void
     {
         $controller = app(TicketsController::class);
@@ -349,6 +401,7 @@ class TicketVehicleCreationValidationTest extends TestCase
             'imeis' => [100 => ['STALE-IMEI']],
             'component_imeis' => [200 => [1 => 'STALE-COMPONENT-IMEI']],
             'placas' => [100 => ['PLATE-1']],
+            'operadores' => [100 => ['7']],
             'numeros' => [100 => ['5551000']],
         ]);
         $inputs = $inputsMethod->invoke($controller, 1, $request, [
@@ -356,6 +409,7 @@ class TicketVehicleCreationValidationTest extends TestCase
             'component_imeis' => [200 => [1 => 'STALE-COMPONENT-IMEI']],
             'placas' => [100 => ['PLATE-OLD']],
             'numeros' => [100 => ['5550000']],
+            'operadores' => [100 => ['6']],
         ]);
 
         $result = $validationMethod->invoke($controller, [
@@ -387,7 +441,8 @@ class TicketVehicleCreationValidationTest extends TestCase
         $this->assertSame([], $inputs['imeis']);
         $this->assertSame([], $inputs['component_imeis']);
         $this->assertSame([100 => ['PLATE-1']], $inputs['placas']);
-        $this->assertSame([100 => ['5551000']], $inputs['numeros']);
+        $this->assertSame([], $inputs['numeros']);
+        $this->assertSame([100 => ['7']], $inputs['operadores']);
     }
 
     public function test_new_tickets_default_to_pending_and_pending_is_normalized(): void
@@ -479,6 +534,32 @@ class TicketVehicleCreationValidationTest extends TestCase
         $this->assertSame([], $tempData['planes']);
     }
 
+    public function test_saving_plan_assignments_keeps_units_already_persisted(): void
+    {
+        Schema::create('ticket', function (Blueprint $table): void {
+            $table->integer('idticket')->primary();
+            $table->text('temp_data')->nullable();
+        });
+        DB::table('ticket')->insert([
+            'idticket' => 10,
+            'temp_data' => json_encode([
+                'planes' => ['100' => ['0' => ['200_1'], '1' => ['200_2']]],
+                'persisted_units' => ['100:0' => '2026-04-12 10:00:00'],
+            ]),
+        ]);
+
+        $tempData = app(TicketsService::class)->persistTempSession(
+            Request::create('/', 'POST', ['planes_present' => '1']),
+            1,
+            'ticket_temp_10',
+            10,
+            'test-user'
+        );
+
+        $this->assertSame(['200_1'], $tempData['planes']['100'][0]);
+        $this->assertArrayNotHasKey(1, $tempData['planes']['100']);
+    }
+
     public function test_saving_view_two_imeis_preserves_the_vehicle_assigned_to_each_equipment_unit(): void
     {
         Schema::create('ticket', function (Blueprint $table): void {
@@ -496,6 +577,8 @@ class TicketVehicleCreationValidationTest extends TestCase
             Request::create('/', 'POST', [
                 'imeis' => ['100' => ['IMEI-1']],
                 'component_imeis' => ['200' => [1 => 'SENSOR-IMEI-1']],
+                'numeros' => ['100' => ['5551000']],
+                'operadores' => ['100' => ['2']],
                 'comentario' => 'Equipo relacionado al vehículo.',
             ]),
             2,
@@ -507,6 +590,8 @@ class TicketVehicleCreationValidationTest extends TestCase
         $this->assertSame('BEX703', $tempData['placas']['100'][0]);
         $this->assertSame('IMEI-1', $tempData['imeis']['100'][0]);
         $this->assertSame('SENSOR-IMEI-1', $tempData['component_imeis']['200'][1]);
+        $this->assertSame('5551000', $tempData['numeros']['100'][0]);
+        $this->assertSame('2', $tempData['operadores']['100'][0]);
     }
 
     public function test_vehicle_creation_rejects_global_duplicate_and_limits_customer_to_quote_group(): void
@@ -592,6 +677,16 @@ class TicketVehicleCreationValidationTest extends TestCase
     public function test_imei_and_final_views_load_view_one_vehicle_and_phone_availability(): void
     {
         $this->createShowExtraDataSchema();
+        Schema::create('ticket', function (Blueprint $table): void {
+            $table->integer('idticket')->primary();
+            $table->text('temp_data')->nullable();
+            $table->string('estado')->nullable();
+        });
+        DB::table('ticket')->insert([
+            'idticket' => 10,
+            'temp_data' => null,
+            'estado' => 'En proceso',
+        ]);
         DB::table('cliente')->insert(['idcliente' => 'CLIENT-1']);
         DB::table('cotizacion')->insert([
             'nroCotizacion' => 'Q-100',
@@ -608,7 +703,41 @@ class TicketVehicleCreationValidationTest extends TestCase
         ]);
         DB::table('detallesimcard')->insert([
             'numeroTelefonico_numeroTelefonico' => '913025619',
+            'simCard_idsimCard' => 'SIM-1',
             'estado' => 0,
+        ]);
+        DB::table('numerotelefonico')->insert([
+            'numeroTelefonico' => '913025620',
+            'estado' => '2',
+        ]);
+        DB::table('detallesimcard')->insert([
+            'numeroTelefonico_numeroTelefonico' => '913025620',
+            'simCard_idsimCard' => 'SIM-2',
+            'estado' => 0,
+        ]);
+        DB::table('simcard')->insert([
+            ['idsimCard' => 'SIM-1', 'operador_idoperador' => 1],
+            ['idsimCard' => 'SIM-2', 'operador_idoperador' => 2],
+        ]);
+        DB::table('operador')->insert([
+            ['idoperador' => 1, 'nombre' => 'CLARO'],
+            ['idoperador' => 2, 'nombre' => 'MOVISTAR'],
+        ]);
+        DB::table('tipoelemento')->insert([
+            'idtipoElemento' => 1,
+            'nombre' => 'Equipo GPS',
+        ]);
+        DB::table('almacen')->insert([
+            'idalmacen' => 501,
+            'tipoElemento_idtipoElemento' => 1,
+            'detalle' => 'GPS',
+            'cantidadDisponible' => 1,
+        ]);
+        DB::table('detallecotizacion')->insert([
+            'iddetalleCotizacion' => 100,
+            'cotizacion_nroCotizacion' => 'Q-100',
+            'almacen_idalmacen' => 501,
+            'cantidad' => 1,
         ]);
 
         $service = app(TicketsService::class);
@@ -617,6 +746,7 @@ class TicketVehicleCreationValidationTest extends TestCase
             'temp_data' => json_encode([
                 'placas' => ['100' => ['BEX703']],
                 'numeros' => ['100' => ['913025619']],
+                'operadores' => ['100' => ['1']],
             ]),
         ];
 
@@ -628,8 +758,14 @@ class TicketVehicleCreationValidationTest extends TestCase
                 collect($extraData['vehiculosExistentes'])->pluck('placa')->all()
             );
             $this->assertSame(
-                ['913025619'],
+                ['913025619', '913025620'],
                 collect($extraData['numerosTelefonicos'])->pluck('numeroTelefonico')->all()
+            );
+            $this->assertSame(
+                ['913025619'],
+                collect($extraData['equipamiento'][0]->numeros_disponibles_por_unidad[0])
+                    ->pluck('numeroTelefonico')
+                    ->all()
             );
         }
     }
@@ -735,10 +871,24 @@ class TicketVehicleCreationValidationTest extends TestCase
             $table->string('detalle')->nullable();
             $table->integer('cantidadDisponible')->nullable();
             $table->string('periodo')->nullable();
+            $table->integer('operador_idoperador')->nullable();
         });
         Schema::create('tipoelemento', function (Blueprint $table): void {
             $table->integer('idtipoElemento')->primary();
             $table->string('nombre');
+            $table->integer('plataforma_idplataforma')->nullable();
+        });
+        Schema::create('plataforma', function (Blueprint $table): void {
+            $table->integer('idplataforma')->primary();
+            $table->string('nombrePlataforma');
+        });
+        Schema::create('operador', function (Blueprint $table): void {
+            $table->integer('idoperador')->primary();
+            $table->string('nombre');
+        });
+        Schema::create('simcard', function (Blueprint $table): void {
+            $table->string('idsimCard')->primary();
+            $table->integer('operador_idoperador');
         });
         Schema::create('vehiculo', function (Blueprint $table): void {
             $table->string('placa')->primary();
@@ -754,6 +904,12 @@ class TicketVehicleCreationValidationTest extends TestCase
         });
         Schema::create('detallesimcard', function (Blueprint $table): void {
             $table->string('numeroTelefonico_numeroTelefonico');
+            $table->string('simCard_idsimCard');
+            $table->integer('estado');
+        });
+        Schema::create('elementoalmacen', function (Blueprint $table): void {
+            $table->integer('dispositivo_iddispositivo');
+            $table->string('imei')->nullable();
             $table->integer('estado');
         });
         Schema::create('detnumerosdispositivo', function (Blueprint $table): void {

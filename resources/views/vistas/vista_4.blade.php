@@ -1,7 +1,7 @@
 @extends('dashboard.overview-1')
 
-@section('title', $title ?? 'Gestión de programación')
-@section('header', $title ?? 'Gestión de programación')
+@section('title', $title ?? 'Confirmacion de configuracion de Equipo')
+@section('header', $title ?? 'Confirmacion de configuracion de Equipo')
 
 
 @section('breadcrumb')
@@ -9,7 +9,7 @@
         <ol class="flex items-center text-theme-1">
             <li><a href="{{ route('home') }}">Inicio</a></li>
             <li class="relative ml-5 pl-0.5 before:content-[''] before:w-[14px] before:h-[14px] before:bg-chevron-black before:transform before:rotate-[-90deg] before:bg-[length:100%] before:-ml-[1.125rem] before:absolute before:my-auto before:inset-y-0 text-slate-600 cursor-text">
-                <span>{{ $title ?? 'Gestión de programación' }}</span>
+                <span>{{ $title ?? 'Confirmacion de configuracion de Equipo' }}</span>
             </li>
         </ol>
     </nav>
@@ -18,98 +18,306 @@
     <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-2xl font-semibold text-slate-900">
             <span class="h-5 w-1.5 shrink-0 rounded-full bg-danger" aria-hidden="true"></span>
-            <span class="truncate">{{ $title ?? 'Gestión de programación' }}</span>
+            <span class="truncate">{{ $title ?? 'Confirmacion de configuracion de Equipo' }}</span>
         </h1>
         <span class="inline-flex shrink-0 items-center rounded-full border border-danger bg-danger px-2.5 py-1 text-xs font-medium text-white"
             aria-label="Paso {{ $currentStep }} de {{ $totalSteps }}">
             Fase {{ $currentStep }} de {{ $totalSteps }}
         </span>
-        @if(($vista->idvista ?? 0) >= 2 && ($vista->idvista ?? 0) <= 7)
-            <form method="POST" action="{{ $advanceUrl ?? '#' }}" class="shrink-0" id="rechazar-form" data-lock-action="ticket.vista">
-                @csrf
-                <input type="hidden" name="action" value="back_to_previous">
-                <input type="hidden" name="current_vista_id" value="{{ $vista->idvista ?? '' }}">
-                <button type="button" id="rechazar-btn"
-                    class="inline-flex items-center justify-center rounded-md border border-slate-600 px-4 py-2 text-sm font-semibold text-slate-600 transition duration-200 hover:bg-slate-100" style="background-color: white;"
-                    onclick="abrirModalRechazar()">
-                    <i data-lucide="x-circle" class="mr-2 h-4 w-4"></i>
-                    Rechazar
-                </button>
-            </form>
-        @endif
+        @include('vistas._reader_mode_action')
     </div>
+    @if($readerMode ?? false)
+        <fieldset disabled class="contents">
+    @endif
     <div class="box box--stacked grid min-w-0 grid-cols-12 gap-6">
         <div class="col-span-12 min-w-0">
             <div class="box min-w-0 max-w-full p-5">
                 <h2 class="mb-3 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
                     <i data-lucide="file-text" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
                     Información de la Cotización
+                    @include('vistas._client_status')
                 </h2>
                 @if(isset($cotizaciones) && count($cotizaciones) > 0)
-                    @foreach(collect($cotizaciones)->take(1) as $cot)
-                        @php
-                            $fechaEmision = data_get($cot, 'fechaEmision') ?? data_get($cot, 'fechaHoraEmision');
-                            $clienteDocumento = preg_replace('/\D/', '', data_get($cot, 'cliente_idcliente', ''));
-                            $clienteTipo = strlen($clienteDocumento) === 8 ? 'DNI' : (strlen($clienteDocumento) > 8 ? 'RUC' : 'Documento');
-                            $grupoCliente = trim((string) data_get($cot, 'grupo_cliente_label', ''));
-                        @endphp
-                        <div class="mb-4" style="padding: 18px 20px; border: 2px solid #93c5fd; border-radius: 12px; background-color: #eff6ff;">
-                            <h3 class="mb-4 flex items-center gap-3 text-lg font-bold text-slate-900">
-                                <span class="flex h-9 w-9 items-center justify-center rounded-full" style="background-color: #dbeafe; color: #2563eb;">
-                                    <i data-lucide="user" class="h-5 w-5" aria-hidden="true"></i>
-                                </span>
-                                Datos del Cliente
-                            </h3>
-                            <div class="grid grid-cols-1 gap-x-8 gap-y-3 md:grid-cols-3">
-                                <div class="space-y-2 text-sm text-slate-800 md:pr-6 md:border-r md:border-slate-200">
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Fecha Emisión:</strong> {{ $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-' }}</div>
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Teléfono:</strong> {{ $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono' }}</div>
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Dirección:</strong> {{ $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección' }}</div>
+                    @php
+                        $cotizacionesComentarios = $cotizacionesComentarios ?? collect([]);
+                    @endphp
+                    <div class="mb-4 overflow-x-auto">
+                        <div class="grid items-stretch gap-4" style="min-width: 640px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);">
+                            @foreach(collect($cotizaciones)->take(1) as $cot)
+                                @php
+                                    $fechaEmision = data_get($cot, 'fechaEmision') ?? data_get($cot, 'fechaHoraEmision');
+                                    $clienteDocumento = preg_replace('/\D/', '', data_get($cot, 'cliente_idcliente', ''));
+                                    $clienteTipo = strlen($clienteDocumento) === 8 ? 'DNI' : (strlen($clienteDocumento) > 8 ? 'RUC' : 'Documento');
+                                    $grupoCliente = trim((string) data_get($cot, 'grupo_cliente_label', ''));
+                                @endphp
+                                <div class="min-w-0" style="padding: 18px 20px; border: 2px solid #93c5fd; border-radius: 12px; background-color: #eff6ff;">
+                                    <h3 class="mb-4 flex items-center gap-3 text-lg font-bold text-slate-900">
+                                        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style="background-color: #dbeafe; color: #2563eb;">
+                                            <i data-lucide="user" class="h-5 w-5" aria-hidden="true"></i>
+                                        </span>
+                                        Datos del Cliente
+                                    </h3>
+                                    <div class="space-y-2 text-sm text-slate-800">
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Fecha Emisión:</strong> {{ $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong> {{ data_get($cot, 'cliente_idcliente', '-') }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Cliente:</strong> {{ $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Correo:</strong> {{ $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Teléfono:</strong> {{ $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Dirección:</strong> {{ $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Grupo Cliente:</strong> {{ $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo' }}</div>
+                                    </div>
                                 </div>
-                                <div class="pl-2 space-y-2 text-sm text-slate-800 md:px-6 md:border-r md:border-slate-200">
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Cliente:</strong> {{ $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-' }}</div>
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Correo:</strong> {{ $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo' }}</div>
+
+                                <div class="min-w-0" style="padding: 16px 20px; border: 2px solid #fde68a; border-radius: 12px; background-color: #fffbeb;">
+                                    <h3 class="mb-4 flex items-center gap-3 text-base font-bold text-slate-900">
+                                        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style="background-color: #fef3c7; color: #d97706;">
+                                            <i data-lucide="message-circle" class="h-5 w-5" aria-hidden="true"></i>
+                                        </span>
+                                        Comentarios de la Cotización
+                                    </h3>
+                                    @if($cotizacionesComentarios->isNotEmpty())
+                                        <ol class="m-0 space-y-1 pl-5 text-sm text-slate-700">
+                                            @foreach($cotizacionesComentarios as $comentario)
+                                                @if(!empty($comentario->comentario))
+                                                    <li class="mb-3 list-decimal break-words">{{ $comentario->comentario }}</li>
+                                                @endif
+                                            @endforeach
+                                        </ol>
+                                    @else
+                                        <div class="pl-5 text-sm text-slate-600">No hay comentarios</div>
+                                    @endif
                                 </div>
-                                <div class="pl-2 space-y-2 text-sm text-slate-800 md:pl-6">
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong> {{ data_get($cot, 'cliente_idcliente', '-') }}</div>
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Grupo Cliente:</strong> {{ $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo' }}</div>
-                                </div>
-                            </div>
+                            @endforeach
                         </div>
-                    @endforeach
+                    </div>
                 @endif
 
-                <h2 class="mb-3 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
-                    <i data-lucide="list-checks" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
-                    Asignación
-                </h2>
-                <div class="mb-4" style="padding: 16px 20px; border: 2px solid #fde68a; border-radius: 12px; background-color: #fffbeb;">
-                    <h3 class="mb-5 flex items-center gap-3 text-base font-bold text-slate-900">
-                        <span class="flex h-9 w-9 items-center justify-center rounded-full" style="background-color: #f5e9bc; color: #d97706;">
-                            <i data-lucide="clipboard-list" class="h-5 w-5" aria-hidden="true"></i>
-                        </span>
-                        Asignación
-                    </h3>
-                    <ol class="m-0 space-y-1 pl-5 text-base text-slate-700">
-                        <li class="mb-2 list-decimal">Técnico: -</li>
-                        <li class="mb-2 list-decimal">Fecha: -</li>
-                        <li class="mb-2 list-decimal">Rango de hora: -</li>
-                        <li class="mb-2 list-decimal">Ubicación: -</li>
-                        <li class="mb-2 list-decimal">Placas a atender: -</li>
-                    </ol>
-                </div>
-                @include('vistas._ticket-contacto')
+                 <h2 class="mb-3 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
+                        <i data-lucide="list-checks" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
+                        Resumen de Asignaciones
+                    </h2>
+                    @if(isset($equipamiento) && count($equipamiento) > 0)
+                        @php
+                            $assignmentCategoryDefinitions = [
+                                'plan' => ['label' => 'Planes', 'width' => 360],
+                                'servicio' => ['label' => 'Servicios', 'width' => 380],
+                                'sensor' => ['label' => 'Sensores / IMEI', 'width' => 420],
+                                'accesorio' => ['label' => 'Accesorios / IMEI', 'width' => 420],
+                            ];
+                            $usedAssignmentCategories = [];
+                            foreach ($equipamiento as $equipmentRow) {
+                                for ($unitIndex = 0; $unitIndex < (int) $equipmentRow->cantidad; $unitIndex++) {
+                                    $selectedAssignments = $equipmentRow->planes_seleccionados[$unitIndex] ?? [];
+                                    foreach (is_array($selectedAssignments) ? $selectedAssignments : [] as $selectedId) {
+                                        [$serviceId] = array_pad(explode('_', (string) $selectedId, 2), 2, '');
+                                        $assignedService = collect($servicios ?? [])->firstWhere('iddetalleCotizacion', $serviceId);
+                                        if (!$assignedService) continue;
 
-                <form method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista" class="mt-6 flex justify-end gap-3">
-                    @csrf
-                    @include('vistas._actions')
-                </form>
+                                        $serviceType = mb_strtolower((string) ($assignedService->tipo_nombre ?? ''), 'UTF-8');
+                                        $assignedCategory = str_contains($serviceType, 'plan')
+                                            ? 'plan'
+                                            : (str_contains($serviceType, 'servicio')
+                                                ? 'servicio'
+                                                : (str_contains($serviceType, 'sensor') ? 'sensor' : 'accesorio'));
+                                        $usedAssignmentCategories[$assignedCategory] = true;
+                                    }
+                                }
+                            }
+                            $visibleAssignmentCategories = array_intersect_key(
+                                $assignmentCategoryDefinitions,
+                                $usedAssignmentCategories
+                            );
+                            $summaryTableWidth = 980;
+                            foreach ($visibleAssignmentCategories as $categoryDefinition) {
+                                $summaryTableWidth += $categoryDefinition['width'];
+                            }
+                        @endphp
+                        <div class="mb-6 w-full min-w-0 max-w-full overflow-hidden rounded-3xl border border-slate-300 bg-slate-50 shadow-sm">
+                            <div class="w-full min-w-0 max-w-full overflow-x-auto overscroll-x-contain">
+                                <table class="w-full table-fixed text-left text-sm text-slate-600" style="min-width: {{ $summaryTableWidth }}px;">
+                                    <thead class="bg-slate-200 text-xs uppercase tracking-[0.16em] text-slate-700">
+                                        <tr>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: 300px;">Producto / IMEI</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: 220px;">Placa / Vehículo</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: 240px;">Número Telefónico</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: 220px;">Plataforma</th>
+                                            @foreach($visibleAssignmentCategories as $definition)
+                                                <th class="whitespace-nowrap px-4 py-3" style="width: {{ $definition['width'] }}px;">{{ $definition['label'] }}</th>
+                                            @endforeach
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach($equipamiento as $item)
+                                            @for($i = 0; $i < (int) $item->cantidad; $i++)
+                                                @php
+                                                    $imeiRaw = trim((string) ($item->imeis_seleccionados[$i] ?? ''));
+                                                    $placaRaw = trim((string) ($item->placas_seleccionadas[$i] ?? ''));
+                                                    $numeroRaw = trim((string) ($item->numeros_seleccionados[$i] ?? ''));
+                                                    $planIds = $item->planes_seleccionados[$i] ?? [];
+                                                    $assignedByCategory = [
+                                                        'plan' => [],
+                                                        'servicio' => [],
+                                                        'sensor' => [],
+                                                        'accesorio' => [],
+                                                    ];
+
+                                                    foreach (is_array($planIds) ? $planIds : [] as $planId) {
+                                                        [$detailId, $unitIndex] = array_pad(explode('_', (string) $planId, 2), 2, '');
+                                                        $service = collect($servicios ?? [])->firstWhere('iddetalleCotizacion', $detailId);
+                                                        if (!$service) continue;
+
+                                                        $type = mb_strtolower((string) ($service->tipo_nombre ?? ''), 'UTF-8');
+                                                        $category = str_contains($type, 'plan')
+                                                            ? 'plan'
+                                                            : (str_contains($type, 'servicio')
+                                                                ? 'servicio'
+                                                                : (str_contains($type, 'sensor') ? 'sensor' : 'accesorio'));
+                                                        $period = $category === 'plan'
+                                                            ? \App\Support\ServicePeriod::label($service->periodo ?? null)
+                                                            : '';
+                                                        $assignment = [
+                                                            'producto' => (string) $service->producto . ($period !== '' ? ' - ' . $period : ''),
+                                                            'imei' => null,
+                                                            'plataforma' => trim((string) ($service->plataforma ?? '')),
+                                                        ];
+
+                                                        if (in_array($category, ['sensor', 'accesorio'], true)) {
+                                                            $componentKey = $detailId . '_' . (int) $unitIndex;
+                                                            $componentList = $category === 'sensor'
+                                                                ? ($componentAssignments['sensors'] ?? [])
+                                                                : ($componentAssignments['accessories'] ?? []);
+                                                            $component = collect($componentList)->first(function ($entry) use ($componentKey, $item, $i) {
+                                                                return $entry['key'] === $componentKey
+                                                                    && $entry['equipmentDetailId'] === (string) $item->iddetalleCotizacion
+                                                                    && $entry['equipmentIndex'] === $i;
+                                                            });
+                                                            $assignment['imei'] = trim((string) ($component['selectedImei'] ?? '')) ?: 'No asignado';
+                                                        }
+
+                                                        $assignedByCategory[$category][] = $assignment;
+                                                    }
+
+                                                    $platforms = collect($assignedByCategory['plan'])
+                                                        ->pluck('plataforma')
+                                                        ->filter()
+                                                        ->unique()
+                                                        ->values();
+                                                @endphp
+                                                <tr class="border-t border-slate-300 bg-white">
+                                                    <td class="px-4 py-4 text-slate-900">
+                                                        <div class="font-semibold">{{ $item->producto }}</div>
+                                                        <div class="mt-1 text-sm text-slate-900">IMEI: {{ $imeiRaw !== '' ? $imeiRaw : 'No asignado' }}</div>
+                                                    </td>
+                                                    <td class="px-4 py-4 text-slate-900">{{ $placaRaw !== '' ? $placaRaw : 'Falta placa' }}</td>
+                                                    <td class="px-4 py-4 text-slate-900">{{ $numeroRaw !== '' ? $numeroRaw : 'Sin número' }}</td>
+                                                    <td class="px-4 py-4 align-top text-slate-900">
+                                                        @if($platforms->isEmpty())
+                                                            <span class="text-slate-500">Sin plataforma</span>
+                                                        @else
+                                                            <ul class="m-0 list-none space-y-1 p-0">
+                                                                @foreach($platforms as $platform)
+                                                                    <li class="mb-1 break-words font-bold">{{ $platform }}</li>
+                                                                @endforeach
+                                                            </ul>
+                                                        @endif
+                                                    </td>
+                                                    @foreach($visibleAssignmentCategories as $category => $definition)
+                                                        <td class="px-4 py-4 align-top">
+                                                            @if($assignedByCategory[$category] === [])
+                                                                <span class="text-slate-500">Sin {{ mb_strtolower($definition['label'], 'UTF-8') }}</span>
+                                                            @else
+                                                                <ul class="m-0 list-none space-y-1 p-0">
+                                                                    @foreach($assignedByCategory[$category] as $assignment)
+                                                                        <li class="mb-1 break-words text-slate-700">
+                                                                            <div class="font-semibold">{{ $assignment['producto'] }}</div>
+                                                                            @if($assignment['imei'] !== null)
+                                                                                <div class="text-sm text-slate-900">IMEI: {{ $assignment['imei'] }}</div>
+                                                                            @endif
+                                                                        </li>
+                                                                    @endforeach
+                                                                </ul>
+                                                            @endif
+                                                        </td>
+                                                    @endforeach
+                                                </tr>
+                                            @endfor
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    @else
+                        <div class="text-slate-600 text-base font-semibold mb-6">
+                            No hay equipamiento para confirmar.
+                        </div>
+                    @endif
+                    @include('vistas._previous_comments')
+                    <form method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista" class="mt-6">
+                        @csrf
+                        <div class="mt-6">
+                            <label for="comentario" class="mb-2 inline-block font-medium text-slate-600">Comentario / Observaciones *</label>
+                            <textarea
+                                id="comentario"
+                                name="comentario"
+                                rows="3"
+                                required
+                                maxlength="100"
+                                class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
+                                placeholder="Añade un comentario sobre este pedido...">{{ old('comentario', data_get($tempData, 'comentario_vista4', data_get($tempData, 'comentarios.2', ''))) }}</textarea>
+                            @if($errors->has('comentario'))
+                                <p class="mt-1 text-xs text-danger">{{ $errors->first('comentario') }}</p>
+                            @endif
+                        </div>
+                        <div class="mt-6 flex justify-end gap-3">
+                            @if(($canAdvance ?? false) && collect($equipamiento ?? [])->isNotEmpty() && !($readerMode ?? false))
+                                <button type="submit"
+                                    data-ticket-return
+                                    class="inline-flex items-center justify-center rounded-md border border-danger bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition hover:bg-amber-100">
+                                    Devolver
+                                </button>
+                            @endif
+                            @include('vistas._actions')
+                        </div>
+                    </form>
             </div>
         </div>
     </div>
+    @if($readerMode ?? false)
+        </fieldset>
+    @endif
 @endsection
 @push('scripts')
     <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const form = document.querySelector('form[data-lock-action="ticket.vista"]');
+            if (!form) return;
+
+            form.addEventListener('submit', function (event) {
+                const actionInput = document.getElementById('form-action-input');
+                if (!actionInput || actionInput.name === '' || form.dataset.confirmed === 'true') return;
+
+                event.preventDefault();
+
+                const submitter = event.submitter;
+                const actionUrl = submitter ? submitter.getAttribute('formaction') : '';
+                const isReturn = Boolean(submitter && submitter.hasAttribute('data-ticket-return'));
+                actionInput.value = isReturn ? 'back_to_2' : @json($actionValue ?? 'complete');
+
+                showConfirmModal(
+                    'Confirmación',
+                    isReturn
+                        ? '¿Estás seguro que deseas devolver la gestión a la Vista 2?'
+                        : '¿Estás seguro que deseas guardar y continuar con el proceso?',
+                    isReturn ? 'Devolver' : (submitter ? submitter.textContent.trim() : 'Confirmar'),
+                    () => {
+                        form.dataset.confirmed = 'true';
+                        if (actionUrl) form.action = actionUrl;
+                        form.submit();
+                    }
+                );
+            });
+        });
+
         // Función utilitaria para crear el modal dinámico
         function showConfirmModal(title, text, confirmText, onConfirm) {
             const isWarning = title.toLowerCase().includes('advertencia') || title.toLowerCase().includes('incompleto');

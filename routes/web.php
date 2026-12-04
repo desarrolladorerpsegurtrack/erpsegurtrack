@@ -30,7 +30,6 @@ Route::middleware(['erp.auth', 'audit.log', 'erp.action'])->group(function () {
         if (
             $roles->contains('admin')
             || collect($permissions->get('inicio', []))->contains('ver')
-            || collect($permissions->get('tipo_cambio', []))->contains('ver')
         ) {
             return view('home');
         }
@@ -38,6 +37,10 @@ Route::middleware(['erp.auth', 'audit.log', 'erp.action'])->group(function () {
         $routeName = \App\Support\ErpPermission::getDefaultRedirectRoute($authData);
         if ($routeName !== 'home') {
             return redirect()->route($routeName);
+        }
+
+        if (collect($permissions->get('tipo_cambio', []))->contains('ver')) {
+            return view('home');
         }
 
         abort(403, 'No tienes acceso a ningún módulo.');

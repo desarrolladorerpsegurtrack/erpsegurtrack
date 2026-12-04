@@ -9,6 +9,9 @@ let lastGeocodeRequestAt = 0;
 let modal;
 let panelContainer;
 let errorContainer;
+let statusConfirmModal;
+let statusConfirmError;
+let pendingStatusChange;
 let savedChanges = false;
 
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({
@@ -65,6 +68,98 @@ const createModal = () => {
     document.body.appendChild(modal);
     panelContainer = modal.querySelector('[data-attendance-panels]');
     errorContainer = modal.querySelector('[data-attendance-error]');
+    createStatusConfirmModal();
+};
+
+const createStatusConfirmModal = () => {
+    statusConfirmModal = document.createElement('div');
+    statusConfirmModal.id = 'programaciones-status-confirm-modal';
+    statusConfirmModal.hidden = true;
+    statusConfirmModal.innerHTML = `
+        <section class="status-confirm-dialog" role="alertdialog" aria-modal="true" tabindex="-1"
+            aria-labelledby="programaciones-status-confirm-title"
+            aria-describedby="programaciones-status-confirm-message">
+            <header class="status-confirm-header">
+                <h2 id="programaciones-status-confirm-title">Confirmar cambio de estado</h2>
+                <button type="button" class="status-confirm-close" data-status-confirm-close aria-label="Cerrar">&times;</button>
+            </header>
+            <p id="programaciones-status-confirm-message" class="status-confirm-message" data-status-confirm-message></p>
+            <div class="status-confirm-error" data-status-confirm-error role="alert" hidden></div>
+            <footer class="status-confirm-actions">
+                <button type="button" class="status-confirm-button" data-status-confirm-no>No</button>
+                <button type="button" class="status-confirm-button status-confirm-button--yes" data-status-confirm-yes>Sí</button>
+            </footer>
+        </section>`;
+    document.body.appendChild(statusConfirmModal);
+    statusConfirmError = statusConfirmModal.querySelector('[data-status-confirm-error]');
+    statusConfirmModal.addEventListener('keydown', (event) => {
+        if (statusConfirmModal.hidden) {
+            return;
+        }
+
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+        }
+
+        if (event.key === 'Tab') {
+            const focusable = [...statusConfirmModal.querySelectorAll('button:not(:disabled)')];
+            if (!focusable.length) {
+                event.preventDefault();
+                statusConfirmModal.querySelector('.status-confirm-dialog').focus();
+                return;
+            }
+
+            const first = focusable[0];
+            const last = focusable[focusable.length - 1];
+            if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first.focus();
+            }
+        }
+    });
+};
+
+const openStatusConfirmation = (button) => {
+    const nextStatus = button.dataset.status;
+    const statusLabels = {
+        0: 'Programado',
+        1: 'En proceso',
+        2: 'Finalizado',
+    };
+    const currentLabel = statusLabels[button.dataset.currentStatus];
+    const nextLabel = statusLabels[nextStatus];
+    pendingStatusChange = {
+        button,
+        panel: button.closest('[data-attendance-panel]'),
+        operationId: Number(button.dataset.operationId),
+        serviceId: Number(button.dataset.serviceId),
+        plate: button.dataset.plate,
+        status: nextStatus,
+    };
+    statusConfirmModal.querySelector('[data-status-confirm-message]').textContent =
+        `¿Estás seguro de que quieres cambiar el estado de ${currentLabel} a ${nextLabel}?`;
+    statusConfirmError.textContent = '';
+    statusConfirmError.hidden = true;
+    statusConfirmModal.hidden = false;
+    statusConfirmModal.querySelector('[data-status-confirm-yes]').focus();
+};
+
+const closeStatusConfirmation = () => {
+    if (statusConfirmModal.querySelector('[data-status-confirm-yes]').disabled) {
+        return;
+    }
+
+    const trigger = pendingStatusChange?.button;
+    statusConfirmModal.hidden = true;
+    pendingStatusChange = null;
+    if (trigger?.isConnected) {
+        trigger.focus();
+    }
 };
 
 const assignmentKey = (assignment, operationId = assignment.operation_id) =>
@@ -83,6 +178,7 @@ const technicianPicker = (technicians) => `
                         data-technician-value="${escapeHtml(technician.dni)}"
                         data-technician-name="${escapeHtml(technician.name)}">
                     <span class="attendance-tech-option-name">${escapeHtml(technician.name)}</span>
+                    <span class="attendance-tech-option-status" data-tech-status></span>
                 </label>`).join('')}
             ${technicians.length ? '' : '<span class="attendance-muted">No hay personal activo del Área técnica.</span>'}
         </div>
@@ -108,6 +204,8 @@ const serviceDetails = (assignment) => {
             <div class="attendance-detail-grid">
                 <div><span>Equipo</span><strong>${escapeHtml(assignment.equipment || '-')}</strong></div>
                 <div><span>IMEI</span><strong>${escapeHtml(assignment.imei || '-')}</strong></div>
+                <div><span>Número telefónico</span><strong>${escapeHtml(assignment.phone_number || '-')}</strong></div>
+                <div><span>Operador</span><strong>${escapeHtml(assignment.operator || '-')}</strong></div>
                 <div><span>Marca del vehículo</span><strong>${escapeHtml(assignment.vehicle_brand || '-')}</strong></div>
                 <div><span>Modelo del vehículo</span><strong>${escapeHtml(assignment.vehicle_model || '-')}</strong></div>
                 <div><span>Contacto</span><strong>${escapeHtml(contact.name || '-')}</strong></div>
@@ -143,11 +241,12 @@ const renderServiceAssignments = (assignments, mode) => {
                 return `
                     <div class="attendance-service-entry" data-service-row data-service-key="${escapeHtml(key)}"
                         data-operation-id="${Number(assignment.operation_id)}" data-ticket-id="${Number(ticketId)}"
-                        data-service-id="${Number(assignment.service_id)}" data-service-plate="${escapeHtml(plate)}">
+                        data-service-id="${Number(assignment.service_id)}" data-service-plate="${escapeHtml(plate)}"
+                        data-service-registered="${registered ? '1' : '0'}">
                         <div class="attendance-service-card ${registered ? 'is-registered' : ''}">
                             <label class="attendance-service-select">
                                 <input type="checkbox" data-service-select
-                                    ${mode === 'view' || (registered && mode === 'attend') || (!registered && mode === 'reprogram') || (mode === 'reprogram' && finalized) ? 'disabled' : ''}>
+                                    ${mode === 'view' || (registered && finalized) || (!registered && mode === 'reprogram') ? 'disabled' : ''}>
                                 <span class="attendance-service-checkmark" aria-hidden="true"></span>
                             </label>
                             <div class="attendance-service-summary">
@@ -174,7 +273,15 @@ const renderServiceAssignments = (assignments, mode) => {
 };
 
 const renderRegisteredTable = (records) => {
-    const rows = records.map((record) => `
+    const rows = records.map((record) => {
+        const statusClass = record.status_code === '2'
+            ? 'attendance-status--done'
+            : (record.status_code === '0' ? 'attendance-status--scheduled' : 'attendance-status--pending');
+        const nextStatus = record.status_code === '2'
+            ? record.reopen_status_code
+            : (record.status_code === '0' ? '1' : '2');
+
+        return `
         <tr>
             <td>#${Number(record.ticket_id || 0)}</td>
             <td>${escapeHtml(record.plate)}</td>
@@ -182,18 +289,79 @@ const renderRegisteredTable = (records) => {
             <td>${escapeHtml((record.technicians || []).map((technician) => technician.name).join(', '))}</td>
             <td>${escapeHtml(record.start || '-')}</td>
             <td>${escapeHtml(record.end || '-')}</td>
-            <td><span class="attendance-status ${record.status === 'Finalizado' ? 'attendance-status--done' : 'attendance-status--pending'}">${escapeHtml(record.status)}</span></td>
+            <td><span class="attendance-status ${statusClass}">${escapeHtml(record.status)}</span></td>
+            ${config.canEditServiceStatus ? `<td><button type="button" class="attendance-button attendance-button--status" data-service-status
+                data-operation-id="${Number(record.operation_id || 0)}"
+                data-service-id="${Number(record.service_id || 0)}"
+                data-plate="${escapeHtml(record.plate)}"
+                data-current-status="${record.status_code}"
+                data-status="${nextStatus}">
+                Editar
+            </button></td>` : ''}
             <td>${escapeHtml(record.location || '-')}</td>
             <td>${escapeHtml(record.observation || '-')}</td>
-        </tr>`).join('');
+        </tr>`;
+    }).join('');
 
     return `
         <div class="attendance-registered-scroll">
             <table class="attendance-table attendance-table--registered">
-                <thead><tr><th>Gestión</th><th>Placa</th><th>Servicio</th><th>Técnicos</th><th>Inicio</th><th>Fin</th><th>Estado</th><th>Lugar</th><th>Comentario</th></tr></thead>
-                <tbody>${rows || '<tr><td colspan="9" class="attendance-empty">Aún no hay servicios registrados.</td></tr>'}</tbody>
+                <thead><tr><th>Gestión</th><th>Placa</th><th>Servicio</th><th>Técnicos</th><th>Inicio</th><th>Fin</th><th>Estado</th>${config.canEditServiceStatus ? '<th>Acción</th>' : ''}<th>Lugar</th><th>Comentario</th></tr></thead>
+                <tbody>${rows || `<tr><td colspan="${config.canEditServiceStatus ? '10' : '9'}" class="attendance-empty">Aún no hay servicios registrados.</td></tr>`}</tbody>
             </table>
         </div>`;
+};
+
+const updateServiceStatus = async () => {
+    const change = pendingStatusChange;
+    if (!change) {
+        return;
+    }
+
+    const confirmButton = statusConfirmModal.querySelector('[data-status-confirm-yes]');
+    const closeButtons = statusConfirmModal.querySelectorAll('[data-status-confirm-no], [data-status-confirm-close]');
+    confirmButton.disabled = true;
+    closeButtons.forEach((button) => { button.disabled = true; });
+    change.button.disabled = true;
+    statusConfirmModal.querySelector('.status-confirm-dialog').focus();
+
+    try {
+        const response = await fetch(config.serviceStatusUrlTemplate.replace('__OPERATION_ID__', String(change.operationId)), {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                'X-CSRF-TOKEN': config.csrfToken,
+            },
+            body: JSON.stringify({
+                service_id: change.serviceId,
+                plate: change.plate,
+                status: change.status,
+            }),
+        });
+        if (!response.ok) {
+            throw new Error(await responseMessage(response));
+        }
+
+        const result = await response.json();
+        const operationData = change.panel.__operationsData.get(change.operationId);
+        operationData.assignments = result.assignments;
+        operationData.registered = result.registered;
+        operationData.operation.status = result.operation_status;
+        statusConfirmModal.hidden = true;
+        pendingStatusChange = null;
+        updateOperationListRow(change.operationId, result.operation_status);
+        refreshCombinedPanel(change.panel);
+        showSuccess(result.message);
+    } catch (error) {
+        statusConfirmError.textContent = error.message;
+        statusConfirmError.hidden = false;
+    } finally {
+        confirmButton.disabled = false;
+        closeButtons.forEach((button) => { button.disabled = false; });
+        change.button.disabled = false;
+    }
 };
 
 const combinedPanel = (operations, mode) => {
@@ -239,15 +407,8 @@ const combinedPanel = (operations, mode) => {
                     </label>
                 </div>
                 <div class="attendance-location-column">
-                    <div class="attendance-section-title">Técnicos</div>
-                    <div class="attendance-tech-assignment" data-tech-assignment>
-                        <span class="attendance-tech-assignment-label" data-tech-assignment-label>Selecciona servicios para asignarles técnicos</span>
-                        ${technicianPicker(operations[0]?.technicians || [])}
-                    </div>
-                    <div class="attendance-section-title attendance-date-heading">Fecha y hora</div>
-                    <input type="hidden" data-latitude>
-                    <input type="hidden" data-longitude>
-                    <div class="grid grid-cols-2 gap-3">
+                    <div class="attendance-section-title attendance-date-heading">Fecha y hora *</div>
+                    <div class="grid grid-cols-2 gap-3 mb-2">
                         <label class="attendance-field">
                             Fecha y hora de inicio *
                             <input class="attendance-input" type="datetime-local" data-start required>
@@ -257,8 +418,15 @@ const combinedPanel = (operations, mode) => {
                             <input class="attendance-input" type="datetime-local" data-end required>
                         </label>
                     </div>
+                    <div class="attendance-section-title">Técnicos *</div>
+                    <div class="attendance-tech-assignment" data-tech-assignment>
+                        <span class="attendance-tech-assignment-label" data-tech-assignment-label>Selecciona servicios para asignarles técnicos</span>
+                        ${technicianPicker(operations[0]?.technicians || [])}
+                    </div>
+                    <input type="hidden" data-latitude>
+                    <input type="hidden" data-longitude>
                     <label class="attendance-field attendance-location-field">
-                        Ubicación *
+                        <div class="attendance-section-title">Ubicación *</div>
                         <span class="attendance-location-picker">
                             <span class="attendance-location-search">
                                 <input class="attendance-input" type="search" maxlength="200" placeholder="Busca una dirección" data-location-search autocomplete="off">
@@ -566,18 +734,94 @@ const updateTechnicianChips = (picker) => {
 const selectedServiceRows = (panel) => [...panel.querySelectorAll('[data-service-row]')]
     .filter((row) => row.querySelector('[data-service-select]').checked);
 
+const normalizeDateTimeLocal = (value) => String(value || '').replace(' ', 'T').slice(0, 16);
+
+const applyReferenceDefaults = (panel) => {
+    const operationIds = [...new Set(selectedServiceRows(panel).map((row) => Number(row.dataset.operationId)))].sort();
+    const selectionKey = operationIds.join(',');
+    if (selectionKey === panel.__referenceSelectionKey) {
+        return;
+    }
+    panel.__referenceSelectionKey = selectionKey;
+
+    if (!operationIds.length) {
+        panel.querySelector('[data-start]').value = '';
+        panel.querySelector('[data-end]').value = '';
+        panel.__clearMapLocation?.();
+        return;
+    }
+
+    const references = operationIds.map((operationId) =>
+        panel.__operationsData.get(operationId)?.operation.client_reference || {}
+    );
+    const sharedValue = (key) => {
+        const values = references.map((reference) => String(reference[key] || '').trim());
+        return values.every((value) => value !== '' && value === values[0]) ? values[0] : '';
+    };
+    const start = sharedValue('start');
+    const end = sharedValue('end');
+    const location = sharedValue('location');
+    const latitude = sharedValue('latitude');
+    const longitude = sharedValue('longitude');
+    const message = panel.querySelector('[data-location-message]');
+    const hasConflictingReference = ['start', 'end', 'location', 'latitude', 'longitude'].some((key) => {
+        const values = references.map((reference) => String(reference[key] || '').trim());
+        return values.some(Boolean) && !values.every((value) => value === values[0]);
+    });
+
+    panel.querySelector('[data-start]').value = normalizeDateTimeLocal(start);
+    panel.querySelector('[data-end]').value = normalizeDateTimeLocal(end);
+    if (location && latitude && longitude) {
+        panel.__setMapLocation?.(location, `${latitude},${longitude}`);
+    } else {
+        panel.__clearMapLocation?.();
+    }
+    if (hasConflictingReference) {
+        message.textContent = 'Las gestiones seleccionadas tienen fechas u ubicaciones distintas; completa valores comunes para programarlas juntas.';
+    }
+};
+
 const setTechnicianAssignmentTarget = (panel) => {
     const selectedRows = selectedServiceRows(panel);
     const label = panel.querySelector('[data-tech-assignment-label]');
     const picker = panel.querySelector('.attendance-tech-picker');
-    label.textContent = selectedRows.length
-        ? `Los técnicos se aplicarán a ${selectedRows.length} servicio${selectedRows.length === 1 ? '' : 's'} seleccionado${selectedRows.length === 1 ? '' : 's'}`
-        : 'Selecciona servicios para asignarles técnicos';
-    picker.classList.toggle('is-disabled', !selectedRows.length);
+    if (!selectedRows.length) {
+        panel.__selectedTechnicians = [];
+    }
+    const start = panel.querySelector('[data-start]').value;
+    const end = panel.querySelector('[data-end]').value;
+    const hasValidRange = Boolean(start && end && new Date(end) > new Date(start));
+    const state = panel.__availability;
+    if (!selectedRows.length) {
+        label.textContent = 'Selecciona servicios para asignarles técnicos';
+    } else if (!hasValidRange) {
+        label.textContent = 'Selecciona primero una fecha y hora de inicio y fin.';
+    } else if (state?.loading) {
+        label.textContent = 'Consultando disponibilidad de técnicos...';
+    } else if (state?.error) {
+        label.textContent = 'No se pudo verificar la disponibilidad. Cambia la fecha para intentar de nuevo.';
+    } else {
+        label.textContent = `Los técnicos seleccionados se asignarán a los ${selectedRows.length} servicios elegidos.`;
+    }
+
+    const canSelectTechnicians = panel.__mode !== 'view'
+        && selectedRows.length > 0
+        && hasValidRange
+        && Boolean(state?.known)
+        && !state?.loading
+        && !state?.error;
+    picker.classList.toggle('is-disabled', !canSelectTechnicians);
     picker.querySelectorAll('[data-technician-value]').forEach((checkbox) => {
-        checkbox.checked = panel.__selectedTechnicians.includes(checkbox.dataset.technicianValue);
-        checkbox.disabled = !selectedRows.length;
-        checkbox.closest('.attendance-tech-option').classList.toggle('is-selected', checkbox.checked);
+        const unavailable = state?.unavailable?.get(checkbox.dataset.technicianValue) || '';
+        const selected = (panel.__selectedTechnicians || []).includes(checkbox.dataset.technicianValue);
+        const option = checkbox.closest('.attendance-tech-option');
+        const status = option.querySelector('[data-tech-status]');
+        checkbox.checked = selected && !unavailable;
+        checkbox.disabled = !canSelectTechnicians || Boolean(unavailable);
+        option.classList.toggle('is-selected', checkbox.checked);
+        option.classList.toggle('is-unavailable', Boolean(unavailable));
+        option.title = unavailable;
+        status.textContent = unavailable;
     });
     picker.querySelector('[data-technician-search]').value = '';
     picker.querySelectorAll('[data-tech-options] [data-technician-value]').forEach((checkbox) => {
@@ -586,10 +830,84 @@ const setTechnicianAssignmentTarget = (panel) => {
     updateTechnicianChips(picker);
 };
 
+const refreshTechnicianAvailability = async (panel) => {
+    panel.__availability?.controller?.abort();
+
+    const selectedRows = selectedServiceRows(panel);
+    const start = panel.querySelector('[data-start]').value;
+    const end = panel.querySelector('[data-end]').value;
+    const operationIds = [...new Set(selectedRows.map((row) => Number(row.dataset.operationId)))];
+    const hasValidRange = Boolean(start && end && new Date(end) > new Date(start));
+    panel.__availability = null;
+    if (panel.__mode === 'view' || !selectedRows.length || !hasValidRange) {
+        setTechnicianAssignmentTarget(panel);
+        return;
+    }
+
+    const state = {
+        controller: new AbortController(),
+        known: false,
+        loading: true,
+        error: '',
+        unavailable: new Map(),
+    };
+    panel.__availability = state;
+    setTechnicianAssignmentTarget(panel);
+
+    const query = new URLSearchParams({
+        fechaHoraInicio: start,
+        fechaHoraFin: end,
+    });
+    if (panel.__mode === 'reprogram' && operationIds.length === 1) {
+        query.set('mode', 'reprogram');
+        query.set('operation_id', String(operationIds[0]));
+    } else if (operationIds.length === 1) {
+        query.set('mode', 'attend');
+        query.set('operation_id', String(operationIds[0]));
+    }
+
+    try {
+        const response = await fetch(`${config.technicianAvailabilityUrl}?${query.toString()}`, {
+            headers: { Accept: 'application/json' },
+            credentials: 'same-origin',
+            signal: state.controller.signal,
+        });
+        if (!response.ok) {
+            throw new Error(await responseMessage(response));
+        }
+
+        const data = await response.json();
+        if (panel.__availability !== state) {
+            return;
+        }
+
+        state.unavailable = new Map(
+            (data.unavailable || []).map((item) => [String(item.dni), String(item.reason || 'No disponible')])
+        );
+        const blockedIds = new Set(state.unavailable.keys());
+        panel.__selectedTechnicians = (panel.__selectedTechnicians || []).filter((dni) => !blockedIds.has(dni));
+        selectedServiceRows(panel).forEach((row) => {
+            panel.__technicianAssignments[row.dataset.serviceKey] = [...panel.__selectedTechnicians];
+        });
+        state.known = true;
+    } catch (error) {
+        if (error.name === 'AbortError') {
+            return;
+        }
+        state.error = error.message || 'No se pudo consultar la disponibilidad de técnicos.';
+        showError(state.error);
+    } finally {
+        if (panel.__availability === state) {
+            state.loading = false;
+            setTechnicianAssignmentTarget(panel);
+        }
+    }
+};
+
 const syncSelectedTechnicians = (panel) => {
-    panel.__selectedTechnicians = [
-        ...panel.querySelectorAll('.attendance-tech-picker [data-technician-value]:checked'),
-    ].map((checkbox) => checkbox.dataset.technicianValue);
+    const picker = panel.querySelector('.attendance-tech-picker');
+    panel.__selectedTechnicians = [...picker.querySelectorAll('[data-technician-value]:checked')]
+        .map((checkbox) => checkbox.dataset.technicianValue);
     selectedServiceRows(panel).forEach((row) => {
         panel.__technicianAssignments[row.dataset.serviceKey] = [...panel.__selectedTechnicians];
     });
@@ -610,8 +928,18 @@ const collectPayload = (panel) => {
     if (!selectedRows.length) {
         throw new Error('Selecciona al menos un servicio asociado a una placa.');
     }
-
     syncSelectedTechnicians(panel);
+    const state = panel.__availability;
+    if (!state) {
+        throw new Error('Espera a que se confirme la disponibilidad de los técnicos.');
+    }
+    if (state.error) {
+        throw new Error('No se pudo confirmar la disponibilidad de los técnicos.');
+    }
+    if (!state.known || state.loading) {
+        throw new Error('Espera a que se confirme la disponibilidad de los técnicos.');
+    }
+
     const servicesByOperation = new Map();
     selectedRows.forEach((row) => {
         const operationId = Number(row.dataset.operationId);
@@ -620,6 +948,7 @@ const collectPayload = (panel) => {
             service_id: Number(row.dataset.serviceId),
             vehicle_plate: row.dataset.servicePlate,
             technicians: panel.__technicianAssignments[row.dataset.serviceKey] || [],
+            registered: row.dataset.serviceRegistered === '1',
         });
         servicesByOperation.set(operationId, services);
     });
@@ -643,24 +972,37 @@ const collectPayload = (panel) => {
     if (!start || !end) {
         throw new Error('Completa la fecha y hora estimadas de inicio y fin.');
     }
-    if (new Date(end) < new Date(start)) {
-        throw new Error('La fecha y hora de fin no puede ser anterior al inicio.');
+    if (new Date(end) <= new Date(start)) {
+        throw new Error('La fecha y hora de fin debe ser posterior al inicio.');
     }
     if (!observation) {
         throw new Error('La observación es obligatoria.');
     }
 
-    return [...servicesByOperation.entries()].map(([operationId, services]) => ({
-        mode: panel.__mode === 'reprogram' ? 'reprogram' : undefined,
+    const makePayload = (operationId, services, mode) => ({
+        mode,
         operation_id: operationId,
-        services,
+        services: services.map(({ registered, ...service }) => service),
         latitude: Number(latitude),
         longitude: Number(longitude),
         location_name: locationName,
         fechaHoraInicio: start,
         fechaHoraFin: end,
         observacion: observation,
-    }));
+    });
+
+    return [...servicesByOperation.entries()].flatMap(([operationId, services]) => {
+        const toRegister = services.filter((service) => !service.registered);
+        const toReprogram = services.filter((service) => service.registered);
+        if (panel.__mode === 'reprogram' && toRegister.length) {
+            throw new Error('Solo se pueden reprogramar servicios que ya estén registrados.');
+        }
+
+        return [
+            ...(toRegister.length ? [makePayload(operationId, toRegister)] : []),
+            ...(toReprogram.length ? [makePayload(operationId, toReprogram, 'reprogram')] : []),
+        ];
+    });
 };
 
 const openAttendanceModal = async (operationIds, mode = 'attend') => {
@@ -698,6 +1040,7 @@ const openAttendanceModal = async (operationIds, mode = 'attend') => {
         panel.__technicians = responses[0]?.technicians || [];
         panel.__technicianAssignments = {};
         panel.__selectedTechnicians = [];
+        panel.__availability = null;
         if (mode !== 'view') {
             initializeMap(panel);
             window.requestAnimationFrame(() => {
@@ -727,21 +1070,16 @@ const clearUnsavedSelection = (panel, clearForm = false) => {
     });
     panel.__technicianAssignments = {};
     panel.__selectedTechnicians = [];
-    panel.querySelectorAll('[data-technician-value]').forEach((checkbox) => {
-        checkbox.checked = false;
-    });
-    updateTechnicianChips(panel.querySelector('.attendance-tech-picker'));
-    panel.querySelector('[data-tech-options]').hidden = true;
     setTechnicianAssignmentTarget(panel);
     panel.querySelector('[data-observation]').value = '';
     if (clearForm) {
+        panel.__referenceSelectionKey = '';
         panel.querySelector('[data-start]').value = '';
         panel.querySelector('[data-end]').value = '';
         panel.__clearMapLocation?.();
     }
+    refreshTechnicianAvailability(panel);
 };
-
-const dataTechnicians = (panel) => panel.__technicians || [];
 
 const applyReprogramDefaults = (panel, row) => {
     const operationData = panel.__operationsData.get(Number(row.dataset.operationId));
@@ -754,10 +1092,11 @@ const applyReprogramDefaults = (panel, row) => {
         return;
     }
 
-    panel.__selectedTechnicians = (assignment.technicians || [])
+    const selectedTechnicians = (assignment.technicians || [])
         .map((technician) => String(technician.dni))
         .filter(Boolean);
-    panel.__technicianAssignments[row.dataset.serviceKey] = [...panel.__selectedTechnicians];
+    panel.__selectedTechnicians = selectedTechnicians;
+    panel.__technicianAssignments[row.dataset.serviceKey] = selectedTechnicians;
     panel.querySelector('[data-start]').value = String(schedule.start || '').replace(' ', 'T').slice(0, 16);
     panel.querySelector('[data-end]').value = String(schedule.end || '').replace(' ', 'T').slice(0, 16);
     panel.querySelector('[data-observation]').value = schedule.observation || '';
@@ -799,10 +1138,40 @@ const refreshCombinedPanel = (panel) => {
         checkbox.checked = selected && !checkbox.disabled;
         row.querySelector('.attendance-service-card').classList.toggle('is-selected', checkbox.checked);
     });
-    if (!selectedServiceRows(panel).length) {
-        panel.__selectedTechnicians = [];
-    }
     setTechnicianAssignmentTarget(panel);
+    refreshTechnicianAvailability(panel);
+};
+
+const updateOperationListRow = (operationId, status) => {
+    const rowCheckbox = [...document.querySelectorAll('.list-row-checkbox')]
+        .find((checkbox) => Number(checkbox.value) === operationId);
+    const actionMarker = document.querySelector(`[data-operation-actions="${operationId}"]`);
+    const row = rowCheckbox?.closest('tr') || actionMarker?.closest('tr');
+    const statusBadge = row?.querySelector('[data-operation-status]');
+    const actions = row?.querySelector(`[data-operation-actions="${operationId}"]`);
+    const statusDetails = {
+        0: { label: 'Sin programar', background: '#fef3c7', color: '#b45309' },
+        1: { label: 'Programado', background: '#dcfce7', color: '#166534' },
+        2: { label: 'Finalizado', background: '#e0e7ff', color: '#3730a3' },
+    }[String(status)];
+
+    if (!row || !statusBadge || !actions || !statusDetails) {
+        return;
+    }
+
+    statusBadge.textContent = statusDetails.label;
+    statusBadge.dataset.operationStatus = String(status);
+    statusBadge.style.backgroundColor = statusDetails.background;
+    statusBadge.style.color = statusDetails.color;
+    actions.innerHTML = String(status) === '2'
+        ? `<button type="button" class="programaciones-operation-action" data-operation-view="${operationId}">Ver</button>`
+        : `<button type="button" class="programaciones-operation-action" data-operation-attend="${operationId}">Atender</button>`;
+
+    rowCheckbox.disabled = String(status) !== '0';
+    if (rowCheckbox.disabled && rowCheckbox.checked) {
+        rowCheckbox.checked = false;
+        rowCheckbox.dispatchEvent(new Event('change', { bubbles: true }));
+    }
 };
 
 const submitAttendance = async (panel, button) => {
@@ -816,9 +1185,9 @@ const submitAttendance = async (panel, button) => {
     }
 
     button.disabled = true;
-    button.textContent = 'Registrando...';
+    button.textContent = 'Guardando...';
     const errors = [];
-    let savedOperationCount = 0;
+    const savedOperationIds = new Set();
     try {
         for (const payload of payloads) {
             try {
@@ -843,7 +1212,7 @@ const submitAttendance = async (panel, button) => {
                 payload.services.forEach((service) => {
                     delete panel.__technicianAssignments[assignmentKey(service, payload.operation_id)];
                 });
-                savedOperationCount++;
+                savedOperationIds.add(payload.operation_id);
                 savedChanges = true;
             } catch (error) {
                 errors.push(`Gestión #${panel.__operationsData.get(payload.operation_id)?.operation.ticket || payload.operation_id}: ${error.message}`);
@@ -852,10 +1221,10 @@ const submitAttendance = async (panel, button) => {
 
         refreshCombinedPanel(panel);
         if (errors.length) {
-            showError(`${savedOperationCount ? `Se guardaron ${savedOperationCount} gestión(es). ` : ''}${errors.join(' ')}`);
+            showError(`${savedOperationIds.size ? `Se guardaron cambios en ${savedOperationIds.size} gestión(es). ` : ''}${errors.join(' ')}`);
         } else {
             clearUnsavedSelection(panel);
-            showSuccess(`Se registraron los servicios en ${savedOperationCount} gestión(es).`);
+            showSuccess(`Se guardaron correctamente los servicios seleccionados en ${savedOperationIds.size} gestión(es).`);
         }
     } catch (error) {
         showError(error.message || 'No se pudo guardar la programación.');
@@ -887,21 +1256,29 @@ const initBulkAttendButton = () => {
         if (event.target.matches('#list-select-all, .list-row-checkbox')) {
             updateVisibility();
         }
+        if (event.target.matches('[data-start], [data-end]')) {
+            refreshTechnicianAvailability(event.target.closest('[data-attendance-panel]'));
+        }
         const checkbox = event.target.closest('[data-technician-value]');
         if (checkbox) {
             const picker = checkbox.closest('.attendance-tech-picker');
             checkbox.closest('.attendance-tech-option').classList.toggle('is-selected', checkbox.checked);
             updateTechnicianChips(picker);
-            syncSelectedTechnicians(picker.closest('[data-attendance-panel]'));
+            const panel = picker.closest('[data-attendance-panel]');
+            syncSelectedTechnicians(panel);
+            setTechnicianAssignmentTarget(panel);
         }
         if (event.target.matches('[data-service-select]')) {
             const row = event.target.closest('[data-service-row]');
             const panel = row.closest('[data-attendance-panel]');
             row.querySelector('.attendance-service-card').classList.toggle('is-selected', event.target.checked);
             if (event.target.checked) {
-                panel.__technicianAssignments[row.dataset.serviceKey] = [...panel.__selectedTechnicians];
-                if (panel.__mode === 'reprogram' && selectedServiceRows(panel).length === 1) {
-                    applyReprogramDefaults(panel, row);
+                if (selectedServiceRows(panel).length === 1) {
+                    if (row.dataset.serviceRegistered === '1') {
+                        applyReprogramDefaults(panel, row);
+                    } else if (panel.__mode === 'attend') {
+                        applyReferenceDefaults(panel);
+                    }
                 }
             } else {
                 delete panel.__technicianAssignments[row.dataset.serviceKey];
@@ -910,10 +1287,28 @@ const initBulkAttendButton = () => {
                 }
             }
             setTechnicianAssignmentTarget(panel);
+            syncSelectedTechnicians(panel);
+            refreshTechnicianAvailability(panel);
         }
     });
 
     document.addEventListener('click', (event) => {
+        if (event.target.closest('[data-status-confirm-close], [data-status-confirm-no]')) {
+            closeStatusConfirmation();
+            return;
+        }
+
+        if (event.target.closest('[data-status-confirm-yes]')) {
+            updateServiceStatus();
+            return;
+        }
+
+        const statusButton = event.target.closest('[data-service-status]');
+        if (statusButton) {
+            openStatusConfirmation(statusButton);
+            return;
+        }
+
         const viewButton = event.target.closest('[data-operation-view]');
         if (viewButton) {
             openAttendanceModal([viewButton.dataset.operationView], 'view');
@@ -962,12 +1357,14 @@ const initBulkAttendButton = () => {
         const removeTechnician = event.target.closest('[data-tech-remove]');
         if (removeTechnician) {
             const panel = removeTechnician.closest('[data-attendance-panel]');
-            const checkbox = [...panel.querySelectorAll('.attendance-tech-picker [data-technician-value]')]
+            const picker = removeTechnician.closest('.attendance-tech-picker');
+            const checkbox = [...picker.querySelectorAll('[data-technician-value]')]
                 .find((item) => item.dataset.technicianValue === removeTechnician.dataset.techRemove);
             if (checkbox) {
                 checkbox.checked = false;
-                updateTechnicianChips(checkbox.closest('.attendance-tech-picker'));
+                updateTechnicianChips(picker);
                 syncSelectedTechnicians(panel);
+                setTechnicianAssignmentTarget(panel);
             }
             return;
         }
@@ -1013,6 +1410,31 @@ const init = () => {
     }
     createModal();
     initBulkAttendButton();
+
+    const openRequestedReprogram = () => {
+        const url = new URL(window.location.href);
+        const reprogramOperationId = url.searchParams.get('reprogram');
+        if (!reprogramOperationId || !/^\d+$/.test(reprogramOperationId)) {
+            return;
+        }
+
+        url.searchParams.delete('reprogram');
+        window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+        window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(() => {
+                openAttendanceModal([reprogramOperationId], 'reprogram');
+            });
+        });
+    };
+
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('reprogram')) {
+        if (document.readyState === 'complete') {
+            openRequestedReprogram();
+        } else {
+            window.addEventListener('load', openRequestedReprogram, { once: true });
+        }
+    }
 };
 
 if (document.readyState === 'loading') {

@@ -1738,13 +1738,18 @@ class CuentasPorCobrarService
             $pendingWithholdingCharges = $primaryCharges
                 ->filter(fn($charge): bool => in_array((string) ($charge->cxc_estado ?? ''), $withholdingStates, true))
                 ->values();
-            $cxc = $pendingWithholdingCxc
+            $hasPartialPayment = $this->hasPartialPaymentInGroup($primaryCharges);
+            $partialPaymentCxc = $primaryCharges->first(
+                fn($charge): bool => mb_strtolower(trim((string) ($charge->cxc_estado ?? '')), 'UTF-8') === 'pendiente pago parcial'
+            );
+            $cxc = $partialPaymentCxc
+                ?: ($pendingWithholdingCxc
                 ?: ($primaryCharges
                     ->reject(fn($charge): bool => (bool) ($charge->service_credit_installment ?? false))
                     ->sortByDesc('idcuentasPorCobrar')
                     ->first()
                 ?: ($matchingCxc
-                    ?: ($cancelledCxc ?: ($clientServices->firstWhere('cxc_estado', '!=', null) ?: $first))));
+                    ?: ($cancelledCxc ?: ($clientServices->firstWhere('cxc_estado', '!=', null) ?: $first)))));
             $groupNeedsInvoice = $primaryCharges->contains(
                 fn($charge): bool => !(bool) ($charge->service_credit_installment ?? false)
                     && !$this->isDocumentedInProgressCharge($charge)
@@ -1775,10 +1780,7 @@ class CuentasPorCobrarService
             ) {
                 $state = '3';
             }
-            if (
-                !$pendingWithholdingCxc
-                && $this->hasPartialPaymentInGroup($primaryCharges)
-            ) {
+            if ($hasPartialPayment) {
                 $state = 'Pendiente Pago parcial';
             }
             $creditDeadline = $creditDeadlines[(int) ($cxc->idcuentasPorCobrar ?? 0)] ?? null;
@@ -1810,7 +1812,11 @@ class CuentasPorCobrarService
                 ->filter(fn($service): bool => (bool) ($service->service_credit_installment ?? false))
                 ->sum(fn($service): float => (float) ($service->monto ?? 0)), 2);
             $isCreditPlanControl = isset($creditChildrenByParent[(int) ($cxc->idcuentasPorCobrar ?? 0)]);
-            $balance = $pendingWithholdingCharges->isNotEmpty()
+            $balance = $hasPartialPayment
+                ? round((float) $financialGroupCharges->sum(
+                    fn($charge): float => (float) ($charge->cxc_montoActual ?? $charge->montoActual ?? 0)
+                ), 2)
+                : ($pendingWithholdingCharges->isNotEmpty()
                 ? round((float) $pendingWithholdingCharges->sum(
                     fn($charge): float => (float) ($charge->cxc_montoActual ?? $charge->montoActual ?? 0)
                 ), 2)
@@ -1826,7 +1832,7 @@ class CuentasPorCobrarService
                     )
                 : (in_array($state, $balanceStates, true)
                     ? round(min((float) ($cxc->cxc_montoActual ?? $cxc->montoActual ?? $original), $servicesAmount > 0 ? $servicesAmount : PHP_FLOAT_MAX), 2)
-                    : $original)));
+                    : $original))));
             $isPendingWithholding = in_array((string) $state, [
                 'Pendiente Autodetracción',
                 'Pendiente Autoretención',
@@ -1950,7 +1956,9 @@ class CuentasPorCobrarService
                 'monto_pagado_periodo' => $pendingWithholdingPaidAmount,
                 'saldo_a_favor_generado_display' => $balanceCreditDisplays['saldo_a_favor_generado_display'],
                 'saldo_a_favor_aplicado_display' => $balanceCreditDisplays['saldo_a_favor_aplicado_display'],
-                'cxc_ids' => ($pendingWithholdingCharges->isNotEmpty() ? $pendingWithholdingCharges : $primaryCharges)
+                'cxc_ids' => (!$hasPartialPayment && $pendingWithholdingCharges->isNotEmpty()
+                    ? $pendingWithholdingCharges
+                    : $primaryCharges)
                     ->reject(fn($charge): bool => (bool) ($charge->service_credit_installment ?? false))
                     ->pluck('idcuentasPorCobrar')
                     ->map(fn($id): int => (int) $id)
@@ -2314,17 +2322,23 @@ class CuentasPorCobrarService
                 fn($charge): bool => !(bool) ($charge->service_credit_installment ?? false)
                     && in_array((string) ($charge->cxc_estado ?? ''), $withholdingStates, true)
             );
-            if ($pendingTypeWithholdingCxc) {
+            $hasPartialTypePayment = $this->hasPartialPaymentInGroup($primaryTypeCharges);
+            $partialTypePaymentCxc = $primaryTypeCharges->first(
+                fn($charge): bool => mb_strtolower(trim((string) ($charge->cxc_estado ?? '')), 'UTF-8') === 'pendiente pago parcial'
+            );
+            if ($hasPartialTypePayment && $partialTypePaymentCxc) {
+                $typeCxc = $partialTypePaymentCxc;
+            } elseif ($pendingTypeWithholdingCxc) {
                 $typeCxc = $pendingTypeWithholdingCxc;
                 $typeNeedsInvoice = false;
                 $typeBalance = round((float) $financialTypeCharges
                     ->filter(fn($charge): bool => in_array((string) ($charge->cxc_estado ?? ''), $withholdingStates, true))
                     ->sum(fn($charge): float => (float) ($charge->cxc_montoActual ?? $charge->montoActual ?? 0)), 2);
             }
-            $typeState = $pendingTypeWithholdingCxc
-                ? (string) $typeCxc->cxc_estado
-                : ($this->hasPartialPaymentInGroup($primaryTypeCharges)
-                    ? 'Pendiente Pago parcial'
+            $typeState = $hasPartialTypePayment
+                ? 'Pendiente Pago parcial'
+                : ($pendingTypeWithholdingCxc
+                    ? (string) $typeCxc->cxc_estado
                     : ($typeNeedsInvoice ? '1' : ($typeCxc->cxc_estado ?? $typeCxc->estado ?? '1')));
             $isCreditPlanControl = isset($creditChildrenByParent[(int) ($typeCxc->idcuentasPorCobrar ?? 0)]);
             $typeOutstanding = $isCreditPlanControl
@@ -2379,7 +2393,7 @@ class CuentasPorCobrarService
                         ->pluck('idcuentasPorCobrar')
                         ->map(fn($id): int => (int) $id)
                         ->all()
-                    : ($pendingTypeWithholdingCxc
+                    : ($pendingTypeWithholdingCxc && !$hasPartialTypePayment
                     ? $primaryTypeCharges->filter(fn($charge): bool => in_array((string) ($charge->cxc_estado ?? ''), $withholdingStates, true))
                     : $primaryTypeCharges)
                     ->reject(fn($charge): bool => (bool) ($charge->service_credit_installment ?? false))

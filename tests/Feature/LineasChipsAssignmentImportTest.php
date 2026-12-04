@@ -494,6 +494,175 @@ class LineasChipsAssignmentImportTest extends TestCase
         }
     }
 
+    public function test_multioperator_is_not_available_for_lineas_chips_forms_or_simcard_submissions(): void
+    {
+        $this->createSchema();
+        DB::table('operador')->insert([
+            ['idoperador' => 1, 'nombre' => 'MULTIOPERADOR'],
+            ['idoperador' => 2, 'nombre' => 'Claro'],
+        ]);
+
+        $controller = app(LineasChipsController::class);
+        $numeroFields = collect($controller->numerosTelefonicoCreate()->getData()['fields']);
+        $simcardFields = collect($controller->simcardCreate()->getData()['fields']);
+
+        $this->assertSame(
+            [2 => 'Claro'],
+            $numeroFields->firstWhere('name', 'operador_idoperador_simcard')['options']
+        );
+        $this->assertSame(
+            [2 => 'Claro'],
+            $simcardFields->firstWhere('name', 'operador_idoperador')['options']
+        );
+
+        $this->withoutMiddleware()
+            ->from(route('modules.lineas-chips.simcard.create'))
+            ->post(route('modules.lineas-chips.simcard.store'), [
+                'idsimCard' => 'SIMCARD-MULTI-01',
+                'operador_idoperador' => 1,
+                'estado' => '1',
+            ])
+            ->assertSessionHasErrors('operador_idoperador');
+    }
+
+    public function test_bulk_deactivation_list_includes_free_and_available_numbers_only(): void
+    {
+        $this->createSchema();
+        DB::table('numerotelefonico')->insert([
+            ['numeroTelefonico' => '953200001', 'plantelef_idplantelef' => 1, 'estado' => '1'],
+            ['numeroTelefonico' => '953200002', 'plantelef_idplantelef' => 1, 'estado' => '2'],
+            ['numeroTelefonico' => '953200003', 'plantelef_idplantelef' => 1, 'estado' => '3'],
+        ]);
+
+        $view = app(LineasChipsController::class)->detallesimcardIndex(
+            Request::create('/modulos/lineas-chips/detallesimcard', 'GET')
+        );
+        $numbers = $view->getData()['numeroTelefonicoStateList'];
+
+        $this->assertSame(
+            ['953200001', '953200002'],
+            array_column($numbers, 'numero')
+        );
+        $this->assertSame(['Libre', 'Disponible'], array_column($numbers, 'estadoLabel'));
+    }
+
+    public function test_bulk_deactivation_preview_excludes_in_use_numbers(): void
+    {
+        $this->createSchema();
+        DB::table('numerotelefonico')->insert([
+            ['numeroTelefonico' => '953200001', 'plantelef_idplantelef' => 1, 'estado' => '1'],
+            ['numeroTelefonico' => '953200002', 'plantelef_idplantelef' => 1, 'estado' => '2'],
+            ['numeroTelefonico' => '953200003', 'plantelef_idplantelef' => 1, 'estado' => '3'],
+        ]);
+
+        $filePath = tempnam(sys_get_temp_dir(), 'bulk-deactivate-');
+        $spreadsheet = new Spreadsheet();
+        $spreadsheet->getActiveSheet()->fromArray([
+            ['Numero'],
+            ['953200001'],
+            ['953200002'],
+            ['953200003'],
+            ['no-es-numero'],
+        ]);
+        IOFactory::createWriter($spreadsheet, 'Xlsx')->save($filePath);
+        $spreadsheet->disconnectWorksheets();
+
+        try {
+            $upload = new UploadedFile(
+                $filePath,
+                'bajas.xlsx',
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                UPLOAD_ERR_OK,
+                true
+            );
+            $response = app(LineasChipsController::class)->detallesimcardBulkDeactivateParseFile(
+                Request::create(
+                    '/modulos/lineas-chips/detallesimcard/bulk-deactivate/parse-file',
+                    'POST',
+                    [],
+                    [],
+                    ['file' => $upload],
+                    ['HTTP_ACCEPT' => 'application/json']
+                )
+            );
+            $preview = $response->getData(true)['preview'];
+
+            $this->assertSame(2, $preview['newRows']);
+            $this->assertSame(2, $preview['emptyInvalidRows']);
+            $this->assertSame(['953200001', '953200002'], $preview['eligibleNumbers']);
+            $this->assertSame('En uso', $preview['allRows'][2]['status']);
+        } finally {
+            @unlink($filePath);
+        }
+    }
+
+    public function test_bulk_deactivation_releases_available_assignment_and_does_not_change_in_use_number(): void
+    {
+        $this->createSchema();
+        DB::table('operador')->insert(['idoperador' => 1, 'nombre' => 'CLARO']);
+        DB::table('simcard')->insert([
+            ['idsimCard' => 'SIM-AVAILABLE', 'estado' => '2', 'operador_idoperador' => 1],
+            ['idsimCard' => 'SIM-IN-USE', 'estado' => '2', 'operador_idoperador' => 1],
+            ['idsimCard' => 'SIM-TO-DEACTIVATE', 'estado' => '2', 'operador_idoperador' => 1],
+        ]);
+        DB::table('numerotelefonico')->insert([
+            ['numeroTelefonico' => '953200001', 'plantelef_idplantelef' => 1, 'estado' => '1'],
+            ['numeroTelefonico' => '953200002', 'plantelef_idplantelef' => 1, 'estado' => '2'],
+            ['numeroTelefonico' => '953200003', 'plantelef_idplantelef' => 1, 'estado' => '3'],
+            ['numeroTelefonico' => '953200004', 'plantelef_idplantelef' => 1, 'estado' => '2'],
+        ]);
+        DB::table('detallesimcard')->insert([
+            [
+                'simCard_idsimCard' => 'SIM-AVAILABLE',
+                'numeroTelefonico_numeroTelefonico' => '953200002',
+                'fechaAsignacion' => '2026-01-01 00:00:00',
+                'estado' => '0',
+            ],
+            [
+                'simCard_idsimCard' => 'SIM-IN-USE',
+                'numeroTelefonico_numeroTelefonico' => '953200003',
+                'fechaAsignacion' => '2026-01-01 00:00:00',
+                'estado' => '0',
+            ],
+            [
+                'simCard_idsimCard' => 'SIM-TO-DEACTIVATE',
+                'numeroTelefonico_numeroTelefonico' => '953200004',
+                'fechaAsignacion' => '2026-01-01 00:00:00',
+                'estado' => '0',
+            ],
+        ]);
+
+        $request = Request::create('/modulos/lineas-chips/detallesimcard/bulk-deactivate', 'POST', [
+            'selectedNumbers' => ['953200001', '953200002', '953200003'],
+            'deactivateSimCards' => '0',
+        ]);
+        $request->setLaravelSession(app('session')->driver());
+        app()->instance('request', $request);
+
+        app(LineasChipsController::class)->detallesimcardBulkDeactivate($request);
+
+        $this->assertSame('0', DB::table('numerotelefonico')->where('numeroTelefonico', '953200001')->value('estado'));
+        $this->assertSame('0', DB::table('numerotelefonico')->where('numeroTelefonico', '953200002')->value('estado'));
+        $this->assertSame('3', DB::table('numerotelefonico')->where('numeroTelefonico', '953200003')->value('estado'));
+        $this->assertSame('1', DB::table('detallesimcard')->where('numeroTelefonico_numeroTelefonico', '953200002')->value('estado'));
+        $this->assertSame('0', DB::table('detallesimcard')->where('numeroTelefonico_numeroTelefonico', '953200003')->value('estado'));
+        $this->assertSame('1', DB::table('simcard')->where('idsimCard', 'SIM-AVAILABLE')->value('estado'));
+        $this->assertSame('2', DB::table('simcard')->where('idsimCard', 'SIM-IN-USE')->value('estado'));
+
+        $deactivateSimRequest = Request::create('/modulos/lineas-chips/detallesimcard/bulk-deactivate', 'POST', [
+            'selectedNumbers' => ['953200004'],
+            'deactivateSimCards' => '1',
+        ]);
+        $deactivateSimRequest->setLaravelSession(app('session')->driver());
+        app()->instance('request', $deactivateSimRequest);
+
+        app(LineasChipsController::class)->detallesimcardBulkDeactivate($deactivateSimRequest);
+
+        $this->assertSame('0', DB::table('numerotelefonico')->where('numeroTelefonico', '953200004')->value('estado'));
+        $this->assertSame('1', DB::table('detallesimcard')->where('numeroTelefonico_numeroTelefonico', '953200004')->value('estado'));
+        $this->assertSame('0', DB::table('simcard')->where('idsimCard', 'SIM-TO-DEACTIVATE')->value('estado'));
+    }
+
     private function createSchema(): void
     {
         Schema::dropIfExists('detallesimcard');

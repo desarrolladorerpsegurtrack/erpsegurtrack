@@ -3,15 +3,27 @@
 @section('title', 'Inicio - ERP SEGURTRACK')
 @section('header', 'Analítica')
 
+@php
+    $inicioPermissions = collect(session('erp_auth.permissions', []))->get('inicio', []);
+    $inicioRoles = collect(session('erp_auth.roles', []))
+        ->map(fn ($role) => mb_strtolower(trim((string) $role)))
+        ->filter();
+    $canAccessInicio = $inicioRoles->contains('admin')
+        || collect($inicioPermissions)->contains('ver');
+@endphp
+
 @section('breadcrumb')
-    <nav aria-label="breadcrumb" class="flex hidden flex-1 xl:block">
-        <ol class="flex items-center text-theme-1">
-            <li class="text-slate-600 cursor-text">Inicio</li>
-        </ol>
-    </nav>
+    @if($canAccessInicio)
+        <nav aria-label="breadcrumb" class="flex hidden flex-1 xl:block">
+            <ol class="flex items-center text-theme-1">
+                <li class="text-slate-600 cursor-text">Inicio</li>
+            </ol>
+        </nav>
+    @endif
 @endsection
 
 @section('content')
+    @if($canAccessInicio)
 	@php
 		$performanceCards = [
 			[
@@ -443,4 +455,7 @@
 			</div>
 		</div>
 	</div>
+    @else
+        <div></div>
+    @endif
 @endsection

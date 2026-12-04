@@ -22,19 +22,11 @@
             aria-label="Paso {{ $currentStep }} de {{ $totalSteps }}">
             Fase {{ $currentStep }} de {{ $totalSteps }}
         </span>
-        @if(($vista->idvista ?? 0) >= 2 && ($vista->idvista ?? 0) <= 7)
-            <form method="POST" action="{{ $advanceUrl ?? '#' }}" class="shrink-0" id="rechazar-form" data-lock-action="ticket.vista">
-                @csrf
-                <input type="hidden" name="action" value="back_to_previous">
-                <input type="hidden" name="current_vista_id" value="{{ $vista->idvista ?? '' }}">
-                <button type="button" onclick="abrirModalRechazar()"
-                    class="inline-flex items-center justify-center rounded-md border border-slate-600 px-4 py-2 text-sm font-semibold text-slate-600 transition duration-200 hover:bg-slate-100" style="background-color: white;">
-                    <i data-lucide="x-circle" class="mr-2 h-4 w-4"></i>
-                    Rechazar
-                </button>
-            </form>
-        @endif
+        @include('vistas._reader_mode_action')
     </div>
+    @if($readerMode ?? false)
+        <fieldset disabled class="contents">
+    @endif
     <div class="box box--stacked grid grid-cols-12 gap-6">
         <div class="col-span-12 min-w-0">
             <div class="box min-w-0 max-w-full p-5">
@@ -45,66 +37,60 @@
                     <h2 class="mb-3 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
                         <i data-lucide="file-text" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
                         Información de la Cotización
+                        @include('vistas._client_status')
                     </h2>
-                    @foreach($cotizacionesToShow as $cot)
-                        @php
-                            $fechaEmision = data_get($cot, 'fechaEmision') ?? data_get($cot, 'fechaHoraEmision');
-                        @endphp
-                        <div class="mb-4" style="margin: 0 0 16px; padding: 18px 20px; border: 2px solid #93c5fd; border-radius: 12px; background-color: #eff6ff;">
-                            @php
-                                $clienteDocumento = preg_replace('/\D/', '', data_get($cot, 'cliente_idcliente', ''));
-                                $clienteTipo = strlen($clienteDocumento) === 8 ? 'DNI' : (strlen($clienteDocumento) > 8 ? 'RUC' : 'Documento');
-                                $grupoCliente = trim((string) data_get($cot, 'grupo_cliente_label', ''));
-                                $comentarioCotizacion = trim((string) data_get($cot, 'comentario', ''));
-                            @endphp
-                            <h3 class="mb-4 flex items-center gap-3 text-lg font-bold text-slate-900">
-                                <span class="flex h-9 w-9 items-center justify-center rounded-full" style="background-color: #dbeafe; color: #2563eb;">
-                                    <i data-lucide="user" class="h-5 w-5" aria-hidden="true"></i>
-                                </span>
-                                Datos del Cliente
-                            </h3>
-                            <div class="grid grid-cols-1 gap-x-8 gap-y-3 md:grid-cols-3">
-                                <div class="space-y-2 text-sm text-slate-800 md:pr-6 md:border-r md:border-slate-200">
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Fecha Emisión:</strong> {{ $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-' }}</div>
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Teléfono:</strong> {{ $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono' }}</div>
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Dirección:</strong> {{ $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección' }}</div>
-                                </div>
-                                <div class="pl-2 space-y-2 text-sm text-slate-800 md:px-6 md:border-r md:border-slate-200">
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Cliente:</strong> {{ $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-' }}</div>
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Correo:</strong> {{ $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo' }}</div>
-                                </div>
-                                <div class="pl-2 space-y-2 text-sm text-slate-800 md:pl-6">
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong> {{ data_get($cot, 'cliente_idcliente', '-') }}</div>
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Grupo Cliente:</strong> {{ $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo' }}</div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="grid grid-cols-1 md:grid-cols-1 gap-4 mb-4">
-                            <div style="margin: 0 0 16px; padding: 16px 20px; border: 2px solid #fde68a; border-radius: 12px; background-color: #fffbeb;">
-                                <h3 class="mb-3 flex items-center gap-3 text-base font-bold text-slate-900">
-                                    <span class="flex h-9 w-9 items-center justify-center rounded-full" style="background-color: #fef3c7; color: #d97706;">
-                                        <i data-lucide="message-circle" class="h-5 w-5" aria-hidden="true"></i>
-                                    </span>
-                                    Comentarios de la Cotización:
-                                </h3>
+                    @php
+                        $cotizacionesComentarios = $cotizacionesComentarios ?? collect([]);
+                    @endphp
+                    <div class="mb-4 overflow-x-auto">
+                        <div class="grid items-stretch gap-4" style="min-width: 640px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);">
+                            @foreach($cotizacionesToShow as $cot)
                                 @php
-                                    $cotizacionesComentarios = $cotizacionesComentarios ?? collect([]);
+                                    $fechaEmision = data_get($cot, 'fechaEmision') ?? data_get($cot, 'fechaHoraEmision');
+                                    $clienteDocumento = preg_replace('/\D/', '', data_get($cot, 'cliente_idcliente', ''));
+                                    $clienteTipo = strlen($clienteDocumento) === 8 ? 'DNI' : (strlen($clienteDocumento) > 8 ? 'RUC' : 'Documento');
+                                    $grupoCliente = trim((string) data_get($cot, 'grupo_cliente_label', ''));
                                 @endphp
-                                @if($cotizacionesComentarios->isNotEmpty())
-                                    <ol class="m-0 space-y-1 pl-5 text-sm text-slate-700">
-                                        @foreach($cotizacionesComentarios as $idx => $comentario)
-                                            @if(!empty($comentario->comentario))
-                                                <li class="mb-2 list-decimal break-words">{{ $comentario->comentario }}</li>
-                                            @endif
-                                        @endforeach
-                                    </ol>
-                                @else
-                                    <div class="pl-5 text-sm text-slate-600">No hay comentarios</div>
-                                @endif
-                            </div>
+                                <div class="min-w-0" style="padding: 18px 20px; border: 2px solid #93c5fd; border-radius: 12px; background-color: #eff6ff;">
+                                    <h3 class="mb-4 flex items-center gap-3 text-lg font-bold text-slate-900">
+                                        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style="background-color: #dbeafe; color: #2563eb;">
+                                            <i data-lucide="user" class="h-5 w-5" aria-hidden="true"></i>
+                                        </span>
+                                        Datos del Cliente
+                                    </h3>
+                                    <div class="space-y-2 text-sm text-slate-800">
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Fecha Emisión:</strong> {{ $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong> {{ data_get($cot, 'cliente_idcliente', '-') }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Cliente:</strong> {{ $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Correo:</strong> {{ $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Teléfono:</strong> {{ $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Dirección:</strong> {{ $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Grupo Cliente:</strong> {{ $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo' }}</div>
+                                    </div>
+                                </div>
+
+                                <div class="min-w-0" style="padding: 16px 20px; border: 2px solid #fde68a; border-radius: 12px; background-color: #fffbeb;">
+                                    <h3 class="mb-4 flex items-center gap-3 text-base font-bold text-slate-900">
+                                        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style="background-color: #fef3c7; color: #d97706;">
+                                            <i data-lucide="message-circle" class="h-5 w-5" aria-hidden="true"></i>
+                                        </span>
+                                        Comentarios de la Cotización
+                                    </h3>
+                                    @if($cotizacionesComentarios->isNotEmpty())
+                                        <ol class="m-0 space-y-1 pl-5 text-sm text-slate-700">
+                                            @foreach($cotizacionesComentarios as $comentario)
+                                                @if(!empty($comentario->comentario))
+                                                    <li class="mb-3 list-decimal break-words">{{ $comentario->comentario }}</li>
+                                                @endif
+                                            @endforeach
+                                        </ol>
+                                    @else
+                                        <div class="pl-5 text-sm text-slate-600">No hay comentarios</div>
+                                    @endif
+                                </div>
+                            @endforeach
                         </div>
-                    @endforeach
+                    </div>
 
 
                     <h2 class="mb-3 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
@@ -267,13 +253,14 @@
                         </div>
                     @endif
             @endif
+            @include('vistas._previous_comments')
             <form id="ticket-flow-form" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista">
                     @csrf
                     <input type="hidden" name="current_vista_id" value="{{ $vista->idvista ?? '' }}">
                     <input type="hidden" id="erp-lock-resource" value="{{ $lockResource ?? 'ticket.vista' }}">
                     <input type="hidden" id="erp-lock-id" value="{{ $lockId ?? ($ticket->idticket ?? '') }}">
 
-                    @if(!empty($credentialServices ?? []))
+                    @if(!empty($credentialServices ?? []) && (empty($isGestionesWorkflow) || !empty($clienteNuevo)))
                         <h2 class="mb-3 mt-6 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
                             <i data-lucide="key-round" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
                             Credenciales del Cliente
@@ -297,6 +284,7 @@
                                                 maxlength="100"
                                                 autocomplete="username"
                                                 value="{{ old("credenciales.{$credentialDetailId}.usuario", $storedCredential['usuario'] ?? '') }}"
+                                                @if(!empty($isGestionesWorkflow) && !empty($clienteNuevo)) required @endif
                                                 class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary">
                                             @if($errors->has("credenciales.{$credentialDetailId}.usuario"))
                                                 <p class="mt-1 text-xs text-danger">{{ $errors->first("credenciales.{$credentialDetailId}.usuario") }}</p>
@@ -313,6 +301,7 @@
                                                     maxlength="100"
                                                     autocomplete="new-password"
                                                     value="{{ $storedCredential['clave'] ?? '' }}"
+                                                    @if(!empty($isGestionesWorkflow) && !empty($clienteNuevo)) required @endif
                                                     class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 pr-10 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary">
                                                 <button
                                                     type="button"
@@ -367,6 +356,9 @@
             </div>
         </div>
     </div>
+    @if($readerMode ?? false)
+        </fieldset>
+    @endif
 @endsection
 @push('scripts')
     <script>

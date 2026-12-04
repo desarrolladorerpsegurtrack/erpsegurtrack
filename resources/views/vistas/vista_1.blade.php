@@ -16,6 +16,7 @@
 @endphp
 
 @section('content')
+    @php $persistedUnitLookup = array_fill_keys($persistedUnits ?? [], true); @endphp
     <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-2xl font-semibold text-slate-900">
             <span class="h-5 w-1.5 shrink-0 rounded-full bg-danger" aria-hidden="true"></span>
@@ -25,7 +26,11 @@
             aria-label="Paso {{ $currentStep }} de {{ $totalSteps }}">
             Fase {{ $currentStep }} de {{ $totalSteps }}
         </span>
+        @include('vistas._reader_mode_action')
     </div>
+    @if($readerMode ?? false)
+        <fieldset disabled class="contents">
+    @endif
     @if(session('error'))
         <div class="mb-4 rounded-md border border-danger/20 bg-danger/10 px-4 py-3 text-sm text-danger" role="alert">
             {{ session('error') }}
@@ -40,63 +45,48 @@
             @if(isset($cotizaciones) && count($cotizaciones) > 0)
                 @php
                     $cotizacionesToShow = collect($cotizaciones)->take(1);
+                    $cotizacionesComentarios = $cotizacionesComentarios ?? collect([]);
+                    $hasAssignableItems = isset($servicios) && count($servicios) > 0;
                 @endphp
-                    @foreach($cotizacionesToShow as $cot)
-                        @php
-                            $fechaEmision = data_get($cot, 'fechaEmision') ?? data_get($cot, 'fechaHoraEmision');
-                        @endphp
-                        <div class="mb-4" style="margin: 0 0 16px; padding: 18px 20px; border: 2px solid #93c5fd; border-radius: 12px; background-color: #eff6ff;">
+                <div class="mb-4 overflow-x-auto">
+                    <div class="grid items-stretch gap-4" style="min-width: 640px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);">
+                        @foreach($cotizacionesToShow as $cot)
                             @php
+                                $fechaEmision = data_get($cot, 'fechaEmision') ?? data_get($cot, 'fechaHoraEmision');
                                 $clienteDocumento = preg_replace('/\D/', '', data_get($cot, 'cliente_idcliente', ''));
                                 $clienteTipo = strlen($clienteDocumento) === 8 ? 'DNI' : (strlen($clienteDocumento) > 8 ? 'RUC' : 'Documento');
                                 $grupoCliente = trim((string) data_get($cot, 'grupo_cliente_label', ''));
-                                $comentarioCotizacion = trim((string) data_get($cot, 'comentario', ''));
                             @endphp
-                            <h3 class="mb-4 flex items-center gap-3 text-lg font-bold text-slate-900">
-                                <span class="flex h-9 w-9 items-center justify-center rounded-full" style="background-color: #dbeafe; color: #2563eb;">
-                                    <i data-lucide="user" class="h-5 w-5" aria-hidden="true"></i>
-                                </span>
-                                Datos del Cliente
-                            </h3>
-                            <div class="grid grid-cols-1 gap-x-8 gap-y-3 md:grid-cols-3">
-                                <div class="space-y-2 text-sm text-slate-800 md:pr-6 md:border-r md:border-slate-200">
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Fecha Emisión:</strong>
-                                        {{ $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-' }}</div>
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Teléfono:</strong>
-                                        {{ $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono' }}</div>
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Dirección:</strong>
-                                        {{ $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección' }}</div>
-                                </div>
-                                <div class="pl-2 space-y-2 text-sm text-slate-800 md:px-6 md:border-r md:border-slate-200">
-                                    <div  class="mb-1"><strong class="font-semibold text-slate-900">Cliente:</strong>
-                                        {{ $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-' }}</div>
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Correo:</strong>
-                                        {{ $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo' }}</div>
-                                </div>
-                                <div class="pl-2 space-y-2 text-sm text-slate-800 md:pl-6">
-                                    <div  class="mb-1"><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong>
-                                        {{ data_get($cot, 'cliente_idcliente', '-') }}</div>
-                                    <div  class="mb-1"><strong class="font-semibold text-slate-900">Grupo Cliente:</strong>
-                                        {{ $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo' }}</div>
+                            <div class="min-w-0" style="padding: 18px 20px; border: 2px solid #93c5fd; border-radius: 12px; background-color: #eff6ff;">
+                                <h3 class="mb-4 flex items-center gap-3 text-lg font-bold text-slate-900">
+                                    <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style="background-color: #dbeafe; color: #2563eb;">
+                                        <i data-lucide="user" class="h-5 w-5" aria-hidden="true"></i>
+                                    </span>
+                                    Datos del Cliente
+                                </h3>
+                                <div class="space-y-2 text-sm text-slate-800">
+                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Fecha Emisión:</strong> {{ $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-' }}</div>
+                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong> {{ data_get($cot, 'cliente_idcliente', '-') }}</div>
+                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Cliente:</strong> {{ $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-' }}</div>
+                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Correo:</strong> {{ $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo' }}</div>
+                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Teléfono:</strong> {{ $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono' }}</div>
+                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Dirección:</strong> {{ $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección' }}</div>
+                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Grupo Cliente:</strong> {{ $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo' }}</div>
                                 </div>
                             </div>
-                        </div>
 
-                            <div style="margin: 0 0 16px; padding: 16px 20px; border: 2px solid #fde68a; border-radius: 12px; background-color: #fffbeb;">
-                                <h3 class="mb-3 flex items-center gap-3 text-base font-bold text-slate-900">
-                                    <span class="flex h-9 w-9 items-center justify-center rounded-full" style="background-color: #fef3c7; color: #d97706;">
+                            <div class="min-w-0" style="padding: 16px 20px; border: 2px solid #fde68a; border-radius: 12px; background-color: #fffbeb;">
+                                <h3 class="mb-4 flex items-center gap-3 text-base font-bold text-slate-900">
+                                    <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style="background-color: #fef3c7; color: #d97706;">
                                         <i data-lucide="message-circle" class="h-5 w-5" aria-hidden="true"></i>
                                     </span>
                                     Comentarios de la Cotización
                                 </h3>
-                                @php
-                                    $cotizacionesComentarios = $cotizacionesComentarios ?? collect([]);
-                                @endphp
                                 @if($cotizacionesComentarios->isNotEmpty())
                                     <ol class="m-0 space-y-1 pl-5 text-sm text-slate-700">
-                                        @foreach($cotizacionesComentarios as $idx => $comentario)
+                                        @foreach($cotizacionesComentarios as $comentario)
                                             @if(!empty($comentario->comentario))
-                                                <li class="list-decimal break-words mb-2">{{ $comentario->comentario }}</li>
+                                                <li class="mb-3 list-decimal break-words">{{ $comentario->comentario }}</li>
                                             @endif
                                         @endforeach
                                     </ol>
@@ -104,46 +94,118 @@
                                     <div class="pl-5 text-sm text-slate-600">No hay comentarios</div>
                                 @endif
                             </div>
-                    @endforeach
-
-
-                    <!-- Resumen de Planes/Servicios Disponibles -->
-                    @if(isset($servicios) && count($servicios) > 0)
-                        <div class="mb-4" style="margin: 0 0 16px; padding: 16px 20px; border: 2px solid #fca5a5; border-radius: 12px; background-color: #fef2f2;">
+                        @endforeach
+                        <div class="min-w-0" style="padding: 16px 20px; border: 2px solid #fca5a5; border-radius: 12px; background-color: #fef2f2;">
                             <h3 class="mb-3 flex items-center gap-3 text-base font-bold text-slate-900">
-                                <span class="flex h-9 w-9 items-center justify-center rounded-full" style="background-color: #fee2e2; color: #dc2626;">
+                                <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style="background-color: #fee2e2; color: #dc2626;">
                                     <i data-lucide="package" class="h-5 w-5" aria-hidden="true"></i>
                                 </span>
                                 Planes, Servicios, Sensores y Accesorios Disponibles a Asignar:
                             </h3>
-                            <ul class="space-y-1 pl-8 text-sm text-slate-700">
-                                @foreach($servicios as $srv)
-                                    @php
-                                        $tipoNombre = mb_strtolower((string) ($srv->tipo_nombre ?? ''), 'UTF-8');
-                                        $periodoPlan = str_contains($tipoNombre, 'plan')
-                                            ? \App\Support\ServicePeriod::label($srv->periodo ?? null)
-                                            : '';
-                                    @endphp
-                                    <li class="list-disc marker:text-red-600 mb-2">
-                                        <strong>{{ (int) $srv->cantidad }}x</strong> {{ $srv->producto }}
-                                        @if($periodoPlan !== '')
-                                            - {{ $periodoPlan }}
-                                        @endif
+                            @if($hasAssignableItems)
+                                <ul class="space-y-1 pl-8 text-sm text-slate-700">
+                                    @foreach($servicios as $srv)
                                         @php
-                                            $tipoGeneral = str_contains($tipoNombre, 'plan')
-                                                ? 'Plan'
-                                                : (str_contains($tipoNombre, 'servicio')
-                                                    ? 'Servicio'
-                                                    : (str_contains($tipoNombre, 'sensor') ? 'Sensor' : 'Accesorio'));
+                                            $tipoNombre = mb_strtolower((string) ($srv->tipo_nombre ?? ''), 'UTF-8');
+                                            $periodoPlan = str_contains($tipoNombre, 'plan')
+                                                ? \App\Support\ServicePeriod::label($srv->periodo ?? null)
+                                                : '';
                                         @endphp
-                                        ({{ $tipoGeneral }})
-                                    </li>
-                                @endforeach
-                            </ul>
-                            <p class="mt-3 text-sm font-medium" style="color: #dc2626;">* Debes asignar todos estos elementos entre
-                                los equipos mostrados abajo.</p>
+                                        <li class="mb-2 list-disc marker:text-red-600 break-words">
+                                            <strong>{{ (int) $srv->cantidad }}x</strong> {{ $srv->producto }}
+                                            @if($periodoPlan !== '')
+                                                - {{ $periodoPlan }}
+                                            @endif
+                                            @php
+                                                $tipoGeneral = str_contains($tipoNombre, 'plan')
+                                                    ? 'Plan'
+                                                    : (str_contains($tipoNombre, 'servicio')
+                                                        ? 'Servicio'
+                                                        : (str_contains($tipoNombre, 'sensor') ? 'Sensor' : 'Accesorio'));
+                                            @endphp
+                                            ({{ $tipoGeneral }})
+                                        </li>
+                                    @endforeach
+                                </ul>
+                            @else
+                                <p class="m-0 text-sm text-slate-600">No hay elementos disponibles para asignar.</p>
+                            @endif
+                            @if($hasAssignableItems)
+                                <p class="mt-3 text-sm font-medium" style="color: #dc2626;">* Debes asignar todos estos elementos entre
+                                    los equipos mostrados abajo.</p>
+                            @endif
                         </div>
-                    @endif
+                        <div class="min-w-0" style="padding: 2px 2px;">
+                            <h3 class="mb-2 flex items-center gap-3 text-base font-bold text-slate-900">
+                                <span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full" style="background-color: #334155; color: #ffffff;">
+                                    <i data-lucide="bookmark" class="h-4 w-4" aria-hidden="true"></i>
+                                </span>
+                                Referencia del cliente
+                            </h3>
+                            @php
+                                $referenciaCliente = data_get($tempData ?? [], 'referencia_cliente', []);
+                                $fechaInicioPorDefecto = \Carbon\Carbon::tomorrow()->setTime(8, 0)->format('Y-m-d\TH:i');
+                                $fechaFinPorDefecto = \Carbon\Carbon::tomorrow()->setTime(23, 59)->format('Y-m-d\TH:i');
+                            @endphp
+                            <div data-ticket-reference class="space-y-2">
+                                <div class="grid grid-cols-2 gap-2 mb-2">
+                                    <label class="block text-xs font-medium text-slate-600">
+                                        Fecha y hora de inicio *
+                                        <input form="asignacion-form" type="datetime-local" name="referencia_cliente[fecha_inicio]"
+                                            value="{{ old('referencia_cliente.fecha_inicio', data_get($referenciaCliente, 'fecha_inicio', $fechaInicioPorDefecto)) }}"
+                                            required class="form-control mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-xs text-slate-900">
+                                        @error('referencia_cliente.fecha_inicio')
+                                            <span class="mt-1 block text-xs text-danger">{{ $message }}</span>
+                                        @enderror
+                                    </label>
+                                    <label class="block text-xs font-medium text-slate-600">
+                                        Fecha y hora de fin *
+                                        <input form="asignacion-form" type="datetime-local" name="referencia_cliente[fecha_fin]"
+                                            value="{{ old('referencia_cliente.fecha_fin', data_get($referenciaCliente, 'fecha_fin', $fechaFinPorDefecto)) }}"
+                                            required class="form-control mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-xs text-slate-900">
+                                        @error('referencia_cliente.fecha_fin')
+                                            <span class="mt-1 block text-xs text-danger">{{ $message }}</span>
+                                        @enderror
+                                    </label>
+                                </div>
+                                <label class="block text-xs font-medium text-slate-600">
+                                    Ubicación *
+                                    <span class="ticket-reference-location-search mt-1">
+                                        <input form="asignacion-form" type="search" maxlength="200" name="referencia_cliente[ubicacion]"
+                                            value="{{ old('referencia_cliente.ubicacion', data_get($referenciaCliente, 'ubicacion', '')) }}"
+                                            placeholder="Busca una dirección" autocomplete="off" required
+                                            data-reference-location-search
+                                            class="form-control min-w-0 flex-1 rounded-lg border border-slate-300 px-2 py-2 text-xs text-slate-900">
+                                        <button type="button" data-reference-location-search-button
+                                            class="shrink-0 rounded-lg bg-danger px-3 py-2 text-xs font-semibold text-white">
+                                            Buscar
+                                        </button>
+                                        <input form="asignacion-form" type="hidden" name="referencia_cliente[latitud]"
+                                            value="{{ old('referencia_cliente.latitud', data_get($referenciaCliente, 'latitud', '')) }}"
+                                            data-reference-latitude>
+                                        <input form="asignacion-form" type="hidden" name="referencia_cliente[longitud]"
+                                            value="{{ old('referencia_cliente.longitud', data_get($referenciaCliente, 'longitud', '')) }}"
+                                            data-reference-longitude>
+                                    </span>
+                                    <span class="ticket-reference-search-results" data-reference-location-results hidden></span>
+                                    <span class="mt-1 block text-[11px] font-normal text-slate-500" data-reference-location-message>
+                                        Escribe una dirección para ver sugerencias o selecciona un punto del mapa.
+                                    </span>
+                                    @error('referencia_cliente.ubicacion')
+                                        <span class="mt-1 block text-xs text-danger">{{ $message }}</span>
+                                    @enderror
+                                    @error('referencia_cliente.latitud')
+                                        <span class="mt-1 block text-xs text-danger">{{ $message }}</span>
+                                    @enderror
+                                    @error('referencia_cliente.longitud')
+                                        <span class="mt-1 block text-xs text-danger">{{ $message }}</span>
+                                    @enderror
+                                </label>
+                                <div class="ticket-reference-map" data-reference-map aria-label="Mapa para seleccionar ubicación"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
                     @php
                         $selectedContactoId = old('contacto_idcontacto', $ticket->contacto_idcontacto ?? '');
                         $selectedContacto = collect($contactosCliente ?? [])
@@ -154,30 +216,58 @@
                             <i data-lucide="car-front" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
                             Asignación por Equipo
                         </h2>
-                        <div class="flex flex-wrap items-center gap-2">
+                        <div class="flex flex-wrap items-center gap-4">
                             <button type="button"
                                 class="inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-semibold text-white transition duration-200 bg-danger" onclick="abrirModalPlaca()">
                                 <i data-lucide="plus" class="w-4 h-4 mr-1"></i>
                                 <span>Añadir Placa / Vehículo</span>
                             </button>
-                            <button type="button" id="abrir-modal-contacto"
-                                class="inline-flex items-center justify-center rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition duration-200 hover:bg-slate-50"
-                                @disabled(empty($clienteId))>
-                                <i data-lucide="contact" class="mr-1 h-4 w-4"></i>
-                                <span>Contacto</span>
-                            </button>
-                            <span id="contacto-seleccionado-label" class="text-xs text-slate-900">
-                                {{ $selectedContacto['label'] ?? ($selectedContactoId ? 'Contacto seleccionado' : 'Sin contacto seleccionado') }}
-                            </span>
-
+                            <div class="flex flex-wrap items-center gap-2">
+                                <button type="button" id="abrir-modal-contacto"
+                                    class="inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-semibold text-white transition" style="background-color: #334155;"
+                                    @disabled(empty($clienteId))>
+                                    <i data-lucide="contact" class="mr-1 h-4 w-4"></i>
+                                    <span>Contacto</span>
+                                </button>
+                                <span id="contacto-seleccionado-label" class="text-sm text-slate-900 font-semibold ">
+                                    {{ $selectedContacto['label'] ?? ($selectedContactoId ? 'Contacto seleccionado' : 'Sin contacto seleccionado') }}
+                                </span>
+                            </div>
+                            @if(!empty($isGestionesWorkflow))
+                                @php
+                                    $clienteNuevoSeleccionado = filter_var(
+                                        old('cliente_nuevo', data_get($tempData ?? [], 'cliente_nuevo', false)),
+                                        FILTER_VALIDATE_BOOLEAN
+                                    );
+                                @endphp
+                                <div class="flex flex-wrap items-center gap-1">
+                                    <span class="text-sm text-slate-700">Cliente nuevo:</span>
+                                    <span class="cliente-nuevo-control">
+                                        <span class="text-sm text-slate-700">No</span>
+                                        <label class="cliente-nuevo-switch" for="cliente-nuevo-switch">
+                                            <input
+                                                id="cliente-nuevo-switch"
+                                                type="checkbox"
+                                                aria-label="Cliente nuevo"
+                                                @checked($clienteNuevoSeleccionado)
+                                                onchange="document.getElementById('cliente-nuevo-input').value = this.checked ? '1' : '0'">
+                                            <span class="cliente-nuevo-switch-track" aria-hidden="true"></span>
+                                        </label>
+                                        <span class="text-sm text-slate-700">Sí</span>
+                                    </span>
+                                </div>
+                            @endif
                         </div>
                     </div>
 
-                    <form id="asignacion-form" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista">
+                    <form id="asignacion-form" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista" @if($partialMode ?? false) novalidate @endif>
                         @csrf
                         <input type="hidden" name="current_vista_id" value="{{ $vista->idvista ?? '' }}">
                         <input type="hidden" name="action" value="{{ $actionValue ?? 'save' }}">
                         <input type="hidden" name="planes_present" value="1">
+                        @if(!empty($isGestionesWorkflow))
+                            <input type="hidden" id="cliente-nuevo-input" name="cliente_nuevo" value="{{ $clienteNuevoSeleccionado ? '1' : '0' }}">
+                        @endif
                         <input type="hidden" id="contacto_idcontacto" name="contacto_idcontacto" value="{{ $selectedContactoId }}">
                         <input type="hidden" id="erp-lock-resource" value="{{ $lockResource ?? 'ticket.vista' }}">
                         <input type="hidden" id="erp-lock-id" value="{{ $lockId ?? ($ticket->idticket ?? '') }}">
@@ -201,21 +291,21 @@
                                     ->unique()
                                     ->all();
                                 $categoriasAsignacion = array_intersect_key($categoriasAsignacion, array_flip($categoriasDisponibles));
-                                $tablaMinWidth = 1170 + (count($categoriasAsignacion) * 360);
+                                $tablaMinWidth = 980 + (count($categoriasAsignacion) * 320);
                             @endphp
                             <div id="form-validation-error" class="hidden mb-4 rounded-md border border-danger/20 bg-danger/10 px-4 py-3 text-sm text-danger"></div>
-                            <div class="overflow-visible rounded-3xl border border-slate-300 bg-slate-50 shadow-sm mb-6">
-                                <div class="overflow-x-auto table-scroll-wrapper assignment-table-scroll">
-                                    <table class="w-max min-w-full text-left text-sm text-slate-600 table-fixed"
-                                        style="width: max-content; min-width: {{ $tablaMinWidth }}px;">
+                            <div class="mb-6 w-full min-w-0 max-w-full overflow-hidden rounded-3xl border border-slate-300 bg-slate-50 shadow-sm">
+                                <div class="assignment-table-scroll w-full min-w-0 max-w-full overflow-x-auto overscroll-x-contain">
+                                    <table class="min-w-full table-fixed text-left text-sm text-slate-600"
+                                        style="width: {{ $tablaMinWidth }}px; min-width: {{ $tablaMinWidth }}px;">
                                     <thead class="bg-slate-200 text-xs uppercase tracking-[0.16em] text-slate-700">
                                         <tr>
-                                            <th class="px-4 py-3" style="width: 280px;">Producto</th>
-                                            <th class="px-4 py-3" style="width: 180px;">Placa / Vehículo</th>
-                                            <th class="px-4 py-3" style="width: 200px;">Número Telefónico</th>
-                                            <th class="px-4 py-3" style="width: 220px;">Plataforma</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: 300px;">Producto</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: 220px;">Placa / Vehículo</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: 240px;">Operador</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: 220px;">Plataforma</th>
                                             @foreach($categoriasAsignacion as $categoriaLabel)
-                                                <th class="px-4 py-3" style="width: 320px;">{{ $categoriaLabel }}</th>
+                                                <th class="whitespace-nowrap px-4 py-3" style="width: 320px;">{{ $categoriaLabel }}</th>
                                             @endforeach
                                         </tr>
                                     </thead>
@@ -223,11 +313,26 @@
                                         @foreach($equipamiento as $item)
                                             @for($i = 0; $i < (int) $item->cantidad; $i++)
                                                 @php
+                                                    $unitKey = (string) $item->iddetalleCotizacion . ':' . $i;
+                                                    $isPersistedUnit = isset($persistedUnitLookup[$unitKey]);
                                                     $planesGuardados = old('planes_present')
                                                         ? old("planes.{$item->iddetalleCotizacion}.{$i}", [])
                                                         : ($item->planes_seleccionados[$i] ?? []);
+                                                    $planOperator = collect($planesGuardados)
+                                                        ->map(function ($planId) use ($servicios) {
+                                                            [$serviceId] = array_pad(explode('_', (string) $planId, 2), 2, '');
+                                                            $service = collect($servicios ?? [])->firstWhere('iddetalleCotizacion', $serviceId);
+                                                            return $service && str_contains(mb_strtolower((string) ($service->tipo_nombre ?? ''), 'UTF-8'), 'plan')
+                                                                ? ($service->operador_idoperador ?? '')
+                                                                : '';
+                                                        })
+                                                        ->first(fn ($operatorId) => trim((string) $operatorId) !== '') ?? '';
+                                                    $selectedOperator = old(
+                                                        "operadores.{$item->iddetalleCotizacion}.{$i}",
+                                                        $item->operadores_seleccionados[$i] ?? $planOperator
+                                                    );
                                                 @endphp
-                                                <tr class="planes-container border-t border-slate-300 bg-white"
+                                                <tr class="planes-container border-t border-slate-300 {{ $isPersistedUnit ? 'bg-slate-100 opacity-75' : 'bg-white' }}"
                                                     data-input-name="planes[{{ $item->iddetalleCotizacion }}][{{ $i }}][]"
                                                     data-row-id="{{ $item->iddetalleCotizacion }}_{{ $i }}"
                                                     data-detail-id="{{ $item->iddetalleCotizacion }}"
@@ -245,9 +350,9 @@
                                                             $selectedPlaca = $placaGuardada ?: old("placas.{$item->iddetalleCotizacion}.{$i}", '');
                                                         @endphp
                                                         <div class="w-full">
-                                                            <select name="placas[{{ $item->iddetalleCotizacion }}][]"
+                                                            <select name="placas[{{ $item->iddetalleCotizacion }}][{{ $i }}]"
                                                                 class="tom-select placa-select w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-primary focus:ring-1 focus:ring-primary"
-                                                                data-placeholder="Selecciona placa">
+                                                                data-placeholder="Selecciona placa" @if($isPersistedUnit || (($partialMode ?? false) && trim((string) $selectedPlaca) !== '')) disabled @endif>
                                                                 <option value="">Selecciona placa</option>
                                                                 @if($selectedPlaca && !collect($vehiculos ?? [])->pluck('placa')->contains($selectedPlaca))
                                                                     <option value="{{ $selectedPlaca }}" selected>{{ $selectedPlaca }}</option>
@@ -262,26 +367,19 @@
                                                         </div>
                                                     </td>
 
-                                                    <td data-label="Número Telefónico" class="px-4 py-4 vertical-align-middle">
-                                                        @php
-                                                            $numeroGuardado = $item->numeros_seleccionados[$i] ?? null;
-                                                            $selectedNumero = $numeroGuardado ?: old("numeros.{$item->iddetalleCotizacion}.{$i}", '');
-                                                        @endphp
+                                                    <td data-label="Operador" class="px-4 py-4 vertical-align-middle">
                                                         <div class="w-full">
-                                                            <select name="numeros[{{ $item->iddetalleCotizacion }}][]"
-                                                                class="tom-select numero-select w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-primary focus:ring-1 focus:ring-primary"
-                                                                data-placeholder="Selecciona número">
-                                                                <option value="">Selecciona número</option>
-                                                                @if($selectedNumero && !collect($numerosTelefonicos ?? [])->pluck('numeroTelefonico')->contains($selectedNumero))
-                                                                    <option value="{{ $selectedNumero }}" selected>{{ $selectedNumero }}</option>
-                                                                @endif
-                                                                @if(isset($numerosTelefonicos))
-                                                                    @foreach($numerosTelefonicos as $num)
-                                                                        <option value="{{ $num->numeroTelefonico }}" @if(trim((string) $selectedNumero) === trim((string) $num->numeroTelefonico)) selected @endif>{{ $num->numeroTelefonico }}</option>
-                                                                    @endforeach
-                                                                @endif
+                                                            <select name="operadores[{{ $item->iddetalleCotizacion }}][{{ $i }}]"
+                                                                class="tom-select operator-select w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-primary focus:ring-1 focus:ring-primary"
+                                                                data-placeholder="Selecciona operador" @if($isPersistedUnit || (($partialMode ?? false) && trim((string) $selectedOperator) !== '')) disabled @endif>
+                                                                <option value="">Selecciona operador</option>
+                                                                @foreach($operadores ?? [] as $operador)
+                                                                    <option value="{{ $operador->idoperador }}" @selected((string) $selectedOperator === (string) $operador->idoperador)>
+                                                                        {{ $operador->nombre }}
+                                                                    </option>
+                                                                @endforeach
                                                             </select>
-                                                            <div class="numero-error text-danger text-xs mt-2 hidden">Número duplicado o inválido.</div>
+                                                            <div class="operator-error text-danger text-xs mt-2 hidden">Selecciona un operador.</div>
                                                         </div>
                                                     </td>
 
@@ -308,7 +406,7 @@
                                                                 <button type="button"
                                                                     class="btn-add-plan inline-flex items-center justify-center rounded-md border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600 shadow-sm transition hover:bg-slate-200"
                                                                     data-category="{{ $categoria }}"
-                                                                    data-category-label="{{ $categoriaLabel }}">
+                                                                    data-category-label="{{ $categoriaLabel }}" @if($isPersistedUnit || (($partialMode ?? false) && !empty($planesGuardados))) disabled @endif>
                                                                     <i data-lucide="plus" class="w-3.5 h-3.5 mr-1 text-slate-500"></i>
                                                                     Agregar
                                                                 </button>
@@ -325,6 +423,21 @@
                         @else
                             <div class="text-slate-600 text-base font-semibold mb-6">
                                 No hay equipamiento asignado previamente.
+                            </div>
+                        @endif
+
+                        <div class="mt-6">
+                            <label for="comentario" class="inline-block mb-2 text-slate-600 font-medium">Comentario / Observaciones</label>
+                            <textarea id="comentario" @unless($partialMode ?? false) required @endunless name="comentario" rows="3"
+                                class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
+                                placeholder="Añade un comentario sobre esta gestión...">{{ old('comentario', $tempData['comentario_vista1'] ?? '') }}</textarea>
+                        </div>
+
+                        @if(trim((string) ($tempData['comentario_devolucion'] ?? '')) !== '')
+                            <div class="mt-4">
+                                <label for="comentario_devolucion" class="inline-block mb-2 text-slate-600 font-medium">Observación de devolución (editable)</label>
+                                <textarea id="comentario_devolucion" name="comentario_devolucion" rows="3"
+                                    class="form-control w-full rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary">{{ old('comentario_devolucion', $tempData['comentario_devolucion']) }}</textarea>
                             </div>
                         @endif
 
@@ -1155,9 +1268,19 @@
             </div>
         </div>
     </div>
+    @if($readerMode ?? false)
+        </fieldset>
+    @endif
 @endsection
 
 @push('scripts')
+    <script>
+        window.ticketReferenceLocationConfig = {
+            searchUrl: @json(route('modules.tickets.reference.location.search')),
+            reverseUrl: @json(route('modules.tickets.reference.location.reverse')),
+        };
+    </script>
+    @vite('resources/js/ticket-reference.js')
     <script>
         (function () {
             const modal = document.getElementById('modal-contacto-vista1');
@@ -1628,6 +1751,7 @@
                             id: @json($srv->iddetalleCotizacion . '_' . $j),
                             nombre: @json($srv->producto),
                             tipo: @json($srv->tipo_nombre),
+                            operadorId: @json($srv->operador_idoperador),
                             plataforma: @json(trim((string) ($srv->plataforma ?? ''))),
                             periodo: @json(str_contains(mb_strtolower((string) ($srv->tipo_nombre ?? ''), 'UTF-8'), 'plan')
                                 ? \App\Support\ServicePeriod::label($srv->periodo ?? null)
@@ -1802,6 +1926,7 @@
             const container = document.querySelector(`.planes-container[data-row-id="${rowId}"]`);
             const inputName = container.dataset.inputName;
             const inputHolder = container.querySelector('.plan-hidden-input-holder');
+            const previousSelections = planesSelections[rowId] || [];
 
             const checkboxes = document.querySelectorAll('#planesListContainer .plan-checkbox:checked');
             const newCategorySelections = Array.from(checkboxes).map(checkbox => checkbox.value);
@@ -1821,6 +1946,23 @@
                 hiddenInput.className = 'plan-hidden-input';
                 inputHolder.appendChild(hiddenInput);
             });
+
+            const selectionsChanged = previousSelections.length !== newSelections.length
+                || previousSelections.some((id, index) => id !== newSelections[index]);
+            if (selectionsChanged) {
+                const operatorSelect = container.querySelector('.operator-select');
+                const planWithOperator = newSelections
+                    .map(id => availablePlanesGlobal.find(option => option.id === id))
+                    .find(option => option && categoriaElemento(option.tipo) === 'plan' && String(option.operadorId || '').trim() !== '');
+                if (operatorSelect) {
+                    const operatorId = planWithOperator ? String(planWithOperator.operadorId) : '';
+                    if (operatorSelect.tomselect) {
+                        operatorSelect.tomselect.setValue(operatorId, true);
+                    } else {
+                        operatorSelect.value = operatorId;
+                    }
+                }
+            }
 
             actualizarResumenesPlanes(container);
             if (typeof lucide !== 'undefined') lucide.createIcons();
@@ -1870,6 +2012,7 @@
                     if (isAssignmentTableSelect) settings.dropdownParent = 'body';
 
                     const instance = new TomSelect(select, settings);
+                    if (select.matches(':disabled')) instance.disable();
 
                     if (isAssignmentTableSelect) {
                         instance.dropdown.classList.add('assignment-table-dropdown');
@@ -1917,7 +2060,6 @@
 
                     instance.on('change', () => {
                         if (select.classList.contains('placa-select')) syncExclusiveSelects('.placa-select');
-                        if (select.classList.contains('numero-select')) syncExclusiveSelects('.numero-select');
                     });
 
                 } catch (error) {
@@ -1927,7 +2069,6 @@
 
             // Sincronizar estado inicial por si vienen con valores previos
             syncExclusiveSelects('.placa-select');
-            syncExclusiveSelects('.numero-select');
         }
 
         const vehiculoBrands = @json(VehiculoData::getBrands());
@@ -2079,6 +2220,9 @@
                 if (isRejectAction) {
                     return;
                 }
+                if (actionInput && actionInput.value === 'partial_save') {
+                    return;
+                }
 
                 const isActionAdvance = (actionInput && actionInput.name !== '');
 
@@ -2096,9 +2240,8 @@
                 let hasIncompleteData = false;
                 const formError = document.getElementById('form-validation-error');
                 const placaSelects = document.querySelectorAll('select.placa-select');
-                const numeroSelects = document.querySelectorAll('select.numero-select');
+                const operatorSelects = document.querySelectorAll('select.operator-select');
                 const placaValuesByProduct = new Map();
-                const numeroValues = [];
                 const productKeyByDetailId = new Map(
                     Array.from(document.querySelectorAll('.planes-container'))
                         .map(row => [row.dataset.detailId, row.dataset.productKey])
@@ -2137,26 +2280,24 @@
                     }
                 });
 
-                numeroSelects.forEach(select => {
+                operatorSelects.forEach(select => {
                     const value = (select.value || '').trim();
-                    const errorDiv = select.closest('td')?.querySelector('.numero-error');
+                    const errorDiv = select.closest('td')?.querySelector('.operator-error');
                     if (errorDiv) errorDiv.classList.add('hidden');
                     select.classList.remove('border-danger');
                     if (value !== '') {
-                        numeroValues.push(value);
+                        return;
                     } else {
                         hasIncompleteData = true;
+                        if (errorDiv) errorDiv.classList.remove('hidden');
+                        select.classList.add('border-danger');
                     }
                 });
 
-                // include already saved hidden placa and numero values in duplicate check
+                // Include already saved hidden plate values in the duplicate check.
                 document.querySelectorAll('input[type="hidden"][name^="placas"]').forEach(input => {
                     const val = (input.value || '').trim();
                     if (val !== '') addPlacaValue(input, val);
-                });
-                document.querySelectorAll('input[type="hidden"][name^="numeros"]').forEach(input => {
-                    const val = (input.value || '').trim();
-                    if (val !== '') numeroValues.push(val);
                 });
 
                 const duplicatePlacasByProduct = new Map();
@@ -2166,24 +2307,12 @@
                         new Set(values.filter((value, index, array) => array.indexOf(value) !== index))
                     );
                 });
-                const duplicateNumeros = numeroValues.filter((value, index, array) => value !== '' && array.indexOf(value) !== index);
-                const uniqueDuplicateNumeros = [...new Set(duplicateNumeros)];
 
                 placaSelects.forEach(select => {
                     const value = (select.value || '').trim();
                     const duplicateValues = duplicatePlacasByProduct.get(getPlacaProductKey(select));
                     if (duplicateValues && duplicateValues.has(normalizePlaca(value))) {
                         const errorDiv = select.closest('td')?.querySelector('.placa-error');
-                        if (errorDiv) errorDiv.classList.remove('hidden');
-                        select.classList.add('border-danger');
-                        hasErrors = true;
-                    }
-                });
-
-                numeroSelects.forEach(select => {
-                    const value = (select.value || '').trim();
-                    if (uniqueDuplicateNumeros.includes(value) && value !== '') {
-                        const errorDiv = select.closest('td')?.querySelector('.numero-error');
                         if (errorDiv) errorDiv.classList.remove('hidden');
                         select.classList.add('border-danger');
                         hasErrors = true;
@@ -2212,7 +2341,7 @@
                 if (hasIncompleteData) {
                     showConfirmModal(
                         'Advertencia: Datos Incompletos',
-                        'Faltan placas o números telefónicos. ¿Estás seguro que deseas continuar con los datos incompletos?',
+                        'Faltan placas o asignaciones de operador. ¿Estás seguro que deseas continuar con los datos incompletos?',
                         actionLabel,
                         onModalConfirm
                     );
@@ -2496,6 +2625,67 @@
 
 @push('styles')
     <style>
+        .cliente-nuevo-control {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            color: #64748b;
+            font-size: 0.875rem;
+        }
+
+        .cliente-nuevo-switch {
+            position: relative;
+            display: inline-flex;
+            width: 46px;
+            height: 26px;
+            flex-shrink: 0;
+            cursor: pointer;
+        }
+
+        .cliente-nuevo-switch input {
+            position: absolute;
+            inset: 0;
+            z-index: 1;
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            opacity: 0;
+            cursor: pointer;
+        }
+
+        .cliente-nuevo-switch-track {
+            position: absolute;
+            inset: 0;
+            border-radius: 9999px;
+            background-color: #e5e7eb;
+            transition: background-color 0.2s ease;
+        }
+
+        .cliente-nuevo-switch-track::before {
+            position: absolute;
+            top: 3px;
+            left: 3px;
+            width: 20px;
+            height: 20px;
+            border-radius: 9999px;
+            background-color: #ffffff;
+            box-shadow: 0 4px 8px rgba(0, 0, 0, 0.12);
+            content: '';
+            transition: left 0.2s ease;
+        }
+
+        .cliente-nuevo-switch input:checked + .cliente-nuevo-switch-track {
+            background-color: #dc2626;
+        }
+
+        .cliente-nuevo-switch input:checked + .cliente-nuevo-switch-track::before {
+            left: calc(100% - 23px);
+        }
+
+        .cliente-nuevo-switch input:focus-visible + .cliente-nuevo-switch-track {
+            box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.15);
+        }
+
         /* Modal 'Asignar Planes y Servicios' - tamaño fijo y contenido scrollable */
         #modalPlanes .modal-dialog {
             max-height: 560px; /* límite razonable del modal en pantallas grandes */
@@ -2514,6 +2704,46 @@
         }
 
         /* Table scroll wrapper only on mobile */
+        .ticket-reference-location-search {
+            display: flex;
+            gap: 0.35rem;
+        }
+
+        .ticket-reference-search-results {
+            display: flex;
+            max-height: 9rem;
+            flex-direction: column;
+            overflow-y: auto;
+            border: 1px solid #cbd5e1;
+            border-radius: 0.5rem;
+            background: #fff;
+        }
+
+        .ticket-reference-search-results[hidden] {
+            display: none;
+        }
+
+        .ticket-reference-search-result {
+            padding: 0.5rem 0.6rem;
+            border: 0;
+            border-bottom: 1px solid #e2e8f0;
+            background: #fff;
+            text-align: left;
+            font-size: 0.7rem;
+        }
+
+        .ticket-reference-search-result:hover {
+            background: #f1f5f9;
+        }
+
+        .ticket-reference-map {
+            height: 110px;
+            overflow: hidden;
+            border: 1px solid #cbd5e1;
+            border-radius: 0.5rem;
+            background: #f8fafc;
+        }
+
         .table-scroll-wrapper {
             overflow-x: visible;
             width: 100%;

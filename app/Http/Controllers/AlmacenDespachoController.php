@@ -40,6 +40,8 @@ class AlmacenDespachoController extends Controller
             ->where('vista3_history.vista_idvista', 3)
             ->groupBy('vista3_history.ticket_idticket');
 
+        $dispatchStatusExpression = "CASE WHEN LOWER(TRIM(COALESCE(dispatch.resultado, ''))) IN ('completado', 'finalizado') THEN 'Despachado' ELSE 'En proceso' END";
+
         $clientLabel = DB::table('cotizacion as c')
             ->leftJoin('cliente as cli', 'c.cliente_idcliente', '=', 'cli.idcliente')
             ->selectRaw("COALESCE(NULLIF(TRIM(cli.razonSocial), ''), NULLIF(TRIM(cli.nombreComercial), ''), c.cliente_idcliente, 'Sin cliente')")
@@ -64,12 +66,11 @@ class AlmacenDespachoController extends Controller
             ->select(
                 't.idticket',
                 't.pedidoReferencia',
-                't.estado',
                 'dispatch.usuario_usuario',
                 'dispatch.resultado as despacho_resultado',
                 'vista3.resultado as vista3_resultado',
                 DB::raw('COALESCE(dispatch.fechaejecucion, vista1.fechaejecucion) as fechaejecucion'),
-            )
+            )->selectRaw($dispatchStatusExpression . ' as despacho_estado')
             ->selectSub($clientLabel, 'cliente');
 
         if (!$isAdmin) {
@@ -113,7 +114,7 @@ class AlmacenDespachoController extends Controller
 
         $statusFilter = trim((string) $request->input('estado', ''));
         if ($statusFilter !== '') {
-            $query->where('t.estado', $statusFilter);
+            $query->whereRaw('LOWER(' . $dispatchStatusExpression . ') = ?', [mb_strtolower($statusFilter)]);
         }
 
         $items = $query
@@ -127,30 +128,26 @@ class AlmacenDespachoController extends Controller
             $detailUrl = e(route('modules.almacen.despacho.detail', ['ticketId' => $ticketId]));
             $dispatchComplete = \in_array(mb_strtolower(trim((string) ($row->despacho_resultado ?? ''))), ['completado', 'finalizado'], true);
             $vista3Complete = \in_array(mb_strtolower(trim((string) ($row->vista3_resultado ?? ''))), ['completado', 'finalizado'], true);
-            $row->ticket_link = $dispatchComplete && $vista3Complete
+            $allViewsComplete = $dispatchComplete && $vista3Complete;
+            $row->ticket_link = $allViewsComplete
                 ? '<button type="button" class="font-medium text-slate-700 hover:text-primary hover:underline" data-dispatch-detail data-url="' .
                     $detailUrl . '">#' . e((string) $ticketId) . '</button>'
                 : '<span class="font-medium text-slate-700">#' . e((string) $ticketId) . '</span>';
-            if (!$vista3Complete) {
-                $attendUrl = e(route('modules.tickets.show.vista', [
-                    'ticketId' => $ticketId,
-                    'vistaId' => $dispatchComplete ? 3 : 2,
-                    'return_to' => 'dispatch',
-                ]));
-                $row->action_link = '<a href="' . $attendUrl .
-                    '" aria-label="Atender la gestión ' . e((string) $ticketId) .
-                    '" style="display:inline-flex;align-items:center;gap:6px;background-color:#B41B29;color:#fff;border-radius:6px;padding:6px 12px;font-weight:600;">Atender</a>';
-            } else {
-                $row->action_link = '<button type="button" data-dispatch-detail data-url="' . $detailUrl .
-                    '" aria-label="Ver detalle de la gestión ' . e((string) $ticketId) .
-                    '" style="display:inline-flex;align-items:center;gap:6px;background-color:#B41B29;color:#fff;border-radius:6px;padding:6px 12px;font-weight:600;cursor:pointer;">Ver</button>';
-            }
+            $vista2Url = e(route('modules.tickets.show.vista', [
+                'ticketId' => $ticketId,
+                'vistaId' => 2,
+                'return_to' => 'dispatch',
+            ]));
+            $actionLabel = $allViewsComplete ? 'Ver' : 'Atender';
+            $row->action_link = '<a href="' . $vista2Url .
+                '" aria-label="' . $actionLabel . ' la gestión ' . e((string) $ticketId) .
+                '" style="display:inline-flex;align-items:center;gap:6px;background-color:#B41B29;color:#fff;border-radius:6px;padding:6px 12px;font-weight:600;">' .
+                $actionLabel . '</a>';
 
-            $status = trim((string) ($row->estado ?? '')) ?: 'Sin estado';
+            $status = (string) $row->despacho_estado;
             $statusColors = match (mb_strtolower($status)) {
-                'pendiente' => ['bg' => '#fef3c7', 'text' => '#b45309'],
                 'en proceso' => ['bg' => '#cffafe', 'text' => '#0e7490'],
-                'resuelto' => ['bg' => '#dcfce7', 'text' => '#15803d'],
+                'despachado' => ['bg' => '#dcfce7', 'text' => '#15803d'],
                 default => ['bg' => '#f9fafb', 'text' => '#6b7280'],
             };
             $row->estado_badge = '<div class="flex justify-center"><span class="inline-flex items-center rounded-md border px-2.5 py-1.5 text-xs font-semibold" style="background-color:' .
@@ -185,9 +182,8 @@ class AlmacenDespachoController extends Controller
                     'label' => 'Estado',
                     'type' => 'select',
                     'options' => [
-                        ['value' => 'Pendiente', 'label' => 'Pendiente'],
                         ['value' => 'En proceso', 'label' => 'En proceso'],
-                        ['value' => 'Resuelto', 'label' => 'Resuelto'],
+                        ['value' => 'Despachado', 'label' => 'Despachado'],
                     ],
                     'placeholder' => 'Todos los estados',
                 ],
@@ -274,7 +270,7 @@ class AlmacenDespachoController extends Controller
                 'id' => (int) $ticket->idticket,
                 'reference' => (string) ($ticket->pedidoReferencia ?? ''),
                 'client' => $client !== '' ? $client : 'Sin cliente',
-                'status' => (string) ($ticket->estado ?? 'Pendiente'),
+                'status' => 'Despachado',
                 'warehouseUser' => (string) $dispatch->usuario_usuario,
                 'dispatchedAt' => (string) ($dispatch->fechaejecucion ?? ''),
             ],

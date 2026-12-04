@@ -17,6 +17,24 @@ final class TicketFlowProgress
         );
     }
 
+    public static function canEditCompletedRule(object $rule, Collection $rules, array $progress): bool
+    {
+        $index = $rules->search(
+            fn ($candidate) => (int) $candidate->idflujoregla === (int) $rule->idflujoregla
+        );
+        if ($index === false || !self::isComplete($rule, $progress)) {
+            return false;
+        }
+
+        foreach ($rules->slice($index + 2) as $laterRule) {
+            if (self::isComplete($laterRule, $progress)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public static function isEligible(object $rule, Collection $rules, array $progress): bool
     {
         if (!\in_array((int) $rule->vista_idvista, self::SEQUENTIAL_VISTA_IDS, true)) {

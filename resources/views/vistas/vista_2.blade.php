@@ -13,6 +13,7 @@
     </nav>
 @endsection
 @section('content')
+    @php $persistedUnitLookup = array_fill_keys($persistedUnits ?? [], true); @endphp
     <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-2xl font-semibold text-slate-900">
             <span class="h-5 w-1.5 shrink-0 rounded-full bg-danger" aria-hidden="true"></span>
@@ -22,20 +23,11 @@
             aria-label="Paso {{ $currentStep }} de {{ $totalSteps }}">
             Fase {{ $currentStep }} de {{ $totalSteps }}
         </span>
-        @if(($vista->idvista ?? 0) >= 2 && ($vista->idvista ?? 0) <= 7)
-            <form method="POST" action="{{ $advanceUrl ?? '#' }}" class="shrink-0" id="rechazar-form" data-lock-action="ticket.vista">
-                @csrf
-                <input type="hidden" name="action" value="back_to_previous">
-                <input type="hidden" name="current_vista_id" value="{{ $vista->idvista ?? '' }}">
-                <button type="button" id="rechazar-btn"
-                    class="inline-flex items-center justify-center rounded-md border border-slate-600 px-4 py-2 text-sm font-semibold text-slate-600 transition duration-200 hover:bg-slate-100" style="background-color: white;"
-                    onclick="abrirModalRechazar()">
-                    <i data-lucide="x-circle" class="mr-2 h-4 w-4"></i>
-                    Rechazar
-                </button>
-            </form>
-        @endif
+        @include('vistas._reader_mode_action')
     </div>
+    @if($readerMode ?? false)
+        <fieldset disabled class="contents">
+    @endif
     <div class="box box--stacked grid w-full min-w-0 max-w-full grid-cols-12" style="overflow-x: clip; overflow-y: visible;">
         <div class="col-span-12 min-w-0">
             <!-- Bloque 1: Información de Cotizaciones -->
@@ -47,73 +39,65 @@
                     <h2 class="mb-3 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
                         <i data-lucide="file-text" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
                         Información de la Cotización
+                        @include('vistas._client_status')
                     </h2>
-                    @foreach($cotizacionesToShow as $cot)
-                        @php
-                            $fechaEmision = data_get($cot, 'fechaEmision') ?? data_get($cot, 'fechaHoraEmision');
-                        @endphp
-                        <div class="mb-4" style="margin: 0 0 16px; padding: 18px 20px; border: 2px solid #93c5fd; border-radius: 12px; background-color: #eff6ff;">
-                            @php
-                                $clienteDocumento = preg_replace('/\D/', '', data_get($cot, 'cliente_idcliente', ''));
-                                $clienteTipo = strlen($clienteDocumento) === 8 ? 'DNI' : (strlen($clienteDocumento) > 8 ? 'RUC' : 'Documento');
-                                $grupoCliente = trim((string) data_get($cot, 'grupo_cliente_label', ''));
-                                $comentarioCotizacion = trim((string) data_get($cot, 'comentario', ''));
-                            @endphp
-                            <h3 class="mb-4 flex items-center gap-3 text-lg font-bold text-slate-900">
-                                <span class="flex h-9 w-9 items-center justify-center rounded-full" style="background-color: #dbeafe; color: #2563eb;">
-                                    <i data-lucide="user" class="h-5 w-5" aria-hidden="true"></i>
-                                </span>
-                                Datos del Cliente
-                            </h3>
-                            <div class="grid grid-cols-1 gap-x-8 gap-y-3 md:grid-cols-3">
-                                <div class="space-y-2 text-sm text-slate-800 md:pr-6 md:border-r md:border-slate-200">
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Fecha Emisión: </strong>{{ $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-' }}</div>
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Teléfono:</strong> {{ $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono' }}</div>
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Dirección:</strong> {{ $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección' }}</div>
-                                </div>
-                                <div class="pl-2 space-y-2 text-sm text-slate-800 md:px-6 md:border-r md:border-slate-200">
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Cliente:</strong>
-                                        {{ $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-' }}</div>
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Correo:</strong> {{ $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo' }}</div>
-                                </div>
-                                <div class="pl-2 space-y-2 text-sm text-slate-800 md:pl-6">
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong> {{ data_get($cot, 'cliente_idcliente', '-') }}</div>
-                                    <div class="mb-1"><strong class="font-semibold text-slate-900">Grupo Cliente:</strong> {{ $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo' }}</div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="grid grid-cols-1 md:grid-cols-1 gap-4 mb-4">
-                            <div style="margin: 0 0 16px; padding: 16px 20px; border: 2px solid #fde68a; border-radius: 12px; background-color: #fffbeb;">
-                                <h3 class="mb-3 flex items-center gap-3 text-base font-bold text-slate-900">
-                                    <span class="flex h-9 w-9 items-center justify-center rounded-full" style="background-color: #fef3c7; color: #d97706;">
-                                        <i data-lucide="message-circle" class="h-5 w-5" aria-hidden="true"></i>
-                                    </span>
-                                    Comentarios de la Cotización
-                                </h3>
+                    @php
+                        $cotizacionesComentarios = $cotizacionesComentarios ?? collect([]);
+                    @endphp
+                    <div class="mb-4 overflow-x-auto">
+                        <div class="grid items-stretch gap-4" style="min-width: 640px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);">
+                            @foreach($cotizacionesToShow as $cot)
                                 @php
-                                    $cotizacionesComentarios = $cotizacionesComentarios ?? collect([]);
+                                    $fechaEmision = data_get($cot, 'fechaEmision') ?? data_get($cot, 'fechaHoraEmision');
+                                    $clienteDocumento = preg_replace('/\D/', '', data_get($cot, 'cliente_idcliente', ''));
+                                    $clienteTipo = strlen($clienteDocumento) === 8 ? 'DNI' : (strlen($clienteDocumento) > 8 ? 'RUC' : 'Documento');
+                                    $grupoCliente = trim((string) data_get($cot, 'grupo_cliente_label', ''));
                                 @endphp
-                                @if($cotizacionesComentarios->isNotEmpty())
-                                    <ol class="m-0 space-y-1 pl-5 text-sm text-slate-700">
-                                        @foreach($cotizacionesComentarios as $idx => $comentario)
-                                            @if(!empty($comentario->comentario))
-                                                <li class="mb-2 list-decimal break-words">{{ $comentario->comentario }}</li>
-                                            @endif
-                                        @endforeach
-                                    </ol>
-                                @else
-                                    <div class="pl-5 text-sm text-slate-600">No hay comentarios</div>
-                                @endif
-                            </div>
-                        </div>
-                    @endforeach
+                                <div class="min-w-0" style="padding: 18px 20px; border: 2px solid #93c5fd; border-radius: 12px; background-color: #eff6ff;">
+                                    <h3 class="mb-4 flex items-center gap-3 text-lg font-bold text-slate-900">
+                                        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style="background-color: #dbeafe; color: #2563eb;">
+                                            <i data-lucide="user" class="h-5 w-5" aria-hidden="true"></i>
+                                        </span>
+                                        Datos del Cliente
+                                    </h3>
+                                    <div class="space-y-2 text-sm text-slate-800">
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Fecha Emisión:</strong> {{ $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong> {{ data_get($cot, 'cliente_idcliente', '-') }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Cliente:</strong> {{ $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Correo:</strong> {{ $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Teléfono:</strong> {{ $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Dirección:</strong> {{ $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Grupo Cliente:</strong> {{ $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo' }}</div>
+                                    </div>
+                                </div>
 
+                                <div class="min-w-0" style="padding: 16px 20px; border: 2px solid #fde68a; border-radius: 12px; background-color: #fffbeb;">
+                                    <h3 class="mb-4 flex items-center gap-3 text-base font-bold text-slate-900">
+                                        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style="background-color: #fef3c7; color: #d97706;">
+                                            <i data-lucide="message-circle" class="h-5 w-5" aria-hidden="true"></i>
+                                        </span>
+                                        Comentarios de la Cotización
+                                    </h3>
+                                    @if($cotizacionesComentarios->isNotEmpty())
+                                        <ol class="m-0 space-y-1 pl-5 text-sm text-slate-700">
+                                            @foreach($cotizacionesComentarios as $comentario)
+                                                @if(!empty($comentario->comentario))
+                                                    <li class="mb-3 list-decimal break-words">{{ $comentario->comentario }}</li>
+                                                @endif
+                                            @endforeach
+                                        </ol>
+                                    @else
+                                        <div class="pl-5 text-sm text-slate-600">No hay comentarios</div>
+                                    @endif
+                                </div>
+                            @endforeach
+                        </div>
+                    </div>
                     <h2 class="mb-3 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
                         <i data-lucide="package" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
                         Asignación de Equipo
                     </h2>
-                    <form id="imei-form" class="w-full min-w-0" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista">
+                    <form id="imei-form" class="w-full min-w-0" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista" @if($partialMode ?? false) novalidate @endif>
                         @csrf
                         @if(isset($equipamiento) && count($equipamiento) > 0)
                         @php
@@ -128,17 +112,19 @@
                                 ->map(fn($components) => $components->count())
                                 ->max() ?? 0;
                             $hasComponentColumns = $sensorSlots + $accessorySlots > 0;
-                            $tableMinWidth = 1010 + (550 * ($sensorSlots + $accessorySlots));
+                            $tableMinWidth = 1210 + (550 * ($sensorSlots + $accessorySlots));
                         @endphp
                             <div class="w-full min-w-0 max-w-full overflow-hidden rounded-3xl border border-slate-200 bg-slate-50 shadow-sm">
                             <div class="assignment-table-scroll w-full min-w-0 max-w-full overflow-x-auto overscroll-x-contain">
                             <table class="min-w-full table-fixed text-left text-sm text-slate-600" style="width: {{ $hasComponentColumns ? $tableMinWidth . 'px' : '100%' }};">
                                     <thead class="bg-slate-200 text-xs uppercase tracking-[0.16em] text-slate-700">
                                         <tr>
-                                            <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '320px' : '30%' }};">Producto</th>
-                                            <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '210px' : '20%' }};">Vehículo</th>
-                                            <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '260px' : '25%' }};">IMEI</th>
-                                            <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '220px' : '25%' }};">Plataforma</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '300px' : '25%' }};">Producto</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '150px' : '12%' }};">Vehículo</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '200px' : '16%' }};">Operador</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '200px' : '16%' }};">Número telefónico</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '200px' : '16%' }};">IMEI</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '160px' : '15%' }};">Plataforma</th>
                                         @for($sensorSlot = 1; $sensorSlot <= $sensorSlots; $sensorSlot++)
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 270px;">SENSOR {{ $sensorSlot }}</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 280px;">IMEI SENSOR {{ $sensorSlot }}</th>
@@ -159,6 +145,8 @@
                                             @endphp
                                             @for($i = 0; $i < (int) $item->cantidad; $i++)
                                                 @php
+                                                    $unitKey = (string) $item->iddetalleCotizacion . ':' . $i;
+                                                    $isPersistedUnit = isset($persistedUnitLookup[$unitKey]);
                                                     $equipmentKey = (string) $item->iddetalleCotizacion . '_' . $i;
                                                     $sensorsForRow = collect($sensorAssignments)
                                                         ->filter(fn($component) => $component['equipmentDetailId'] . '_' . $component['equipmentIndex'] === $equipmentKey)
@@ -167,6 +155,26 @@
                                                         ->filter(fn($component) => $component['equipmentDetailId'] . '_' . $component['equipmentIndex'] === $equipmentKey)
                                                         ->values();
                                                     $planIds = $item->planes_seleccionados[$i] ?? [];
+                                                        $operatorOptions = $item->numeros_disponibles_por_operador ?? [];
+                                                        $operatorId = (string) old(
+                                                            "operadores.{$item->iddetalleCotizacion}.{$i}",
+                                                            $item->operadores_seleccionados[$i] ?? ''
+                                                        );
+                                                    $operator = collect($operadores ?? [])->firstWhere('idoperador', $operatorId);
+                                                    $operatorName = trim((string) ($operator->nombre ?? ''));
+                                                    $isMultiOperator = mb_strtoupper($operatorName, 'UTF-8') === 'MULTIOPERADOR';
+                                                        $availableNumeros = collect($operatorOptions[$operatorId] ?? [])
+                                                            ->map(fn ($number) => (object) ['numeroTelefonico' => $number])
+                                                            ->all();
+                                                    $currentNumero = old(
+                                                        "numeros.{$item->iddetalleCotizacion}.{$i}",
+                                                        $tempData['numeros'][$item->iddetalleCotizacion][$i] ?? ''
+                                                    );
+                                                    $validNumeroValues = collect($availableNumeros)
+                                                        ->pluck('numeroTelefonico')
+                                                        ->map(fn ($number) => (string) $number)
+                                                        ->values()
+                                                        ->all();
                                                     $platforms = collect(is_array($planIds) ? $planIds : [])
                                                         ->map(function ($planId) use ($servicios) {
                                                             [$serviceId] = array_pad(explode('_', (string) $planId, 2), 2, '');
@@ -186,7 +194,7 @@
                                                         ->unique()
                                                         ->values();
                                                 @endphp
-                                                <tr class="border-t border-slate-300 bg-white">
+                                                <tr class="border-t border-slate-300 {{ $isPersistedUnit ? 'bg-slate-100 opacity-75' : 'bg-white' }}">
                                                     <td class="break-words px-4 py-4 text-slate-900">{{ $item->producto }}</td>
                                                     <td class="px-4 py-3 text-slate-900">
                                                         @php
@@ -198,13 +206,51 @@
                                                         {{ trim((string) $placaAsignada) !== '' ? $placaAsignada : 'Sin vehículo asignado' }}
                                                     </td>
                                                     <td class="px-4 py-3">
+                                                        <select name="operadores[{{ $item->iddetalleCotizacion }}][{{ $i }}]"
+                                                            class="operator-select tom-select tom-select--compact form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
+                                                            data-placeholder="Selecciona operador"
+                                                            data-phone-options='@json($operatorOptions)'
+                                                            data-operator-label="operator-label-{{ $item->iddetalleCotizacion }}-{{ $i }}" @if($isPersistedUnit || (($partialMode ?? false) && $operatorId !== '')) disabled @endif>
+                                                            <option value="">Selecciona operador</option>
+                                                            @foreach($operadores ?? [] as $operador)
+                                                                <option value="{{ $operador->idoperador }}" @selected($operatorId === (string) $operador->idoperador)>
+                                                                    {{ $operador->nombre }}
+                                                                </option>
+                                                            @endforeach
+                                                        </select>
+                                                        <div id="operator-label-{{ $item->iddetalleCotizacion }}-{{ $i }}"
+                                                            class="operator-assignment-error mt-1 hidden text-xs font-semibold text-danger"
+                                                            data-multi-message="MULTIOPERADOR no es válido para números telefónicos."
+                                                            data-multi="{{ $isMultiOperator }}">
+                                                        </div>
+                                                    </td>
+                                                    <td class="px-4 py-3">
+                                                        <select name="numeros[{{ $item->iddetalleCotizacion }}][{{ $i }}]"
+                                                            data-valid-numeros='@json($validNumeroValues)'
+                                                            class="numero-input numero-select tom-select tom-select--compact form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
+                                                            data-placeholder="Selecciona número"
+                                                            {{ $isMultiOperator || $operatorName === '' || $isPersistedUnit || (($partialMode ?? false) && trim((string) $currentNumero) !== '') ? 'disabled' : '' }}>
+                                                            <option value="">Selecciona número telefónico</option>
+                                                            @foreach($availableNumeros as $num)
+                                                                <option value="{{ $num->numeroTelefonico }}" @selected((string) $currentNumero === (string) $num->numeroTelefonico)>
+                                                                    {{ $num->numeroTelefonico }}
+                                                                </option>
+                                                            @endforeach
+                                                        </select>
+                                                        @if(!$isMultiOperator && $operatorName !== '' && empty($availableNumeros))
+                                                            <div class="numero-error mt-1 text-xs text-danger">No hay números disponibles para este operador.</div>
+                                                        @else
+                                                            <div class="numero-error mt-1 hidden text-xs text-danger">Selecciona un número disponible de este operador.</div>
+                                                        @endif
+                                                    </td>
+                                                    <td class="px-4 py-3">
                                                         @php
                                                             $currentImei = old("imeis.{$item->iddetalleCotizacion}.{$i}", $tempData['imeis'][$item->iddetalleCotizacion][$i] ?? '');
                                                             $isInvalid = in_array($currentImei, session('invalidImeis', [])) && trim($currentImei) !== '';
                                                         @endphp
-                                                        <select name="imeis[{{ $item->iddetalleCotizacion }}][]"
+                                                        <select name="imeis[{{ $item->iddetalleCotizacion }}][{{ $i }}]"
                                                             data-valid-imeis='@json($availableImeis)'
-                                                            class="imei-input tom-select tom-select--compact form-control w-full rounded-lg border {{ $isInvalid ? 'border-danger  text-danger' : 'border-slate-300' }} px-3 py-2 text-sm text-slate-900 transition duration-200 ease-in-out focus:border-primary focus:ring-1 focus:ring-primary">
+                                                            class="imei-input tom-select tom-select--compact form-control w-full rounded-lg border {{ $isInvalid ? 'border-danger  text-danger' : 'border-slate-300' }} px-3 py-2 text-sm text-slate-900 transition duration-200 ease-in-out focus:border-primary focus:ring-1 focus:ring-primary" @if($isPersistedUnit || (($partialMode ?? false) && trim((string) $currentImei) !== '')) disabled @endif>
                                                             <option value="">{{ 'Selecciona IMEI ' . ($i + 1) }}</option>
                                                             @foreach($availableImeis as $avImei)
                                                                 <option value="{{ $avImei }}" {{ $currentImei == $avImei ? 'selected' : '' }}>{{ $avImei }}</option>
@@ -242,7 +288,7 @@
                                                                 <select name="component_imeis[{{ $sensor['detailId'] }}][{{ $sensor['unitIndex'] }}]"
                                                                     data-valid-imeis='@json($sensor['availableImeis'])'
                                                                     class="imei-input component-imei-input tom-select tom-select--compact form-control w-full rounded-lg border {{ $componentInvalid ? 'border-danger text-danger' : 'border-slate-300' }} px-3 py-2 text-sm text-slate-900 transition duration-200 ease-in-out focus:border-primary focus:ring-1 focus:ring-primary"
-                                                                    style="min-width: 240px; width: 100%;">
+                                                                    style="min-width: 240px; width: 100%;" @if($isPersistedUnit || (($partialMode ?? false) && trim((string) $componentImei) !== '')) disabled @endif>
                                                                     <option value="">Selecciona IMEI</option>
                                                                     @foreach($sensor['availableImeis'] as $availableImei)
                                                                         <option value="{{ $availableImei }}" {{ $componentImei === $availableImei ? 'selected' : '' }}>{{ $availableImei }}</option>
@@ -270,7 +316,7 @@
                                                                 <select name="component_imeis[{{ $accessory['detailId'] }}][{{ $accessory['unitIndex'] }}]"
                                                                     data-valid-imeis='@json($accessory['availableImeis'])'
                                                                     class="imei-input component-imei-input tom-select tom-select--compact form-control w-full rounded-lg border {{ $componentInvalid ? 'border-danger text-danger' : 'border-slate-300' }} px-3 py-2 text-sm text-slate-900 transition duration-200 ease-in-out focus:border-primary focus:ring-1 focus:ring-primary"
-                                                                    style="min-width: 240px; width: 100%;">
+                                                                    style="min-width: 240px; width: 100%;" @if($isPersistedUnit || (($partialMode ?? false) && trim((string) $componentImei) !== '')) disabled @endif>
                                                                     <option value="">Selecciona IMEI</option>
                                                                     @foreach($accessory['availableImeis'] as $availableImei)
                                                                         <option value="{{ $availableImei }}" {{ $componentImei === $availableImei ? 'selected' : '' }}>{{ $availableImei }}</option>
@@ -296,12 +342,21 @@
                             </div>
                         @endif
 
+                        @include('vistas._previous_comments')
+
                         <div class="mt-6">
                             <label for="comentario" class="inline-block mb-2 text-slate-600 font-medium">Comentario / Observaciones</label>
-                            <textarea id="comentario" required name="comentario" rows="3"
+                            <textarea id="comentario" name="comentario" rows="3"
                                 class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
                                 placeholder="Añade un comentario sobre este pedido...">{{ old('comentario', $tempData['comentario'] ?? '') }}</textarea>
                         </div>
+
+                        @if(trim((string) ($tempData['comentario_devolucion'] ?? '')) !== '')
+                            <div class="mt-4 rounded-lg border bg-white p-3" style="border-color: #000000;" role="note" aria-label="Observación de devolución">
+                                <p class="mb-1 text-sm font-semibold text-amber-900">Observación de devolución:</p>
+                                <p class="whitespace-pre-line break-words text-sm text-amber-800">{{ $tempData['comentario_devolucion'] }}</p>
+                            </div>
+                        @endif
 
                         <div class="mt-6 flex flex-wrap items-center justify-end gap-3">
                             @include('vistas._actions')
@@ -311,6 +366,9 @@
             @endif
         </div>
     </div>
+    @if($readerMode ?? false)
+        </fieldset>
+    @endif
 @endsection
 
 @push('scripts')
@@ -354,6 +412,7 @@
                     if (isAssignmentTableSelect) settings.dropdownParent = 'body';
 
                     const instance = new TomSelect(select, settings);
+                    if (select.matches(':disabled')) instance.disable();
 
                     if (isAssignmentTableSelect) {
                         instance.dropdown.classList.add('assignment-table-dropdown');
@@ -403,14 +462,76 @@
             });
         }
 
+        function updateOperatorPhoneOptions(operatorSelect, clearSelection = true) {
+            const row = operatorSelect.closest('tr');
+            const phoneSelect = row?.querySelector('.numero-select');
+            const phoneError = row?.querySelector('.numero-error');
+            const status = document.getElementById(operatorSelect.dataset.operatorLabel || '');
+            if (!phoneSelect) return;
+
+            const selectedOption = operatorSelect.options[operatorSelect.selectedIndex];
+            const operatorName = (selectedOption?.textContent || '').trim();
+            const isMultiOperator = operatorName.toUpperCase() === 'MULTIOPERADOR';
+            const operatorId = operatorSelect.value || '';
+            const phoneOptionsByOperator = JSON.parse(operatorSelect.dataset.phoneOptions || '{}');
+            const phoneOptions = phoneOptionsByOperator[operatorId] || [];
+            const phoneInstance = phoneSelect.tomselect;
+            const previousValue = clearSelection ? '' : phoneSelect.value;
+            const validPhones = new Set(phoneOptions.map(phone => String(phone)));
+
+            if (phoneInstance) {
+                phoneInstance.clear(true);
+                phoneInstance.clearOptions();
+                phoneInstance.addOption({ value: '', text: 'Selecciona número telefónico' });
+                phoneOptions.forEach(phone => {
+                    phoneInstance.addOption({ value: String(phone), text: String(phone) });
+                });
+                phoneInstance.refreshOptions(false);
+                phoneSelect.dataset.validNumeros = JSON.stringify(phoneOptions.map(String));
+                phoneInstance.setValue(validPhones.has(previousValue) ? previousValue : '', true);
+                if (isMultiOperator || operatorId === '' || phoneOptions.length === 0) phoneInstance.disable();
+                else phoneInstance.enable();
+            } else {
+                phoneSelect.replaceChildren(new Option('Selecciona número telefónico', ''));
+                phoneOptions.forEach(phone => phoneSelect.add(new Option(String(phone), String(phone))));
+                phoneSelect.dataset.validNumeros = JSON.stringify(phoneOptions.map(String));
+                phoneSelect.value = validPhones.has(previousValue) ? previousValue : '';
+                phoneSelect.disabled = isMultiOperator || operatorId === '' || phoneOptions.length === 0;
+            }
+            if (isMultiOperator) {
+                phoneSelect.value = '';
+            }
+
+            if (phoneError) {
+                phoneError.textContent = phoneOptions.length === 0
+                    ? 'No hay números disponibles para este operador.'
+                    : 'Selecciona un número disponible de este operador.';
+                phoneError.classList.toggle('hidden', isMultiOperator || operatorId === '' || phoneOptions.length > 0);
+            }
+
+            if (status) {
+                status.dataset.multi = isMultiOperator ? '1' : '0';
+                status.textContent = isMultiOperator ? status.dataset.multiMessage : '';
+                status.classList.add('hidden');
+            }
+            operatorSelect.classList.remove('border-danger');
+        }
+
         document.addEventListener('DOMContentLoaded', function () {
             initTomSelects();
+            document.querySelectorAll('select.operator-select').forEach(select => {
+                select.addEventListener('change', () => updateOperatorPhoneOptions(select));
+                updateOperatorPhoneOptions(select, false);
+            });
 
             const form = document.getElementById('imei-form');
             if (!form) return;
 
             form.addEventListener('submit', function (e) {
                 const actionInput = document.getElementById('form-action-input');
+                if (actionInput && actionInput.value === 'partial_save') {
+                    return;
+                }
                 const isActionAdvance = (actionInput && actionInput.name !== '');
 
                 // Si no es avanzar (es cancelar), dejamos que se envíe sin validaciones ni modales
@@ -423,10 +544,24 @@
                     return;
                 }
 
+                const multiOperatorMessages = Array.from(form.querySelectorAll('.operator-assignment-error'))
+                    .filter(message => message.dataset.multi === '1');
+                if (multiOperatorMessages.length > 0) {
+                    e.preventDefault();
+                    multiOperatorMessages.forEach(message => {
+                        message.textContent = message.dataset.multiMessage;
+                        message.classList.remove('hidden');
+                        message.closest('tr')?.querySelector('.operator-select')?.classList.add('border-danger');
+                    });
+                    return;
+                }
+
                 let hasErrors = false;
                 let isComplete = true; // asume que todos los IMEIs están llenos
                 const imeiInputs = document.querySelectorAll('select.imei-input');
                 const imeiValues = [];
+                const numeroInputs = document.querySelectorAll('select.numero-select');
+                const numeroValues = [];
 
                 imeiInputs.forEach(input => {
                     const val = (input.value || '').trim();
@@ -458,6 +593,35 @@
                     }
                 });
 
+                numeroInputs.forEach(input => {
+                    const errorDiv = input.closest('td')?.querySelector('.numero-error');
+                    if (errorDiv) errorDiv.classList.add('hidden');
+                    const val = (input.value || '').trim();
+
+                    if (val === '') {
+                        isComplete = false;
+                        if (errorDiv) errorDiv.classList.remove('hidden');
+                        return;
+                    }
+
+                    numeroValues.push(val);
+                    try {
+                        const validNumeros = JSON.parse(input.dataset.validNumeros || '[]');
+                        if (!validNumeros.includes(val)) {
+                            hasErrors = true;
+                            if (errorDiv) {
+                                errorDiv.textContent = 'El número no corresponde al operador de la SIM.';
+                                errorDiv.classList.remove('hidden');
+                            }
+                            input.classList.add('border-danger');
+                        } else {
+                            input.classList.remove('border-danger');
+                        }
+                    } catch (error) {
+                        console.error('Error validando números telefónicos', error);
+                    }
+                });
+
                 const duplicateImeis = imeiValues.filter((value, index, array) => value !== '' && array.indexOf(value) !== index);
                 const uniqueDuplicateImeis = [...new Set(duplicateImeis)];
                 if (uniqueDuplicateImeis.length > 0) {
@@ -468,6 +632,23 @@
                             const errorDiv = input.closest('td')?.querySelector('.imei-error') || input.nextElementSibling;
                             if (errorDiv) {
                                 errorDiv.textContent = 'IMEI duplicado. Selecciona un IMEI único.';
+                                errorDiv.classList.remove('hidden');
+                            }
+                            input.classList.add('border-danger');
+                        }
+                    });
+                }
+
+                const duplicateNumeros = numeroValues.filter((value, index, array) => value !== '' && array.indexOf(value) !== index);
+                const uniqueDuplicateNumeros = [...new Set(duplicateNumeros)];
+                if (uniqueDuplicateNumeros.length > 0) {
+                    hasErrors = true;
+                    numeroInputs.forEach(input => {
+                        const val = (input.value || '').trim();
+                        if (uniqueDuplicateNumeros.includes(val)) {
+                            const errorDiv = input.closest('td')?.querySelector('.numero-error');
+                            if (errorDiv) {
+                                errorDiv.textContent = 'Número duplicado. Selecciona un número único.';
                                 errorDiv.classList.remove('hidden');
                             }
                             input.classList.add('border-danger');
@@ -499,7 +680,7 @@
                     // Modal Tipo 1 (Incompleto)
                     showConfirmModal(
                         'Advertencia: IMEIs Incompletos',
-                        'Se están enviando IMEIs incompletos. ¿Estás seguro que deseas continuar?',
+                        'Faltan IMEIs, números telefónicos u otras asignaciones. ¿Estás seguro que deseas continuar?',
                         actionLabel,
                         onModalConfirm
                     );

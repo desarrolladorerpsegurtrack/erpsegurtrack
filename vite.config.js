@@ -14,6 +14,7 @@ export default defineConfig({
                 'resources/js/realtime.js',
                 'resources/js/programaciones-calendario.js',
                 'resources/js/programaciones-operaciones.js',
+                'resources/js/ticket-reference.js',
             ],
             refresh: true,
         }),

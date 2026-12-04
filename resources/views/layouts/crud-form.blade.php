@@ -2283,7 +2283,7 @@
                                     @continue
                                 @endif
 
-                                <div class="crud-field-wrapper {{ $colClass }}">
+                                <div class="crud-field-wrapper {{ $colClass }}" @if(($field['planOnly'] ?? false) === true) data-plan-only-field @endif>
                                     @switch($field['type'])
                                         @case('text')
                                         @case('email')
@@ -2467,6 +2467,60 @@
                                                         });
                                                     });
                                                 </script>
+                                            @endif
+                                        @break
+
+                                        @case('data_quantity')
+                                            @php
+                                                $quantityParts = [];
+                                                preg_match('/^(\d+(?:\.\d+)?)(MB|GB)$/i', (string) ($fieldValue ?? ''), $quantityParts);
+                                                $quantityAmount = old('cantidad_datos_cantidad', $quantityParts[1] ?? '');
+                                                $quantityUnit = old('cantidad_datos_unidad', strtoupper($quantityParts[2] ?? ''));
+                                                $quantityDisabled = (($readOnly ?? false) && !($field['editable'] ?? false)) || ($field['disabled'] ?? false);
+                                            @endphp
+                                            <label class="mb-2 block text-sm font-medium text-slate-700">
+                                                {{ $field['label'] }}
+                                                @if(($field['required'] ?? false))
+                                                    <span class="text-red-500">*</span>
+                                                @endif
+                                            </label>
+                                            <div class="flex flex-wrap items-center gap-3">
+                                                <input
+                                                    type="text"
+                                                    name="cantidad_datos_cantidad"
+                                                    value="{{ $quantityAmount }}"
+                                                    inputmode="decimal"
+                                                    pattern="[0-9]+(\.[0-9]+)?"
+                                                    maxlength="48"
+                                                    placeholder="Ej: 30"
+                                                    class="min-w-0 flex-1 rounded-lg border {{ $errors->has('cantidad_datos_cantidad') ? 'border-red-500' : 'border-slate-300' }} px-3 py-2 text-sm focus:border-primary focus:ring-1 focus:ring-primary"
+                                                    aria-label="Cantidad de datos"
+                                                    {{ ($field['required'] ?? false) ? 'required' : '' }}
+                                                    {{ $quantityDisabled ? 'disabled' : '' }}
+                                                >
+                                                @foreach(['MB', 'GB'] as $unit)
+                                                    <label class="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700">
+                                                        <input
+                                                            type="radio"
+                                                            name="cantidad_datos_unidad"
+                                                            value="{{ $unit }}"
+                                                            {{ (string) $quantityUnit === $unit ? 'checked' : '' }}
+                                                            {{ ($field['required'] ?? false) ? 'required' : '' }}
+                                                            {{ $quantityDisabled ? 'disabled' : '' }}
+                                                            style="accent-color: #dc2626 !important; color: #dc2626 !important;"
+                                                        >
+                                                        <span>{{ $unit }}</span>
+                                                    </label>
+                                                @endforeach
+                                            </div>
+                                            @if($errors->has('cantidad_datos_cantidad'))
+                                                <p class="mt-1 text-sm font-semibold text-red-600" role="alert">
+                                                    {{ $errors->first('cantidad_datos_cantidad') }}
+                                                </p>
+                                            @elseif($errors->has('cantidad_datos_unidad'))
+                                                <p class="mt-1 text-sm font-semibold text-red-600" role="alert">
+                                                    {{ $errors->first('cantidad_datos_unidad') }}
+                                                </p>
                                             @endif
                                         @break
 

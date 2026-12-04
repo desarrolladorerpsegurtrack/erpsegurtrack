@@ -344,7 +344,7 @@ class LineasChipsController extends Controller
                 'regex:' . self::SAFE_TEXT_REGEX,
                 Rule::unique('simcard', 'idsimCard'),
             ],
-            'operador_idoperador_simcard' => [Rule::requiredIf($wantsSimCard), 'nullable', 'integer', 'exists:operador,idoperador'],
+            'operador_idoperador_simcard' => [Rule::requiredIf($wantsSimCard), 'nullable', 'integer', Rule::in($this->availableOperatorIds())],
             'estado_simcard' => [Rule::requiredIf($wantsSimCard), 'nullable', 'string', $wantsSimCard ? Rule::in(['1']) : Rule::in(['0', '1'])],
         ], [
             'numeroTelefonico.unique' => 'Este número ya está registrado.',
@@ -1299,7 +1299,7 @@ class LineasChipsController extends Controller
 
         $validated = $request->validate([
             'idsimCard' => ['required', 'string', 'min:10', 'max:50', 'regex:' . self::SAFE_TEXT_REGEX, 'unique:simcard,idsimCard'],
-            'operador_idoperador' => ['required', 'integer', 'exists:operador,idoperador'],
+            'operador_idoperador' => ['required', 'integer', Rule::in($this->availableOperatorIds())],
             'estado' => ['required', 'string', $wantsNumero ? Rule::in(['1']) : Rule::in(['0', '1'])],
             'numeroTelefonico' => [
                 Rule::requiredIf($wantsNumero),
@@ -1488,7 +1488,7 @@ class LineasChipsController extends Controller
                 'regex:' . self::SAFE_TEXT_REGEX,
                 Rule::unique('simcard', 'idsimCard')->ignore($id, 'idsimCard'),
             ],
-            'operador_idoperador' => ['required', 'integer', 'exists:operador,idoperador'],
+            'operador_idoperador' => ['required', 'integer', Rule::in($this->availableOperatorIds())],
             'estado' => ['required', 'string', 'in:0,1,2,3'],
         ]);
 
@@ -1959,12 +1959,13 @@ class LineasChipsController extends Controller
             'importModalTitle' => 'Cargar asignación por archivo',
             'importModalHint' => 'Archivo (.xlsx) con las columnas: Número, SimCard, Operador, Plan, Precio',
             'numeroTelefonicoStateList' => DB::table('numerotelefonico')
-                ->where('estado', '1')
-                ->select('numeroTelefonico', DB::raw('1 as isActive'))
+                ->whereIn('estado', ['1', '2'])
+                ->select('numeroTelefonico', 'estado')
                 ->get()
                 ->map(fn($row) => [
                     'numero' => $row->numeroTelefonico,
-                    'isActive' => $row->isActive,
+                    'estadoLabel' => (string) $row->estado === '1' ? 'Libre' : 'Disponible',
+                    'canDeactivate' => true,
                 ])
                 ->values()
                 ->toArray(),
@@ -2784,11 +2785,19 @@ class LineasChipsController extends Controller
         $manualNumbers = trim((string) $request->input('manualNumbers', ''));
         if ($manualNumbers !== '') {
             $manual = array_filter(
-                array_map('trim', explode(',', $manualNumbers)),
-                fn($n) => $n !== ''
+                preg_split('/[\s,;]+/', $manualNumbers) ?: [],
+                fn($number) => trim($number) !== ''
             );
-            $selectedNumbers = array_unique(array_merge($selectedNumbers, $manual));
+            $selectedNumbers = array_merge($selectedNumbers, $manual);
         }
+
+        $selectedNumbers = array_values(array_unique(array_filter(
+            array_map(
+                static fn($number) => is_scalar($number) ? trim((string) $number) : '',
+                $selectedNumbers
+            ),
+            static fn($number) => $number !== '' && preg_match('/^\d+$/', $number) === 1
+        )));
 
         if (empty($selectedNumbers)) {
             return redirect()
@@ -2796,55 +2805,67 @@ class LineasChipsController extends Controller
                 ->with('error', 'No se seleccionaron números para dar de baja.');
         }
 
-        $deactivateSimCards = (bool) $request->input('deactivateSimCards', false);
+        $deactivateSimCards = $request->boolean('deactivateSimCards');
 
         try {
-            $messageParts = [];
+            [$updatedAssignments, $updatedNumbers, $updatedSimCards] = DB::transaction(function () use ($selectedNumbers, $deactivateSimCards): array {
+                $eligibleNumbers = DB::table('numerotelefonico')
+                    ->whereIn('numeroTelefonico', $selectedNumbers)
+                    ->whereIn('estado', ['1', '2'])
+                    ->lockForUpdate()
+                    ->pluck('numeroTelefonico');
 
-            // 1. Desactivar asignaciones relacionadas
-            $updatedAssignments = DB::table('detallesimcard')
-                ->whereIn('numeroTelefonico_numeroTelefonico', $selectedNumbers)
-                ->where('estado', '0')
-                ->update(['estado' => '1']);
+                if ($eligibleNumbers->isEmpty()) {
+                    return [0, 0, 0];
+                }
 
-            if ($updatedAssignments > 0) {
-                $messageParts[] = "Se desactivaron $updatedAssignments asignaciones";
-            }
+                $simCardsToRelease = DB::table('detallesimcard')
+                    ->whereIn('numeroTelefonico_numeroTelefonico', $eligibleNumbers)
+                    ->where('estado', '0')
+                    ->pluck('simCard_idsimCard')
+                    ->unique()
+                    ->values();
 
-            // 2. Desactivar números telefónicos
-            $updatedNumbers = DB::table('numerotelefonico')
-                ->whereIn('numeroTelefonico', $selectedNumbers)
-                ->where('estado', '1')
-                ->update(['estado' => '0']);
+                $updatedAssignments = DB::table('detallesimcard')
+                    ->whereIn('numeroTelefonico_numeroTelefonico', $eligibleNumbers)
+                    ->where('estado', '0')
+                    ->update(['estado' => '1']);
 
-            if ($updatedNumbers > 0) {
-                $messageParts[] = "Se desactivaron $updatedNumbers números";
-            }
+                $updatedNumbers = DB::table('numerotelefonico')
+                    ->whereIn('numeroTelefonico', $eligibleNumbers)
+                    ->whereIn('estado', ['1', '2'])
+                    ->update(['estado' => '0']);
 
-            // 3. Si el usuario eligió desactivar SIM cards también
-            if ($deactivateSimCards) {
-                // Encontrar los SIM cards relacionados con estos números
-                $simCardsToDeactivate = DB::table('detallesimcard')
-                    ->whereIn('numeroTelefonico_numeroTelefonico', $selectedNumbers)
-                    ->where('estado', '1')
-                    ->distinct()
-                    ->pluck('simCard_idsimCard');
+                $updatedSimCards = 0;
+                if ($simCardsToRelease->isNotEmpty()) {
+                    DB::table('simcard')
+                        ->whereIn('idsimCard', $simCardsToRelease)
+                        ->where('estado', '!=', '0')
+                        ->update(['estado' => '1']);
 
-                if ($simCardsToDeactivate->count() > 0) {
-                    $updatedSimCards = DB::table('simcard')
-                        ->whereIn('idsimCard', $simCardsToDeactivate)
-                        ->where('estado', '1')
-                        ->update(['estado' => '0']);
-
-                    if ($updatedSimCards > 0) {
-                        $messageParts[] = "Se desactivaron $updatedSimCards simcards";
+                    if ($deactivateSimCards) {
+                        $updatedSimCards = DB::table('simcard')
+                            ->whereIn('idsimCard', $simCardsToRelease)
+                            ->where('estado', '1')
+                            ->update(['estado' => '0']);
                     }
                 }
-            }
 
-            $totalUpdated = $updatedAssignments + $updatedNumbers + ($deactivateSimCards ? ($updatedSimCards ?? 0) : 0);
+                return [$updatedAssignments, $updatedNumbers, $updatedSimCards];
+            });
 
-            if ($totalUpdated > 0) {
+            if ($updatedNumbers > 0 || $updatedAssignments > 0 || $updatedSimCards > 0) {
+                $messageParts = [];
+                if ($updatedAssignments > 0) {
+                    $messageParts[] = "Se desactivaron $updatedAssignments asignaciones";
+                }
+                if ($updatedNumbers > 0) {
+                    $messageParts[] = "Se desactivaron $updatedNumbers números";
+                }
+                if ($updatedSimCards > 0) {
+                    $messageParts[] = "Se desactivaron $updatedSimCards simcards";
+                }
+
                 return redirect()
                     ->route('modules.lineas-chips.detallesimcard.index')
                     ->with('success', implode(' y ', $messageParts) . ' correctamente.');
@@ -2852,7 +2873,7 @@ class LineasChipsController extends Controller
 
             return redirect()
                 ->route('modules.lineas-chips.detallesimcard.index')
-                ->with('error', 'No se encontraron asignaciones ni números activos para desactivar.');
+                ->with('error', 'No se encontraron números en estado Libre o Disponible para dar de baja.');
         } catch (\Exception $e) {
             return redirect()
                 ->route('modules.lineas-chips.detallesimcard.index')
@@ -2911,6 +2932,7 @@ class LineasChipsController extends Controller
             $validRows = 0;
             $emptyCount = 0;
             $invalidCount = 0;
+            $inUseCount = 0;
             $fileDuplicates = 0;
             $inactiveCount = 0; // números que existen pero ya inactivos
             $missingCount = 0; // números que no existen en la tabla numerotelefonico
@@ -2979,8 +3001,21 @@ class LineasChipsController extends Controller
                     continue;
                 }
 
+                $numeroEstado = (string) ($numeroInfo->numero_estado ?? '');
+
+                if ($numeroEstado === '3') {
+                    $inUseCount++;
+                    $previewRows[] = [
+                        'line' => $lineNumber,
+                        'numero' => $rawNumero,
+                        'status' => 'En uso',
+                    ];
+                    $lineNumber++;
+                    continue;
+                }
+
                 // Si el número existe pero está inactivo (estado '0') -> ya está bajado
-                if ((string) ($numeroInfo->numero_estado ?? '') === '0') {
+                if ($numeroEstado === '0') {
                     $inactiveCount++;
                     $previewRows[] = [
                         'line' => $lineNumber,
@@ -2991,7 +3026,18 @@ class LineasChipsController extends Controller
                     continue;
                 }
 
-                // Caso válido para baja
+                if (!in_array($numeroEstado, ['1', '2'], true)) {
+                    $invalidCount++;
+                    $previewRows[] = [
+                        'line' => $lineNumber,
+                        'numero' => $rawNumero,
+                        'status' => 'Estado inválido',
+                    ];
+                    $lineNumber++;
+                    continue;
+                }
+
+                // Solo los números libres o disponibles pueden darse de baja
                 $validRows++;
                 $eligibleNumbers[] = $rawNumero;
                 $previewRows[] = [
@@ -3005,8 +3051,8 @@ class LineasChipsController extends Controller
             $preview = [
                 'candidateCount' => $totalRows,
                 'newRows' => $validRows,
-                // Un solo contador visible para vacíos e inválidos
-                'emptyInvalidRows' => $emptyCount + $invalidCount,
+                // Un solo contador visible para vacíos, inválidos y números en uso
+                'emptyInvalidRows' => $emptyCount + $invalidCount + $inUseCount,
                 'inactiveRows' => $inactiveCount,
                 'missingRows' => $missingCount,
                 'fileDuplicateRows' => $fileDuplicates,
@@ -3128,6 +3174,7 @@ class LineasChipsController extends Controller
                 $operators = DB::table('operador')
                     ->select('idoperador', 'nombre')
                     ->whereIn(DB::raw('LOWER(nombre)'), $lowerOperatorNames)
+                    ->whereRaw("UPPER(TRIM(COALESCE(nombre, ''))) <> ?", ['MULTIOPERADOR'])
                     ->get();
 
                 foreach ($operators as $operator) {
@@ -3510,7 +3557,10 @@ class LineasChipsController extends Controller
 
     private function getDefaultOperatorId(): ?int
     {
-        return DB::table('operador')->orderBy('idoperador')->value('idoperador');
+        return DB::table('operador')
+            ->whereRaw("UPPER(TRIM(COALESCE(nombre, ''))) <> ?", ['MULTIOPERADOR'])
+            ->orderBy('idoperador')
+            ->value('idoperador');
     }
 
     public function detallesimcardImportProcess(Request $request): RedirectResponse
@@ -4115,6 +4165,7 @@ class LineasChipsController extends Controller
                 $operators = DB::table('operador')
                     ->select('idoperador', 'nombre')
                     ->whereIn(DB::raw('LOWER(nombre)'), $lowerOperatorNames)
+                    ->whereRaw("UPPER(TRIM(COALESCE(nombre, ''))) <> ?", ['MULTIOPERADOR'])
                     ->get();
 
                 foreach ($operators as $operator) {
@@ -4190,7 +4241,7 @@ class LineasChipsController extends Controller
                 if ($operatorName !== '') {
                     $operatorId = $operatorMap[mb_strtolower($operatorName)] ?? null;
                 }
-                if ($operatorId === null) {
+                if ($operatorId === null && mb_strtoupper($operatorName, 'UTF-8') !== 'MULTIOPERADOR') {
                     $operatorId = $defaultOperatorId;
                 }
 
@@ -4395,6 +4446,7 @@ class LineasChipsController extends Controller
     {
         return DB::table('operador')
             ->select('idoperador', 'nombre')
+            ->whereRaw("UPPER(TRIM(COALESCE(nombre, ''))) <> ?", ['MULTIOPERADOR'])
             ->orderBy('nombre')
             ->get()
             ->mapWithKeys(function ($row): array {
@@ -4403,6 +4455,14 @@ class LineasChipsController extends Controller
                 return [(string) $row->idoperador => $display];
             })
             ->all();
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    private function availableOperatorIds(): array
+    {
+        return array_map('intval', array_keys($this->operadorOptions()));
     }
 
     private function countNumeroHistorialSinRelacionActual(string $numeroTelefonico): int

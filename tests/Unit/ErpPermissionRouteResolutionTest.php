@@ -181,7 +181,7 @@ class ErpPermissionRouteResolutionTest extends TestCase
         $this->assertFalse($stored['tipo_cambio']['ver']);
     }
 
-    public function test_tipo_cambio_permission_normalizes_and_allows_home_access(): void
+    public function test_tipo_cambio_permission_is_separate_from_inicio(): void
     {
         $this->assertSame('tipo_cambio', ErpPermission::normalizePermissionKey('Tipo de cambio'));
         $this->assertContains('tipo_cambio', ErpPermission::allPermissionKeys());
@@ -190,10 +190,25 @@ class ErpPermissionRouteResolutionTest extends TestCase
             ErpPermission::resolvePermissionKeyFromRouteName('modules.tipo-cambio.index')
         );
         $this->assertSame('crear', ErpPermission::inferActionFromRouteName('modules.tipo-cambio.store', 'POST'));
-        $this->assertSame('crear', ErpPermission::inferActionFromRouteName('modules.tipo-cambio.sync-today', 'POST'));
+        $this->assertSame('ver', ErpPermission::inferActionFromRouteName('modules.tipo-cambio.sync-today', 'POST'));
         $this->assertSame('editar', ErpPermission::inferActionFromRouteName('modules.tipo-cambio.update', 'PATCH'));
+        $this->assertSame(
+            'home',
+            ErpPermission::getDefaultRedirectRoute([
+                'permissions' => ['tipo_cambio' => ['ver']],
+            ])
+        );
+        $this->assertSame(
+            'modules.personal',
+            ErpPermission::getDefaultRedirectRoute([
+                'permissions' => [
+                    'tipo_cambio' => ['ver'],
+                    'personal' => ['ver'],
+                ],
+            ])
+        );
         $this->assertSame('home', ErpPermission::getDefaultRedirectRoute([
-            'permissions' => ['tipo_cambio' => ['ver']],
+            'permissions' => ['inicio' => ['ver']],
         ]));
     }
 

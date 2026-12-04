@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\CuentasPorCobrarController;
 use App\Services\CuentasPorCobrarService;
 use App\Services\CxcService;
 use Illuminate\Database\Events\QueryExecuted;
@@ -9,6 +10,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class CxcActiveTabResponseTest extends TestCase
@@ -97,7 +99,7 @@ class CxcActiveTabResponseTest extends TestCase
         $this->assertSame(0, $inactiveTabQueries);
     }
 
-    public function test_quote_order_uses_the_latest_matching_receivable_without_a_per_quote_subquery(): void
+    public function test_pending_quotes_stay_before_approved_then_sort_by_date_and_status(): void
     {
         $this->createSchema();
         $this->withViewErrors([]);
@@ -120,6 +122,24 @@ class CxcActiveTabResponseTest extends TestCase
                 'estado' => '2',
                 'fechaHoraEmision' => '2026-11-02 10:00:00',
             ],
+            [
+                'nroCotizacion' => 'Q-3',
+                'batch_id' => 'B-3',
+                'cliente_idcliente' => 'CLI-3',
+                'moneda_idmoneda' => 1,
+                'total' => 300,
+                'estado' => '2',
+                'fechaHoraEmision' => '2026-11-03 10:00:00',
+            ],
+            [
+                'nroCotizacion' => 'Q-4',
+                'batch_id' => 'B-4',
+                'cliente_idcliente' => 'CLI-4',
+                'moneda_idmoneda' => 1,
+                'total' => 400,
+                'estado' => '2',
+                'fechaHoraEmision' => '2026-11-04 10:00:00',
+            ],
         ]);
         DB::table('cuentasporcobrar')->insert([
             [
@@ -129,6 +149,7 @@ class CxcActiveTabResponseTest extends TestCase
                 'moneda_idmoneda' => 1,
                 'montoActual' => 100,
                 'montoOriginal' => 100,
+                'fechaRegistro' => '2026-11-04 10:00:00',
             ],
             [
                 'descripcion' => 'COTIZACION:Q-2',
@@ -137,6 +158,7 @@ class CxcActiveTabResponseTest extends TestCase
                 'moneda_idmoneda' => 1,
                 'montoActual' => 200,
                 'montoOriginal' => 200,
+                'fechaRegistro' => '2026-11-03 08:00:00',
             ],
             [
                 'descripcion' => 'COTIZACION:Q-2',
@@ -145,6 +167,25 @@ class CxcActiveTabResponseTest extends TestCase
                 'moneda_idmoneda' => 1,
                 'montoActual' => 200,
                 'montoOriginal' => 200,
+                'fechaRegistro' => '2026-11-03 08:00:00',
+            ],
+            [
+                'descripcion' => 'COTIZACION:Q-3',
+                'estado' => 'Pendiente a Detracción',
+                'cliente_idcliente' => 'CLI-3',
+                'moneda_idmoneda' => 1,
+                'montoActual' => 300,
+                'montoOriginal' => 300,
+                'fechaRegistro' => '2026-11-03 15:00:00',
+            ],
+            [
+                'descripcion' => 'COTIZACION:Q-4',
+                'estado' => 'CANCELADO',
+                'cliente_idcliente' => 'CLI-4',
+                'moneda_idmoneda' => 1,
+                'montoActual' => 0,
+                'montoOriginal' => 400,
+                'fechaRegistro' => '2026-11-01 10:00:00',
             ],
         ]);
 
@@ -155,9 +196,69 @@ class CxcActiveTabResponseTest extends TestCase
 
         $response->assertOk();
         $this->assertLessThan(
-            strpos($response->getContent(), 'Q-2'),
+            strpos($response->getContent(), 'Q-3'),
             strpos($response->getContent(), 'Q-1')
         );
+        $this->assertLessThan(
+            strpos($response->getContent(), 'Q-2'),
+            strpos($response->getContent(), 'Q-3')
+        );
+        $this->assertLessThan(
+            strpos($response->getContent(), 'Q-4'),
+            strpos($response->getContent(), 'Q-2')
+        );
+        $response->assertSee('03/11/2026');
+        $response->assertSee('04/11/2026');
+    }
+
+    public function test_quote_date_filter_uses_cxc_approval_date(): void
+    {
+        $this->createSchema();
+        $this->withViewErrors([]);
+        DB::table('cotizacion')->insert([
+            [
+                'nroCotizacion' => 'Q-APPROVED-DATE',
+                'batch_id' => 'B-APPROVED-DATE',
+                'cliente_idcliente' => 'CLI-1',
+                'moneda_idmoneda' => 1,
+                'total' => 100,
+                'estado' => '1',
+                'fechaHoraEmision' => '2026-11-01 10:00:00',
+            ],
+            [
+                'nroCotizacion' => 'Q-EMISSION-DATE',
+                'batch_id' => 'B-EMISSION-DATE',
+                'cliente_idcliente' => 'CLI-2',
+                'moneda_idmoneda' => 1,
+                'total' => 200,
+                'estado' => '1',
+                'fechaHoraEmision' => '2026-11-02 10:00:00',
+            ],
+        ]);
+        DB::table('cuentasporcobrar')->insert([
+            [
+                'descripcion' => 'COTIZACION:Q-APPROVED-DATE',
+                'estado' => 'NUEVO',
+                'fechaRegistro' => '2026-11-05 10:00:00',
+            ],
+            [
+                'descripcion' => 'COTIZACION:Q-EMISSION-DATE',
+                'estado' => 'NUEVO',
+                'fechaRegistro' => '2026-11-06 10:00:00',
+            ],
+        ]);
+
+        $response = $this->withoutMiddleware()->get(
+            route('modules.cuentasporcobrar', [
+                'tab' => 'cotizaciones',
+                'quote_date' => '2026-11-05',
+            ]),
+            ['X-Requested-With' => 'XMLHttpRequest']
+        );
+
+        $response->assertOk()
+            ->assertSee('Q-APPROVED-DATE')
+            ->assertDontSee('Q-EMISSION-DATE');
     }
 
     public function test_regular_page_keeps_both_tabs_available(): void
@@ -172,6 +273,69 @@ class CxcActiveTabResponseTest extends TestCase
             ->assertSee('id="tab-servicios"', false)
             ->assertSee('aria-label="Cargando cotizaciones"', false)
             ->assertSee('aria-label="Cargando servicios"', false);
+    }
+
+    public function test_quote_reference_document_url_is_available_for_cxc(): void
+    {
+        $this->createSchema();
+        $this->withViewErrors([]);
+        Storage::fake('public');
+        $referencePath = 'comprobante-cot/' . hash('sha256', 'B-REF') . '/referencia.pdf';
+        Storage::disk('public')->put($referencePath, '%PDF-1.4 test document');
+        DB::table('cotizacion')->insert([
+            'nroCotizacion' => 'Q-REF',
+            'batch_id' => 'B-REF',
+            'cliente_idcliente' => 'CLI-1',
+            'moneda_idmoneda' => 1,
+            'formaPago_idformaPago' => 1,
+            'vigenciaOferta_idvigenciaOferta' => 1,
+            'total' => 100,
+            'estado' => '1',
+            'fechaHoraEmision' => '2026-11-01 10:00:00',
+        ]);
+
+        $response = $this->withoutMiddleware()
+            ->withSession(['erp_auth' => ['permissions' => ['cuentasporcobrar' => ['aprobar']]]])
+            ->get(route('modules.cuentasporcobrar', ['tab' => 'cotizaciones']), [
+                'X-Requested-With' => 'XMLHttpRequest',
+            ]);
+
+        $response->assertOk()
+            ->assertSee('Q-REF')
+            ->assertSee('data-cotizacion-reference-file-url="' . asset('storage/' . $referencePath) . '"', false);
+    }
+
+    public function test_group_reference_document_is_kept_until_all_quotes_are_paid(): void
+    {
+        $this->createSchema();
+        Storage::fake('public');
+        $referencePath = 'comprobante-cot/' . hash('sha256', 'B-GROUP') . '/referencia.pdf';
+        Storage::disk('public')->put($referencePath, '%PDF-1.4 test document');
+        foreach ([
+            ['nroCotizacion' => 'Q-GROUP-1', 'estado' => '2'],
+            ['nroCotizacion' => 'Q-GROUP-2', 'estado' => '1'],
+        ] as $quote) {
+            DB::table('cotizacion')->insert([
+                'nroCotizacion' => $quote['nroCotizacion'],
+                'batch_id' => 'B-GROUP',
+                'cliente_idcliente' => 'CLI-1',
+                'moneda_idmoneda' => 1,
+                'formaPago_idformaPago' => 1,
+                'vigenciaOferta_idvigenciaOferta' => 1,
+                'total' => 100,
+                'estado' => $quote['estado'],
+                'fechaHoraEmision' => '2026-11-01 10:00:00',
+            ]);
+        }
+
+        $cleanup = new \ReflectionMethod(CuentasPorCobrarController::class, 'cleanupQuotationReferenceDocumentIfGroupPaid');
+        $cleanup->setAccessible(true);
+        $cleanup->invoke(app(CuentasPorCobrarController::class), 'Q-GROUP-1', 'B-GROUP');
+        Storage::disk('public')->assertExists($referencePath);
+
+        DB::table('cotizacion')->where('nroCotizacion', 'Q-GROUP-2')->update(['estado' => '2']);
+        $cleanup->invoke(app(CuentasPorCobrarController::class), 'Q-GROUP-2', 'B-GROUP');
+        Storage::disk('public')->assertMissing($referencePath);
     }
 
     public function test_approved_quotation_receivables_are_synced_in_bulk_and_reuse_legacy_rows(): void

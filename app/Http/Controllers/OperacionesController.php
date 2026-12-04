@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\OperacionesProgramacionService;
+use Illuminate\Support\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -23,23 +24,32 @@ class OperacionesController extends Controller
             ->select('operacion_idoperacion')
             ->selectRaw('MIN(fechaHoraInicio) as detailFechaHoraInicio')
             ->selectRaw('MAX(fechaHoraFin) as detailFechaHoraFin')
+            ->selectRaw("MAX(CASE WHEN fechaHoraInicio IS NOT NULL AND fechaHoraFin IS NOT NULL AND (estado IS NULL OR estado <> '2') THEN 1 ELSE 0 END) as hasReprogrammableDetails")
             ->groupBy('operacion_idoperacion');
 
         $query = DB::table(self::TABLE)
             ->leftJoin('ticket', 'ticket.idticket', '=', 'operacion.ticket_idticket')
+            ->leftJoin('tipooperacion', 'tipooperacion.idtipoOperacion', '=', 'ticket.tipoOperacion_idtipoOperacion')
             ->leftJoinSub($scheduleQuery, 'operation_schedule', function ($join): void {
                 $join->on('operation_schedule.operacion_idoperacion', '=', 'operacion.idoperacion');
             })
             ->select(
                 'operacion.*',
                 'ticket.pedidoReferencia as ticketPedidoReferencia',
+                'tipooperacion.detalle as operationType',
                 'operation_schedule.detailFechaHoraInicio',
-                'operation_schedule.detailFechaHoraFin'
+                'operation_schedule.detailFechaHoraFin',
+                'operation_schedule.hasReprogrammableDetails'
             );
 
         $statusFilter = trim((string) $request->input('estado', ''));
         if (in_array($statusFilter, ['0', '1', '2'], true)) {
             $query->where('operacion.estado', $statusFilter);
+        }
+
+        $operationTypeFilter = trim((string) $request->input('operacion', ''));
+        if (ctype_digit($operationTypeFilter)) {
+            $query->where('ticket.tipoOperacion_idtipoOperacion', $operationTypeFilter);
         }
 
         $coordinatorFilter = trim((string) $request->input('coordinador', ''));
@@ -74,6 +84,22 @@ class OperacionesController extends Controller
         }
 
         $statsQuery = clone $query;
+        $operationTypes = DB::table('tipooperacion')
+            ->join('ticket', 'ticket.tipoOperacion_idtipoOperacion', '=', 'tipooperacion.idtipoOperacion')
+            ->join('operacion', 'operacion.ticket_idticket', '=', 'ticket.idticket')
+            ->whereNotNull('tipooperacion.detalle')
+            ->where('tipooperacion.detalle', '<>', '')
+            ->orderBy('tipooperacion.detalle')
+            ->distinct()
+            ->get([
+                'tipooperacion.idtipoOperacion as value',
+                'tipooperacion.detalle as label',
+            ])
+            ->map(fn ($operationType): array => [
+                'value' => (string) $operationType->value,
+                'label' => $operationType->label,
+            ])
+            ->all();
         $items = $query
             ->orderByDesc('operacion.idoperacion')
             ->paginate($this->resolvePerPage($request))
@@ -124,7 +150,8 @@ class OperacionesController extends Controller
             $row->referenciaPedidoLabel = $referenceDetails !== []
                 ? implode(' · ', $referenceDetails)
                 : ($reference !== '' ? 'Pedido: '.$reference : '-');
-            $row->estadoLabel = match ((string) ($row->estado ?? '0')) {
+            $operationStatus = trim((string) ($row->estado ?? '0')) ?: '0';
+            $row->estadoLabel = match ($operationStatus) {
                 '0', '' => 'Sin programar',
                 '1' => 'Programado',
                 '2' => 'Finalizado',
@@ -138,34 +165,39 @@ class OperacionesController extends Controller
                 default => ['bg' => '#f9fafb', 'text' => '#6b7280'],
             };
             $row->estadoBadge = sprintf(
-                '<span class="inline-flex items-center rounded-md px-2.5 py-1 text-xs font-medium" style="background-color:%s;color:%s">%s</span>',
+                '<span data-operation-status="%s" class="inline-flex items-center rounded-md px-2.5 py-1 text-xs font-medium" style="background-color:%s;color:%s">%s</span>',
+                $operationStatus,
                 $statusColors['bg'],
                 $statusColors['text'],
                 e($row->estadoLabel)
             );
-            $row->selectionDisabled = (string) ($row->estado ?? '0') !== '0';
+            $row->selectionDisabled = $operationStatus !== '0';
             $operationId = (int) $row->idoperacion;
             $ticketId = (int) $row->ticket_idticket;
+            $hasReprogrammableDetails = (int) ($row->hasReprogrammableDetails ?? 0) === 1;
             $row->gestionLabel = sprintf(
                 '<button type="button" class="programaciones-operation-link" data-operation-view="%d" title="Ver proceso de la gestión #%d">#%d</button>',
                 $operationId,
                 $ticketId,
                 $ticketId
             );
-            $row->attendAction = match ((string) ($row->estado ?? '0')) {
-                '0', '' => sprintf(
-                    '<button type="button" class="programaciones-operation-action" data-operation-attend="%d">Atender</button>',
-                    $operationId
-                ),
-                '1' => sprintf(
-                    '<button type="button" class="programaciones-operation-action" data-operation-reprogram="%d">Reprogramar</button>',
-                    $operationId
-                ),
+            $attendButton = sprintf(
+                '<button type="button" class="programaciones-operation-action" data-operation-attend="%d">Atender</button>',
+                $operationId
+            );
+            $actionHtml = match ($operationStatus) {
+                '0', '' => $attendButton,
+                '1' => $hasReprogrammableDetails ? $attendButton : $row->gestionLabel,
                 default => sprintf(
                     '<button type="button" class="programaciones-operation-action" data-operation-view="%d">Ver</button>',
                     $operationId
                 ),
             };
+            $row->attendAction = sprintf(
+                '<span data-operation-actions="%d">%s</span>',
+                $operationId,
+                $actionHtml
+            );
 
             return $row;
         });
@@ -174,8 +206,13 @@ class OperacionesController extends Controller
             'title' => 'Programación: Operaciones',
             'singularTitle' => 'Gestión',
             'items' => $items,
+            'canEditServiceStatus' => collect($request->session()->get('erp_auth.roles', []))
+                ->contains(fn ($role): bool => mb_strtolower(trim((string) $role)) === 'admin')
+                || collect($request->session()->get('erp_auth.permissions.programaciones.operaciones', []))
+                    ->contains('editar'),
             'columns' => [
                 ['key' => 'gestionLabel', 'label' => 'Gestión', 'type' => 'custom'],
+                ['key' => 'operationType', 'label' => 'Operación', 'type' => 'text'],
                 ['key' => 'referenciaPedidoLabel', 'label' => 'Referencia de pedido', 'type' => 'text', 'wrap' => true],
                 ['key' => 'coordinador', 'label' => 'Coordinador', 'type' => 'text'],
                 ['key' => 'fechaHoraInicio', 'label' => 'Fecha Inicio', 'type' => 'text'],
@@ -199,6 +236,13 @@ class OperacionesController extends Controller
                     ],
                 ],
                 [
+                    'name' => 'operacion',
+                    'label' => 'Operación',
+                    'type' => 'select',
+                    'placeholder' => 'Todas',
+                    'options' => $operationTypes,
+                ],
+                [
                     'name' => 'coordinador',
                     'label' => 'Coordinador',
                     'type' => 'text',
@@ -220,6 +264,35 @@ class OperacionesController extends Controller
     public function attendanceData(int $operationId, OperacionesProgramacionService $programacionService): JsonResponse
     {
         return response()->json($programacionService->attendanceData($operationId));
+    }
+
+    public function technicianAvailability(Request $request, OperacionesProgramacionService $programacionService): JsonResponse
+    {
+        $validated = $request->validate([
+            'fechaHoraInicio' => ['required', 'date_format:Y-m-d\TH:i'],
+            'fechaHoraFin' => ['required', 'date_format:Y-m-d\TH:i'],
+            'mode' => ['nullable', 'in:attend,reprogram'],
+            'operation_id' => ['nullable', 'integer', 'min:1'],
+        ]);
+        $startAt = Carbon::parse($validated['fechaHoraInicio']);
+        $endAt = Carbon::parse($validated['fechaHoraFin']);
+        if ($endAt->lessThanOrEqualTo($startAt)) {
+            throw ValidationException::withMessages([
+                'fechaHoraFin' => 'La fecha y hora de fin debe ser posterior al inicio.',
+            ]);
+        }
+
+        $exceptOperationId = ($validated['mode'] ?? null) === 'reprogram'
+            ? (int) ($validated['operation_id'] ?? 0) ?: null
+            : null;
+
+        return response()->json([
+            'unavailable' => $programacionService->unavailableTechnicians(
+                $startAt,
+                $endAt,
+                $exceptOperationId
+            ),
+        ]);
     }
 
     public function searchLocation(Request $request): JsonResponse
@@ -293,6 +366,32 @@ class OperacionesController extends Controller
             : $programacionService->registerServices((int) $validated['operation_id'], $validated, $username);
 
         return response()->json($result);
+    }
+
+    public function updateServiceStatus(
+        Request $request,
+        int $operationId,
+        OperacionesProgramacionService $programacionService
+    ): JsonResponse {
+        $validated = $request->validate([
+            'service_id' => ['required', 'integer', 'min:1'],
+            'plate' => ['required', 'string', 'max:20'],
+            'status' => ['required', 'in:0,1,2'],
+        ]);
+
+        return response()->json($programacionService->updateServiceAssignmentStatus(
+            $operationId,
+            (int) $validated['service_id'],
+            trim($validated['plate']),
+            (string) $validated['status']
+        ));
+    }
+
+    public function reopenFinalized(
+        int $operationId,
+        OperacionesProgramacionService $programacionService
+    ): JsonResponse {
+        return response()->json($programacionService->reopenFinalizedOperation($operationId));
     }
 
     private function requestGeocoder(string $endpoint, array $query): JsonResponse

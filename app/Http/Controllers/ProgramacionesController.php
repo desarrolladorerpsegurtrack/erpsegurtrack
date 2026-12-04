@@ -3,24 +3,47 @@
 namespace App\Http\Controllers;
 
 use App\Services\OperacionesProgramacionService;
+use App\Support\ErpPermission;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class ProgramacionesController extends Controller
 {
-    public function calendario(OperacionesProgramacionService $programmingService): View
+    public function calendario(Request $request, OperacionesProgramacionService $programmingService): View
     {
+        $authData = $request->session()->get('erp_auth', []);
+        $roles = collect($authData['roles'] ?? [])
+            ->map(fn ($role): string => mb_strtolower(trim((string) $role)))
+            ->filter();
+        $permissions = collect($authData['permissions'] ?? []);
+        $operationPermissions = collect($permissions->get('programaciones.operaciones', []));
+        if (
+            $operationPermissions->isEmpty()
+            && ! $permissions->keys()->contains(
+                fn ($key): bool => str_starts_with((string) $key, 'programaciones.')
+            )
+        ) {
+            $operationPermissions = collect($permissions->get('programaciones', []));
+        }
+        $operationActions = $operationPermissions
+            ->map(fn ($action): ?string => ErpPermission::normalizeAction((string) $action))
+            ->filter();
+        $canViewOperations = $roles->contains('admin') || $operationActions->contains('ver');
+        $canReprogramOperations = $roles->contains('admin')
+            || ($canViewOperations && $operationActions->contains('atender'));
+
         $rows = DB::table('detalleOperacion as detail')
             ->join('operacion as operation', 'operation.idoperacion', '=', 'detail.operacion_idoperacion')
             ->join('ticket', 'ticket.idticket', '=', 'operation.ticket_idticket')
+            ->leftJoin('tipooperacion as operationType', 'operationType.idtipoOperacion', '=', 'ticket.tipoOperacion_idtipoOperacion')
             ->leftJoin('contacto as contact', 'contact.idcontacto', '=', 'ticket.contacto_idcontacto')
             ->leftJoin('tipocontacto as contactType', 'contactType.idtipoContacto', '=', 'contact.tipoContacto_idtipoContacto')
             ->leftJoin('detallecotizacion as quoteDetail', 'quoteDetail.iddetalleCotizacion', '=', 'detail.detalleCotizacion_iddetalleCotizacion')
             ->leftJoin('almacen as service', 'service.idalmacen', '=', 'quoteDetail.almacen_idalmacen')
             ->leftJoin('personal as technician', 'technician.dniPersonal', '=', 'detail.tecnico')
-            ->whereIn('operation.estado', ['1', '2'])
             ->whereNotNull('detail.fechaHoraInicio')
             ->whereNotNull('detail.fechaHoraFin')
             ->orderBy('detail.fechaHoraInicio')
@@ -31,8 +54,13 @@ class ProgramacionesController extends Controller
                 'detail.vehiculo_placa as plate',
                 'detail.fechaHoraInicio',
                 'detail.fechaHoraFin',
+                'detail.estado as detailStatus',
                 'detail.locacion',
                 'detail.observacion',
+                'ticket.pedidoReferencia as ticketReference',
+                'operationType.idtipoOperacion as operationTypeId',
+                'operationType.nomenclatura as operationCode',
+                'operationType.detalle as operationTypeDetail',
                 'service.detalle as serviceName',
                 'technician.nombre as technicianName',
                 'technician.apellido as technicianSurname',
@@ -42,6 +70,45 @@ class ProgramacionesController extends Controller
                 'contact.numero as contactPhone',
                 'contactType.detalle as contactType',
             ]);
+        $ticketReferences = $rows->pluck('ticketReference')
+            ->filter(fn ($reference) => trim((string) $reference) !== '')
+            ->map(fn ($reference) => (string) $reference)
+            ->unique()
+            ->values();
+        $quotes = $ticketReferences->isEmpty()
+            ? collect()
+            : DB::table('cotizacion as quote')
+                ->leftJoin('cliente as client', 'quote.cliente_idcliente', '=', 'client.idcliente')
+                ->where(function ($referencesQuery) use ($ticketReferences): void {
+                    $referencesQuery->whereIn('quote.nroCotizacion', $ticketReferences)
+                        ->orWhereIn('quote.batch_id', $ticketReferences);
+                })
+                ->get([
+                    'quote.nroCotizacion',
+                    'quote.batch_id',
+                    'quote.cliente_idcliente',
+                    'client.razonSocial',
+                    'client.nombreComercial',
+                ]);
+        $companiesByReference = $ticketReferences->mapWithKeys(function (string $reference) use ($quotes): array {
+            $companies = $quotes
+                ->filter(fn ($quote) => (string) $quote->nroCotizacion === $reference || (string) $quote->batch_id === $reference)
+                ->map(fn ($quote): array => [
+                    'id' => (string) ($quote->cliente_idcliente ?? ''),
+                    'name' => trim((string) ($quote->razonSocial ?: $quote->nombreComercial)),
+                ])
+                ->filter(fn (array $company): bool => $company['id'] !== '' && $company['name'] !== '')
+                ->unique('id')
+                ->values()
+                ->all();
+
+            return [$reference => $companies];
+        });
+        $rows->transform(function (object $row) use ($companiesByReference): object {
+            $row->companies = $companiesByReference->get((string) $row->ticketReference, []);
+
+            return $row;
+        });
         $assignmentKey = fn (int|string $serviceId, string $plate): string => (int) $serviceId.'|'.mb_strtoupper(trim($plate));
         $assignmentsByOperation = $rows->pluck('operationId')
             ->unique()
@@ -57,7 +124,11 @@ class ProgramacionesController extends Controller
         $events = $rows->groupBy(fn (object $detail): string => $detail->serviceId && $detail->plate
             ? $detail->operationId.'|'.$detail->serviceId.'|'.$detail->plate
             : 'detail|'.$detail->iddetalleOperacion)
-            ->map(function (Collection $details) use ($assignmentKey, $assignmentsByOperation): array {
+            ->map(function (Collection $details) use (
+                $assignmentKey,
+                $assignmentsByOperation,
+                $canReprogramOperations
+            ): array {
                 $detail = $details->first();
                 $technicians = $details->map(fn (object $row): array => [
                     'id' => (string) ($row->technicianId ?? ''),
@@ -77,19 +148,55 @@ class ProgramacionesController extends Controller
                     $key = $assignmentKey($detail->serviceId, $plate);
                     $assignment = $assignmentsByOperation->get((int) $detail->operationId, [])[$key] ?? [];
                 }
+                $start = Carbon::parse($details->min('fechaHoraInicio'));
+                $end = Carbon::parse($details->max('fechaHoraFin'));
+                $operationCode = trim((string) ($detail->operationCode ?? ''));
+                $operationTypeDetail = trim((string) ($detail->operationTypeDetail ?? ''));
+                $isFinalized = $details->every(
+                    fn (object $row): bool => (string) $row->detailStatus === '2'
+                );
+                $isScheduled = ! $isFinalized
+                    && $details->every(fn (object $row): bool => (string) $row->detailStatus === '0')
+                    && $start->toDateString() > Carbon::today()->toDateString();
+                $status = $isFinalized ? 'finalized' : ($isScheduled ? 'scheduled' : 'in-progress');
 
                 return [
                     'id' => (int) $detail->iddetalleOperacion,
                     'title' => $title,
-                    'start' => Carbon::parse($details->min('fechaHoraInicio'))->toIso8601String(),
-                    'end' => Carbon::parse($details->max('fechaHoraFin'))->toIso8601String(),
+                    'start' => $start->toIso8601String(),
+                    'end' => $end->toIso8601String(),
+                    'classNames' => [
+                        'programaciones-event--'.$status,
+                    ],
                     'extendedProps' => [
+                        'status' => $status,
+                        'statusLabel' => match ($status) {
+                            'scheduled' => 'Programado',
+                            'finalized' => 'Finalizado',
+                            default => 'En proceso',
+                        },
+                        'operationId' => (int) $detail->operationId,
+                        'canReprogram' => $canReprogramOperations && ! $isFinalized,
                         'ticket' => (int) $detail->idticket,
                         'service' => $serviceName,
                         'plate' => $plate,
                         'technician' => $technicians->pluck('name')->implode(', '),
+                        'technicians' => $technicians->values()->all(),
+                        'company' => collect($detail->companies)->pluck('name')->implode(', '),
+                        'companies' => $detail->companies,
+                        'operationTypeId' => (string) ($detail->operationTypeId ?? ''),
+                        'operationType' => $operationCode,
+                        'operationTypeLabel' => collect([$operationCode, $operationTypeDetail])->filter()->implode(' - '),
+                        'startDateTime' => $start->toIso8601String(),
+                        'endDateTime' => $end->toIso8601String(),
+                        'timeKey' => $start->format('Y-m-d H:i:s').'|'.$end->format('Y-m-d H:i:s'),
+                        'timeLabel' => $start->isSameDay($end)
+                            ? $start->format('H:i').' – '.$end->format('H:i')
+                            : $start->format('d/m/Y H:i').' – '.$end->format('d/m/Y H:i'),
                         'equipment' => $assignment['equipment'] ?? '',
                         'imei' => $assignment['imei'] ?? '',
+                        'phoneNumber' => $assignment['phone_number'] ?? '',
+                        'operator' => $assignment['operator'] ?? '',
                         'vehicleBrand' => $assignment['vehicle_brand'] ?? '',
                         'vehicleModel' => $assignment['vehicle_model'] ?? '',
                         'components' => $assignment['components'] ?? [],

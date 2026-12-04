@@ -711,6 +711,10 @@ class ErpPermission
             return 'ver';
         }
 
+        if ($last === 'sync-today') {
+            return 'ver';
+        }
+
         return match (mb_strtoupper($method)) {
             'POST' => 'crear',
             'PUT', 'PATCH' => 'editar',
@@ -726,10 +730,7 @@ class ErpPermission
             return 'home';
         }
         $permissions = collect($authData['permissions'] ?? []);
-        if (
-            collect($permissions->get('inicio', []))->contains('ver')
-            || collect($permissions->get('tipo_cambio', []))->contains('ver')
-        ) {
+        if (collect($permissions->get('inicio', []))->contains('ver')) {
             return 'home';
         }
         $moduleRouteMap = [

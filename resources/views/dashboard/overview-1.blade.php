@@ -244,6 +244,8 @@
         );
         $canAccessTipoCambio = $hasAnyAction('tipo_cambio');
         $tipoCambioActions = collect($permissions->get('tipo_cambio', []));
+        $canAccessInicio = $isAdmin || $hasAnyAction('inicio');
+        $canViewTipoCambio = $isAdmin || $tipoCambioActions->contains('ver');
         $canCreateTipoCambio = $isAdmin || $tipoCambioActions->contains('crear');
         $canEditTipoCambio = $isAdmin || $tipoCambioActions->contains('editar');
         $tipoCambioCurrentUser = trim((string) ($authData['usuario'] ?? ''));
@@ -292,11 +294,15 @@
                             @else
                                 <nav aria-label="breadcrumb" class="flex hidden flex-1 xl:block">
                                     <ol class="flex items-center text-theme-1">
-                                        <li><a href="#">Inicio</a></li>
-                                        <li
-                                            class="relative ml-5 pl-0.5 before:content-[''] before:w-[14px] before:h-[14px] before:bg-chevron-black before:transform before:rotate-[-90deg] before:bg-[length:100%] before:-ml-[1.125rem] before:absolute before:my-auto before:inset-y-0 text-slate-600 cursor-text">
-                                            <a href="#">@yield('header', 'Inicio')</a>
-                                        </li>
+                                        @if($canAccessInicio)
+                                            <li><a href="{{ route('home') }}">Inicio</a></li>
+                                            <li
+                                                class="relative ml-5 pl-0.5 before:content-[''] before:w-[14px] before:h-[14px] before:bg-chevron-black before:transform before:rotate-[-90deg] before:bg-[length:100%] before:-ml-[1.125rem] before:absolute before:my-auto before:inset-y-0 text-slate-600 cursor-text">
+                                                <a href="#">@yield('header', 'Inicio')</a>
+                                            </li>
+                                        @else
+                                            <li class="text-slate-600 cursor-text">Tipo de cambio</li>
+                                        @endif
                                     </ol>
                                 </nav>
                             @endif
@@ -342,6 +348,9 @@
                                                 class="flex h-full w-full items-center justify-center text-sm font-semibold">{{ $userInitials ?? 'US' }}</span>
                                         @endif
                                     </button>
+                                    <img src="{{ asset('images/navidad.png') }}" alt="" aria-hidden="true"
+                                        style="top: -10px; right: -9px; transform: rotate(25deg);"
+                                        class="pointer-events-none absolute z-20 h-8 w-10 object-contain">  
                                     <div data-transition="" data-selector=".show"
                                         data-enter="transition-all ease-linear duration-150"
                                         data-enter-from="absolute !mt-5 invisible opacity-0 translate-y-1"
@@ -1411,11 +1420,13 @@
                             <div class="px-5 py-4">
                                 <div class="text-xs uppercase text-slate-500">Enlaces rápidos</div>
                                 <div class="mt-3.5 flex flex-wrap gap-2">
-                                    <a class="flex items-center gap-x-1.5 rounded-full border border-slate-300/70 px-3 py-0.5 hover:bg-slate-50"
-                                        href="{{ route('home') }}">
-                                        <i data-lucide="gauge-circle" class="h-4 w-4 stroke-[1.3]"></i>
-                                        Inicio
-                                    </a>
+                                    @if($canAccessInicio)
+                                        <a class="flex items-center gap-x-1.5 rounded-full border border-slate-300/70 px-3 py-0.5 hover:bg-slate-50"
+                                            href="{{ route('home') }}">
+                                            <i data-lucide="gauge-circle" class="h-4 w-4 stroke-[1.3]"></i>
+                                            Inicio
+                                        </a>
+                                    @endif
                                     @foreach($visibleModules as $module)
                                         @php $link = $moduleLinks[$module]; @endphp
                                         @if(!empty($link['route']))
@@ -1443,6 +1454,7 @@
                     data-update-base-url="{{ url('/modules/tipo-cambio') }}"
                     data-can-create="{{ $canCreateTipoCambio ? 'true' : 'false' }}"
                     data-can-edit="{{ $canEditTipoCambio ? 'true' : 'false' }}"
+                    data-can-sync="{{ $canViewTipoCambio ? 'true' : 'false' }}"
                     data-today="{{ today()->toDateString() }}"
                     data-current-user="{{ $tipoCambioCurrentUser }}">
                     <div class="tipo-cambio-dialog">
@@ -1491,7 +1503,7 @@
                                                 <i data-lucide="filter" class="h-4 w-4"></i>
                                                 Filtrar
                                             </button>
-                                            @if($canCreateTipoCambio)
+                                            @if($canViewTipoCambio)
                                                 <button type="button" data-tipo-cambio-sync-today hidden
                                                     class="tipo-cambio-button tipo-cambio-button--sync">
                                                     <i data-lucide="refresh-cw" class="h-4 w-4"></i>

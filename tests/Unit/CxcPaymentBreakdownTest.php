@@ -197,7 +197,7 @@ class CxcPaymentBreakdownTest extends TestCase
         }
     }
 
-    public function test_service_partial_payment_one_sol_from_net_requires_withholding_decision(): void
+    public function test_service_partial_payment_near_net_keeps_cash_shortfall_and_withholding_separate(): void
     {
         Schema::create('cliente', function (Blueprint $table): void {
             $table->string('idcliente')->primary();
@@ -265,28 +265,156 @@ class CxcPaymentBreakdownTest extends TestCase
             'estado' => 'FACTURADO',
         ]);
 
-        try {
-            (new CxcService())->procesarPagoGrupo([$cxcId], [
-                'entidadBancaria_identidadBancaria' => 1,
-                'formaPago_idformaPago' => 1,
-                'moneda_idmoneda' => 1,
-                'modo_pago' => 'parcial',
-                'montoPago' => 2956,
-                'fechaPago' => '2026-11-18',
-            ]);
-            $this->fail('A near-net service payment must explicitly resolve the withholding.');
-        } catch (\RuntimeException $exception) {
-            $this->assertSame(
-                'Confirma la detracción/retención: el efectivo neto es S/ 2,957.00 y la detracción/retención es S/ 403.00.',
-                $exception->getMessage()
-            );
-        }
+        $service = new CxcService();
+        $result = $service->procesarPagoGrupo([$cxcId], [
+            'entidadBancaria_identidadBancaria' => 1,
+            'formaPago_idformaPago' => 1,
+            'moneda_idmoneda' => 1,
+            'modo_pago' => 'parcial',
+            'montoPago' => 2956.20,
+            'fechaPago' => '2026-11-18',
+        ]);
 
-        $this->assertSame(0, DB::table('bancos')->count());
-        $this->assertSame(0, DB::table('detallecxc')->count());
-        $this->assertSame(3360.0, (float) DB::table('cuentasporcobrar')
+        $this->assertSame(2956.2, $result['cash_applied']);
+        $this->assertSame(403.0, $result['withholding_pending']);
+        $this->assertSame(403.8, $result['remaining_debt']);
+        $this->assertSame(1, DB::table('bancos')->where('tipoMov', 'I')->count());
+        $this->assertSame(2956.2, (float) DB::table('bancos')->where('tipoMov', 'I')->value('monto'));
+        $this->assertTrue(DB::table('detallecxc')
+            ->where('cuentasPorCobrar_idcuentasPorCobrar', $cxcId)
+            ->where('descripcion', 'Detracción pendiente: 403.00')
+            ->where('estado', '0')
+            ->exists());
+        $cxc = DB::table('cuentasporcobrar')
             ->where('idcuentasPorCobrar', $cxcId)
-            ->value('montoActual'));
+            ->first();
+        $this->assertSame(403.8, (float) $cxc->montoActual);
+        $this->assertSame('Pendiente Pago parcial', $cxc->estado);
+
+        $boundaryCxcId = DB::table('cuentasporcobrar')->insertGetId([
+            'cliente_idcliente' => 'CLIENTE-1',
+            'tipoCobro_idtipoCobros' => 5,
+            'moneda_idmoneda' => 1,
+            'docReferencia' => 'F001-13321',
+            'descripcion' => 'CXC 14/09/2026 a 30/11/2026 SC-41',
+            'montoOriginal' => 3360,
+            'montoActual' => 3360,
+            'estado' => 'FACTURADO',
+        ]);
+        $boundaryResult = $service->procesarPagoGrupo([$boundaryCxcId], [
+            'entidadBancaria_identidadBancaria' => 1,
+            'formaPago_idformaPago' => 1,
+            'moneda_idmoneda' => 1,
+            'modo_pago' => 'parcial',
+            'montoPago' => 2956,
+            'fechaPago' => '2026-11-18',
+        ]);
+        $this->assertSame(2956.0, $boundaryResult['cash_applied']);
+        $this->assertSame(403.0, $boundaryResult['withholding_pending']);
+        $this->assertSame(404.0, $boundaryResult['remaining_debt']);
+
+        $completion = $service->procesarPagoGrupo([$cxcId], [
+            'entidadBancaria_identidadBancaria' => 1,
+            'formaPago_idformaPago' => 1,
+            'moneda_idmoneda' => 1,
+            'modo_pago' => 'parcial',
+            'montoPago' => 0.80,
+            'completar_pago_parcial' => true,
+            'partial_payment_original_gross' => 3360,
+            'fechaPago' => '2026-11-19',
+        ]);
+
+        $this->assertSame(0.8, $completion['cash_applied']);
+        $this->assertSame(403.0, $completion['withholding_pending']);
+        $this->assertSame(403.0, $completion['remaining_debt']);
+        $cxc = DB::table('cuentasporcobrar')
+            ->where('idcuentasPorCobrar', $cxcId)
+            ->first();
+        $this->assertSame(403.0, (float) $cxc->montoActual);
+        $this->assertSame('Pendiente a Detracción', $cxc->estado);
+
+        $groupedCxcIds = [];
+        foreach ([1102.13, 1837.87] as $grossAmount) {
+            $groupedCxcIds[] = DB::table('cuentasporcobrar')->insertGetId([
+                'cliente_idcliente' => 'CLIENTE-1',
+                'tipoCobro_idtipoCobros' => 5,
+                'moneda_idmoneda' => 1,
+                'docReferencia' => 'F001-GROUP-DET',
+                'descripcion' => 'CXC 14/09/2026 a 30/11/2026 SC-41',
+                'montoOriginal' => $grossAmount,
+                'montoActual' => $grossAmount,
+                'estado' => 'FACTURADO',
+            ]);
+        }
+        $groupedPayment = $service->procesarPagoGrupo($groupedCxcIds, [
+            'entidadBancaria_identidadBancaria' => 1,
+            'formaPago_idformaPago' => 1,
+            'moneda_idmoneda' => 1,
+            'modo_pago' => 'parcial',
+            'montoPago' => 2586.20,
+            'fechaPago' => '2026-11-20',
+            'docReferencia' => 'F001-GROUP-DET',
+        ]);
+
+        $this->assertSame(2586.2, $groupedPayment['cash_applied']);
+        $this->assertSame(353.0, $groupedPayment['withholding_pending']);
+        $this->assertSame(353.8, $groupedPayment['remaining_debt']);
+        $groupPendingAmounts = DB::table('detallecxc')
+            ->whereIn('cuentasPorCobrar_idcuentasPorCobrar', $groupedCxcIds)
+            ->where('estado', '0')
+            ->where('descripcion', 'like', 'Detracción pendiente:%')
+            ->pluck('descripcion')
+            ->map(fn(string $description): float => (float) substr($description, strpos($description, ':') + 1))
+            ->all();
+        $this->assertSame([132.33, 220.67], $groupPendingAmounts);
+        $this->assertSame(2, DB::table('cuentasporcobrar')
+            ->whereIn('idcuentasPorCobrar', $groupedCxcIds)
+            ->where('estado', 'Pendiente Pago parcial')
+            ->count());
+        DB::table('cuentasporcobrar')
+            ->where('idcuentasPorCobrar', $groupedCxcIds[0])
+            ->update(['estado' => 'Pendiente a Detracción']);
+
+        $controller = new CuentasPorCobrarController(
+            new CxcService(),
+            new CuentasPorCobrarService(),
+            new CotizacionService()
+        );
+        $completionRequest = Request::create('/cxc/cobrar-servicios', 'POST', [
+            'idcuentasPorCobrar' => $groupedCxcIds[0],
+            'cxc_ids' => [$groupedCxcIds[0]],
+            'partial_original_cxc_ids' => $groupedCxcIds,
+            'completar_pago_parcial' => true,
+            'modo_pago' => 'parcial',
+            'montoPago' => 0.80,
+            'fechaPago' => '2026-11-21',
+            'entidadBancaria_identidadBancaria' => 1,
+            'formaPago_idformaPago' => 1,
+            'tipoCobro_idtipoCobros' => 5,
+            'moneda_idmoneda' => 1,
+        ]);
+        $completionRequest->headers->set('Accept', 'application/json');
+        $completionResponse = $controller->cobrarServicios($completionRequest);
+        $this->assertSame(200, $completionResponse->getStatusCode());
+        $groupCompletion = $completionResponse->getData(true)['result'];
+
+        $this->assertSame(0.8, $groupCompletion['cash_applied']);
+        $this->assertSame(353.0, (float) $groupCompletion['withholding_pending']);
+        $this->assertSame(353.0, (float) $groupCompletion['remaining_debt']);
+        $this->assertSame(2, DB::table('cuentasporcobrar')
+            ->whereIn('idcuentasPorCobrar', $groupedCxcIds)
+            ->where('estado', 'Pendiente a Detracción')
+            ->count());
+        $this->assertSame(353.0, (float) DB::table('cuentasporcobrar')
+            ->whereIn('idcuentasPorCobrar', $groupedCxcIds)
+            ->sum('montoActual'));
+        $this->assertSame([132.33, 220.67], DB::table('detallecxc')
+            ->whereIn('cuentasPorCobrar_idcuentasPorCobrar', $groupedCxcIds)
+            ->where('estado', '0')
+            ->where('descripcion', 'like', 'Detracción pendiente:%')
+            ->pluck('descripcion')
+            ->map(fn(string $description): float => (float) substr($description, strpos($description, ':') + 1))
+            ->all());
     }
 
     public function test_quotation_retention_preserves_two_decimal_places(): void
@@ -811,6 +939,51 @@ class CxcPaymentBreakdownTest extends TestCase
         $this->assertSame(303.75, (float) DB::table('bancos')
             ->where('informacion', 'Pago total convertido en dólares')
             ->value('monto'));
+
+        DB::table('cliente')->where('idcliente', 'CLIENTE-2')->update(['detraccion' => '0']);
+        $withholdingOverpaymentCxcId = DB::table('cuentasporcobrar')->insertGetId([
+            'cliente_idcliente' => 'CLIENTE-2',
+            'tipoCobro_idtipoCobros' => 5,
+            'moneda_idmoneda' => 1,
+            'docReferencia' => 'F001-1500',
+            'descripcion' => 'Servicio con detracción y sobrepago',
+            'montoOriginal' => 1440,
+            'montoActual' => 1440,
+            'fechaCancelacion' => '2026-11-27',
+            'estado' => 'FACTURADO',
+        ]);
+        $creditBeforeWithholdingOverpayment = (new CxcService())->saldoFavorDisponible('CLIENTE-2', 1);
+        $withholdingOverpayment = (new CxcService())->procesarPagoGrupo([$withholdingOverpaymentCxcId], [
+            'entidadBancaria_identidadBancaria' => 1,
+            'formaPago_idformaPago' => 1,
+            'tipoCobro_idtipoCobros' => 5,
+            'moneda_idmoneda' => 1,
+            'modo_pago' => 'total',
+            'montoPago' => 1500,
+            'monto_factura' => 1440,
+            'withholding_decision' => 'full_pending',
+            'fechaPago' => '2026-11-29',
+            'descripcion' => 'Pago con detracción pendiente y sobrepago',
+        ]);
+
+        $this->assertSame(173.0, $withholdingOverpayment['withholding_pending']);
+        $this->assertSame(60.0, $withholdingOverpayment['new_credit']);
+        $this->assertSame(1440.0, (float) DB::table('bancos')
+            ->where('informacion', 'Pago con detracción pendiente y sobrepago')
+            ->where('tipoMov', 'I')
+            ->value('monto'));
+        $this->assertSame(60.0, (float) DB::table('bancos as banco')
+            ->join('detallecxc as detalle', 'detalle.bancos_idbancos', '=', 'banco.idbancos')
+            ->where('detalle.cuentasPorCobrar_idcuentasPorCobrar', $withholdingOverpaymentCxcId)
+            ->where('banco.tipoMov', 'A')
+            ->sum('banco.monto'));
+        $this->assertSame(
+            round($creditBeforeWithholdingOverpayment + 60, 2),
+            round((new CxcService())->saldoFavorDisponible('CLIENTE-2', 1), 2)
+        );
+        $this->assertSame('Pendiente Autodetracción', DB::table('cuentasporcobrar')
+            ->where('idcuentasPorCobrar', $withholdingOverpaymentCxcId)
+            ->value('estado'));
     }
 
     public static function deductionCases(): array

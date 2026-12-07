@@ -60,6 +60,72 @@ class CxcActiveTabResponseTest extends TestCase
         $this->assertSame(0, $serviceTableQueries);
     }
 
+    public function test_zero_value_quotation_receipt_shows_invoice_date_amount_and_comment(): void
+    {
+        $this->createSchema();
+        $this->withViewErrors([]);
+        DB::table('cliente')->insert([
+            'idcliente' => 'CLI-ZERO',
+            'razonSocial' => 'Cliente demo',
+        ]);
+        DB::table('moneda')->insert([
+            'idmoneda' => 1,
+            'detalle' => 'Soles',
+            'simbolo' => 'S/',
+        ]);
+        DB::table('cotizacion')->insert([
+            'nroCotizacion' => 'Q-ZERO',
+            'batch_id' => 'B-ZERO',
+            'cliente_idcliente' => 'CLI-ZERO',
+            'moneda_idmoneda' => 1,
+            'formaPago_idformaPago' => 1,
+            'total' => 0,
+            'estado' => '2',
+            'fechaHoraEmision' => '2026-12-01 10:00:00',
+        ]);
+        $cxcId = DB::table('cuentasporcobrar')->insertGetId([
+            'descripcion' => 'COTIZACION:Q-ZERO',
+            'estado' => 'CANCELADO',
+            'cliente_idcliente' => 'CLI-ZERO',
+            'moneda_idmoneda' => 1,
+            'montoActual' => 0,
+            'montoOriginal' => 0,
+            'fechaRegistro' => '2026-12-01 10:00:00',
+            'fechaCancelacion' => '2026-12-04 10:00:00',
+            'docReferencia' => 'F00-841697',
+        ]);
+        $bankId = DB::table('bancos')->insertGetId([
+            'monto' => 0,
+            'tipoMov' => 'I',
+            'informacion' => 'Pago Q-ZERO (Demo no se cobra)',
+        ]);
+        DB::table('detallecxc')->insert([
+            'cuentasPorCobrar_idcuentasPorCobrar' => $cxcId,
+            'bancos_idbancos' => $bankId,
+            'moneda_idmoneda' => 1,
+            'formaPago_idformaPago' => 1,
+            'descripcion' => 'Registro de cotización sin importe: Demo no se cobra',
+            'estado' => '1',
+            'fechaPago' => '2026-12-04 10:00:00',
+        ]);
+        Schema::create('evidenciapago', function (Blueprint $table): void {
+            $table->increments('idevidenciaPago');
+            $table->integer('bancos_idbancos');
+            $table->string('archivo');
+        });
+
+        $response = $this->withoutMiddleware()->get(
+            route('modules.cuentasporcobrar', ['tab' => 'cotizaciones']),
+            ['X-Requested-With' => 'XMLHttpRequest']
+        );
+
+        $response->assertOk()
+            ->assertSee('data-invoice-number="F00-841697"', false)
+            ->assertSee('data-payment-date="04/12/2026"', false)
+            ->assertSee('data-payment-amount="S/ 0.00"', false)
+            ->assertSee('data-payment-comment="Demo no se cobra"', false);
+    }
+
     public function test_ajax_services_response_contains_only_the_active_tab(): void
     {
         $this->createSchema();

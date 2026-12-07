@@ -284,9 +284,70 @@ class ClienteService
                         ->unique()
                         ->values()
                         ->all();
+                    $record['service_ids'] = $records
+                        ->pluck('idservicioCliente')
+                        ->filter(fn ($serviceId) => $serviceId !== null)
+                        ->map(fn ($serviceId) => (string) $serviceId)
+                        ->unique()
+                        ->values()
+                        ->all();
 
                     return $record;
                 })->values()->all(),
+            ];
+        }
+
+        $latestServiceDevice = DB::table('detalle_serviciodispositivo as dsd')
+            ->select(
+                'dsd.servicioCliente_idservicioCliente',
+                DB::raw('MAX(dsd.iddetalle_serviciodispositivo) as iddetalle_serviciodispositivo')
+            )
+            ->groupBy('dsd.servicioCliente_idservicioCliente');
+
+        $serviceVehicles = DB::table('serviciocliente as sc')
+            ->leftJoin('vehiculo as v', 'v.placa', '=', 'sc.vehiculo_placa')
+            ->leftJoin('tipovehiculo as tv', 'tv.idtipoVehiculo', '=', 'v.tipoUnidad_idtable1')
+            ->leftJoinSub($latestServiceDevice, 'latest_dsd', function ($join) {
+                $join->on('latest_dsd.servicioCliente_idservicioCliente', '=', 'sc.idservicioCliente');
+            })
+            ->leftJoin('detalle_serviciodispositivo as dsd', 'dsd.iddetalle_serviciodispositivo', '=', 'latest_dsd.iddetalle_serviciodispositivo')
+            ->leftJoin('dispositivocliente as d', 'd.iddispositivoCliente', '=', 'dsd.dispositivoCliente_iddispositivoCliente')
+            ->leftJoin('moneda as m', 'm.idmoneda', '=', 'sc.moneda_idmoneda')
+            ->select([
+                'sc.idservicioCliente as service_id',
+                'v.placa',
+                'd.iddispositivoCliente',
+                DB::raw('(select n.numeroTelefonico_numeroTelefonico from detnumerosdispositivo as n where n.dispositivoCliente_iddispositivoCliente = d.iddispositivoCliente order by n.fechaAsignacion desc, n.iddetNumerosDispositivo desc limit 1) as numero'),
+                DB::raw('(select ds.simCard_idsimCard from detallesimcard as ds where ds.numeroTelefonico_numeroTelefonico = (select n.numeroTelefonico_numeroTelefonico from detnumerosdispositivo as n where n.dispositivoCliente_iddispositivoCliente = d.iddispositivoCliente order by n.fechaAsignacion desc, n.iddetNumerosDispositivo desc limit 1) and ds.estado = "0" order by ds.iddetalleSimCard desc limit 1) as simcard'),
+                DB::raw('(select o.nombre from detallesimcard as ds join simcard as s on s.idsimCard = ds.simCard_idsimCard join operador as o on o.idoperador = s.operador_idoperador where ds.numeroTelefonico_numeroTelefonico = (select n.numeroTelefonico_numeroTelefonico from detnumerosdispositivo as n where n.dispositivoCliente_iddispositivoCliente = d.iddispositivoCliente order by n.fechaAsignacion desc, n.iddetNumerosDispositivo desc limit 1) and ds.estado = "0" order by ds.iddetalleSimCard desc limit 1) as operador'),
+                'sc.monto',
+                'm.simbolo as moneda_simbolo',
+                DB::raw('COALESCE(tv.nombre, "") as tipo_vehiculo'),
+                'd.marcaDispositivo',
+                'd.modeloDispositivo',
+                'v.tracto',
+                'sc.fechaInicio as fechaInstalacion',
+                'sc.fecheVencimiento as fechaBaja',
+                'sc.estado',
+            ])
+            ->where('sc.cliente_idcliente', $clienteId)
+            ->orderBy('sc.vehiculo_placa')
+            ->orderByDesc('sc.idservicioCliente')
+            ->get()
+            ->map(function ($row) {
+                $monto = $row->monto;
+                $row->monto = ($monto !== null && $monto !== '')
+                    ? $this->normalizeCurrencySymbol($row->moneda_simbolo ?? null) . ' ' . number_format((float) $monto, 2, '.', '')
+                    : '-';
+
+                return (array) $row;
+            });
+
+        if ($serviceVehicles->isNotEmpty()) {
+            $groups[] = [
+                'key' => 'vehiculos_por_servicio',
+                'label' => 'Vehículos por servicio',
+                'records' => $serviceVehicles->all(),
             ];
         }
 

@@ -1948,7 +1948,7 @@ class CxcLargeFleetGestionTest extends TestCase
         $this->assertSame(0.0, (float) $remainingCxc->montoActual);
     }
 
-    public function test_registering_a_new_cxc_document_updates_selected_services_and_records_history(): void
+    public function test_registering_an_invoice_keeps_service_documents_empty_until_cxc_is_cancelled(): void
     {
         $clientId = 'CLI-DOCUMENT-UPDATE';
         DB::table('cliente')->insert([
@@ -1978,10 +1978,14 @@ class CxcLargeFleetGestionTest extends TestCase
         (new CxcService())->registrarFactura(
             $fleet['cxcId'],
             '',
-            'F00270162',
+            '',
             [$firstServiceId, $secondServiceId],
             'tester'
         );
+        $this->assertNull(DB::table('cuentasporcobrar')
+            ->where('idcuentasPorCobrar', $fleet['cxcId'])
+            ->value('docReferencia'));
+
         (new CxcService())->registrarFactura(
             $fleet['cxcId'],
             '',
@@ -1991,7 +1995,7 @@ class CxcLargeFleetGestionTest extends TestCase
         );
 
         $this->assertSame(
-            ['F00270162', 'F00270162'],
+            [null, null],
             DB::table('serviciocliente')
                 ->whereIn('idservicioCliente', [$firstServiceId, $secondServiceId])
                 ->orderBy('idservicioCliente')
@@ -2002,18 +2006,6 @@ class CxcLargeFleetGestionTest extends TestCase
             'F00-72015',
             DB::table('serviciocliente')->where('idservicioCliente', $unrelatedServiceId)->value('docReferencia')
         );
-        foreach ([$firstServiceId, $secondServiceId] as $index => $serviceId) {
-            $deviceId = 'DOC-DEVICE-' . $index;
-            $phoneNumber = 'DOC-PHONE-' . $index;
-            DB::table('detalle_serviciodispositivo')->insert([
-                'servicioCliente_idservicioCliente' => $serviceId,
-                'dispositivoCliente_iddispositivoCliente' => $deviceId,
-            ]);
-            DB::table('detnumerosdispositivo')->insert([
-                'dispositivoCliente_iddispositivoCliente' => $deviceId,
-                'numeroTelefonico_numeroTelefonico' => $phoneNumber,
-            ]);
-        }
 
         (new CxcService())->registrarFactura(
             $fleet['cxcId'],
@@ -2025,15 +2017,25 @@ class CxcLargeFleetGestionTest extends TestCase
 
         $historyRows = DB::table('historial_servicio')
             ->whereIn('servicioCliente_idservicioCliente', [$firstServiceId, $secondServiceId])
-            ->where('doc_referencia', 'F00270163')
+            ->where('motivo', 'Actualización de documento')
             ->orderBy('servicioCliente_idservicioCliente')
             ->get();
         $this->assertCount(2, $historyRows);
         $this->assertSame('tester', $historyRows->first()->serv_usuario);
-        $this->assertSame('F00270163', $historyRows->first()->doc_referencia);
-        $this->assertSame('DOC-DEVICE-0', $historyRows->first()->dispositivo);
-        $this->assertSame('DOC-PHONE-0', $historyRows->first()->numerotelefono);
-        $this->assertStringContainsString('F00270162 a F00270163', $historyRows->first()->descripcion);
+        $this->assertNull($historyRows->first()->doc_referencia);
+        $this->assertStringContainsString('F00-72015 a (sin documento)', $historyRows->first()->descripcion);
+        $this->assertSame(
+            [null, null],
+            DB::table('serviciocliente')
+                ->whereIn('idservicioCliente', [$firstServiceId, $secondServiceId])
+                ->orderBy('idservicioCliente')
+                ->pluck('docReferencia')
+                ->all()
+        );
+        $this->assertSame(2, DB::table('historial_servicio')
+            ->whereIn('servicioCliente_idservicioCliente', [$firstServiceId, $secondServiceId])
+            ->where('motivo', 'Actualización de documento')
+            ->count());
     }
 
     public function test_group_payment_registers_zero_value_cxc_and_cancels_positive_balance(): void
@@ -2093,9 +2095,10 @@ class CxcLargeFleetGestionTest extends TestCase
             'modo_pago' => 'total',
             'montoPago' => 460,
             'fechaPago' => '2026-10-22',
-            'docReferencia' => 'F001-ZERO-460',
+            'docReferencia' => '',
             'descripcion' => 'Pago grupo con servicio sin costo',
             'servicio_ids' => [$zeroServiceId, $paidServiceId],
+            'usuario_usuario' => 'tester',
             'renewal_cxc_id' => $paidCxcId,
             'renewal_cxc_ids' => $isolated['cxc_ids'],
         ]);
@@ -2112,8 +2115,91 @@ class CxcLargeFleetGestionTest extends TestCase
             ->value('monto'));
         $paidCxc = DB::table('cuentasporcobrar')->where('idcuentasPorCobrar', $paidCxcId)->first();
         $this->assertSame('3', (string) $paidCxc->estado);
+        $this->assertSame(
+            'F001-ZERO-460',
+            DB::table('serviciocliente')->where('idservicioCliente', $zeroServiceId)->value('docReferencia')
+        );
+        $this->assertSame(
+            'F001-ZERO-460',
+            DB::table('historial_servicio')
+                ->where('servicioCliente_idservicioCliente', $zeroServiceId)
+                ->where('motivo', 'Actualización de documento')
+                ->value('doc_referencia')
+        );
+        $this->assertSame(
+            null,
+            DB::table('serviciocliente')->where('idservicioCliente', $paidServiceId)->value('docReferencia')
+        );
         $this->assertSame(460.0, (float) DB::table('bancos')->where('tipoMov', 'I')->sum('monto'));
         $this->assertSame(0.0, (float) $payment['remaining_debt']);
+    }
+
+    public function test_zero_value_quotation_payment_creates_zero_bank_movement_and_detail(): void
+    {
+        $clientId = 'CLI-ZERO-VALUE-QUOTE';
+        DB::table('cliente')->insert([
+            'idcliente' => $clientId,
+            'detraccion' => '0',
+            'flag_integrador' => 0,
+            'razonSocial' => 'Cliente con cotización demo',
+        ]);
+        Schema::create('cotizacion', function (Blueprint $table): void {
+            $table->string('nroCotizacion')->primary();
+            $table->string('estado');
+            $table->decimal('total', 20, 2);
+        });
+        DB::table('cotizacion')->insert([
+            'nroCotizacion' => 'CT-ZERO-DEMO',
+            'estado' => '1',
+            'total' => 0,
+        ]);
+        $cxcId = DB::table('cuentasporcobrar')->insertGetId([
+            'cliente_idcliente' => $clientId,
+            'tipoCobro_idtipoCobros' => 1,
+            'moneda_idmoneda' => 1,
+            'docReferencia' => 'F00-841697',
+            'descripcion' => 'COTIZACION:CT-ZERO-DEMO',
+            'montoOriginal' => 0,
+            'montoActual' => 0,
+            'estado' => 'NUEVO',
+        ]);
+
+        (new CxcService())->procesarPagoGrupo([$cxcId], [
+            'entidadBancaria_identidadBancaria' => 1,
+            'formaPago_idformaPago' => 1,
+            'tipoCobro_idtipoCobros' => 1,
+            'moneda_idmoneda' => 1,
+            'payment_currency_mode' => 'same',
+            'modo_pago' => 'total',
+            'montoPago' => 0,
+            'fechaPago' => '2026-12-04',
+            'docReferencia' => 'F00-841697',
+            'descripcion' => 'Demo no se cobra',
+            'origen_pago' => 'cotizacion',
+            'renewal_cxc_id' => $cxcId,
+        ]);
+
+        $paymentDetail = DB::table('detallecxc')
+            ->where('cuentasPorCobrar_idcuentasPorCobrar', $cxcId)
+            ->where('estado', '1')
+            ->first();
+        $this->assertNotNull($paymentDetail);
+        $this->assertSame('2026-12-04', substr((string) $paymentDetail->fechaPago, 0, 10));
+        $this->assertSame('3', (string) DB::table('cuentasporcobrar')
+            ->where('idcuentasPorCobrar', $cxcId)
+            ->value('estado'));
+        $this->assertSame(
+            'Registro de cotización sin importe: Demo no se cobra',
+            $paymentDetail->descripcion
+        );
+        $this->assertSame(
+            0.0,
+            (float) DB::table('bancos')->where('idbancos', $paymentDetail->bancos_idbancos)->value('monto')
+        );
+        $this->assertSame(
+            'Pago CT-ZERO-DEMO (Demo no se cobra)',
+            DB::table('bancos')->where('idbancos', $paymentDetail->bancos_idbancos)->value('informacion')
+        );
     }
 
     public function test_full_balance_credit_application_is_recorded_and_cancels_cxc_with_zero_balance(): void

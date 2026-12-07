@@ -61,13 +61,13 @@
                                         Datos del Cliente
                                     </h3>
                                     <div class="space-y-2 text-sm text-slate-800">
-                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Fecha Emisión:</strong> {{ $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-' }}</div>
-                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong> {{ data_get($cot, 'cliente_idcliente', '-') }}</div>
-                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Cliente:</strong> {{ $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-' }}</div>
-                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Correo:</strong> {{ $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo' }}</div>
-                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Teléfono:</strong> {{ $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono' }}</div>
-                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Dirección:</strong> {{ $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección' }}</div>
-                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Grupo Cliente:</strong> {{ $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Fecha Emisión:</strong> @include('vistas._copyable_value', ['value' => $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-', 'label' => 'fecha de emisión'])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong> @include('vistas._copyable_value', ['value' => data_get($cot, 'cliente_idcliente', '-'), 'label' => $clienteTipo])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Cliente:</strong> @include('vistas._copyable_value', ['value' => $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-', 'label' => 'cliente'])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Correo:</strong> @include('vistas._copyable_value', ['value' => $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo', 'label' => 'correo'])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Teléfono:</strong> @include('vistas._copyable_value', ['value' => $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono', 'label' => 'teléfono'])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Dirección:</strong> @include('vistas._copyable_value', ['value' => $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección', 'label' => 'dirección'])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Grupo Cliente:</strong> @include('vistas._copyable_value', ['value' => $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo', 'label' => 'grupo de cliente'])</div>
                                     </div>
                                 </div>
 
@@ -101,8 +101,13 @@
                         @csrf
                         @if(isset($equipamiento) && count($equipamiento) > 0)
                         @php
+                            $productAssignments = $componentAssignments['products'] ?? [];
                             $sensorAssignments = $componentAssignments['sensors'] ?? [];
                             $accessoryAssignments = $componentAssignments['accessories'] ?? [];
+                            $productSlots = collect($productAssignments)
+                                ->groupBy(fn($component) => $component['equipmentDetailId'] . '_' . $component['equipmentIndex'])
+                                ->map(fn($components) => $components->count())
+                                ->max() ?? 0;
                             $sensorSlots = collect($sensorAssignments)
                                 ->groupBy(fn($component) => $component['equipmentDetailId'] . '_' . $component['equipmentIndex'])
                                 ->map(fn($components) => $components->count())
@@ -111,20 +116,29 @@
                                 ->groupBy(fn($component) => $component['equipmentDetailId'] . '_' . $component['equipmentIndex'])
                                 ->map(fn($components) => $components->count())
                                 ->max() ?? 0;
-                            $hasComponentColumns = $sensorSlots + $accessorySlots > 0;
-                            $tableMinWidth = 1210 + (550 * ($sensorSlots + $accessorySlots));
+                            $hasComponentColumns = $productSlots + $sensorSlots + $accessorySlots > 0;
+                            $tableMinWidth = 1274 + (550 * ($productSlots + $sensorSlots + $accessorySlots));
                         @endphp
                             <div class="w-full min-w-0 max-w-full overflow-hidden rounded-3xl border border-slate-200 bg-slate-50 shadow-sm">
                             <div class="assignment-table-scroll w-full min-w-0 max-w-full overflow-x-auto overscroll-x-contain">
-                            <table class="min-w-full table-fixed text-left text-sm text-slate-600" style="width: {{ $hasComponentColumns ? $tableMinWidth . 'px' : '100%' }};">
+                            <table class="min-w-full table-fixed text-left text-sm text-slate-600" style="width: 100%; min-width: {{ $tableMinWidth }}px;">
                                     <thead class="bg-slate-200 text-xs uppercase tracking-[0.16em] text-slate-700">
                                         <tr>
+                                            <th class="whitespace-nowrap px-2 py-3 text-center" style="width: 64px;">
+                                                <input type="checkbox" data-row-completion-toggle
+                                                    class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
+                                                    aria-label="Marcar o desmarcar todas las filas">
+                                            </th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '300px' : '25%' }};">Producto</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '150px' : '12%' }};">Vehículo</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '200px' : '16%' }};">Operador</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '200px' : '16%' }};">Número telefónico</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '200px' : '16%' }};">IMEI</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '160px' : '15%' }};">Plataforma</th>
+                                        @for($productSlot = 1; $productSlot <= $productSlots; $productSlot++)
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: 270px;">PRODUCTO {{ $productSlot }}</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: 280px;">IMEI PRODUCTO {{ $productSlot }}</th>
+                                        @endfor
                                         @for($sensorSlot = 1; $sensorSlot <= $sensorSlots; $sensorSlot++)
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 270px;">SENSOR {{ $sensorSlot }}</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 280px;">IMEI SENSOR {{ $sensorSlot }}</th>
@@ -148,6 +162,9 @@
                                                     $unitKey = (string) $item->iddetalleCotizacion . ':' . $i;
                                                     $isPersistedUnit = isset($persistedUnitLookup[$unitKey]);
                                                     $equipmentKey = (string) $item->iddetalleCotizacion . '_' . $i;
+                                                    $productsForRow = collect($productAssignments)
+                                                        ->filter(fn($component) => $component['equipmentDetailId'] . '_' . $component['equipmentIndex'] === $equipmentKey)
+                                                        ->values();
                                                     $sensorsForRow = collect($sensorAssignments)
                                                         ->filter(fn($component) => $component['equipmentDetailId'] . '_' . $component['equipmentIndex'] === $equipmentKey)
                                                         ->values();
@@ -195,6 +212,13 @@
                                                         ->values();
                                                 @endphp
                                                 <tr class="border-t border-slate-300 {{ $isPersistedUnit ? 'bg-slate-100 opacity-75' : 'bg-white' }}">
+                                                    <td class="px-2 py-4 text-center">
+                                                        <input type="checkbox" data-row-completion-item name="row_completion[{{ $vista->idvista }}][]" value="{{ $unitKey }}"
+                                                            class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
+                                                            aria-label="Marcar fila {{ $i + 1 }} como completada"
+                                                            @checked($isPersistedUnit || in_array($unitKey, $rowCompletionSelected ?? [], true))
+                                                            @disabled($isPersistedUnit)>
+                                                    </td>
                                                     <td class="break-words px-4 py-4 text-slate-900">{{ $item->producto }}</td>
                                                     <td class="px-4 py-3 text-slate-900">
                                                         @php
@@ -273,6 +297,34 @@
                                                             </ul>
                                                         @endif
                                                     </td>
+                                                    @for($productIndex = 0; $productIndex < $productSlots; $productIndex++)
+                                                        @php $product = $productsForRow[$productIndex] ?? null; @endphp
+                                                        @if($product)
+                                                            @php
+                                                                $componentImei = old(
+                                                                    "component_imeis.{$product['detailId']}.{$product['unitIndex']}",
+                                                                    $product['selectedImei'] ?? ''
+                                                                );
+                                                                $componentInvalid = in_array($componentImei, session('invalidImeis', [])) && trim((string) $componentImei) !== '';
+                                                            @endphp
+                                                            <td class="break-words px-4 py-4 text-slate-900">{{ $product['producto'] }}</td>
+                                                            <td class="px-4 py-3">
+                                                                <select name="component_imeis[{{ $product['detailId'] }}][{{ $product['unitIndex'] }}]"
+                                                                    data-valid-imeis='@json($product['availableImeis'])'
+                                                                    class="imei-input component-imei-input tom-select tom-select--compact form-control w-full rounded-lg border {{ $componentInvalid ? 'border-danger text-danger' : 'border-slate-300' }} px-3 py-2 text-sm text-slate-900 transition duration-200 ease-in-out focus:border-primary focus:ring-1 focus:ring-primary"
+                                                                    style="min-width: 240px; width: 100%;" @if($isPersistedUnit || (($partialMode ?? false) && trim((string) $componentImei) !== '')) disabled @endif>
+                                                                    <option value="">Selecciona IMEI</option>
+                                                                    @foreach($product['availableImeis'] as $availableImei)
+                                                                        <option value="{{ $availableImei }}" {{ $componentImei === $availableImei ? 'selected' : '' }}>{{ $availableImei }}</option>
+                                                                    @endforeach
+                                                                </select>
+                                                                <div class="imei-error text-danger text-xs mt-1 hidden">El IMEI no existe o no corresponde a este producto.</div>
+                                                            </td>
+                                                        @else
+                                                            <td class="px-4 py-4 text-slate-500">Sin productos</td>
+                                                            <td class="px-4 py-3 text-slate-400">—</td>
+                                                        @endif
+                                                    @endfor
                                                     @for($sensorIndex = 0; $sensorIndex < $sensorSlots; $sensorIndex++)
                                                         @php $sensor = $sensorsForRow[$sensorIndex] ?? null; @endphp
                                                         @if($sensor)

@@ -23,7 +23,7 @@
         <div class="col-span-12">
             <!-- HEADER CON TÍTULO Y BOTÓN NUEVO -->
             <div class="flex flex-col gap-y-3 md:h-10 md:flex-row md:items-center">
-                <div class="text-base font-medium ticket-board__title pl-5 group-[.mode--light]:text-white">
+                <div class="text-3xl font-bold ticket-board__title pl-5 group-[.mode--light]:text-white">
                     {{ $title ?? 'Listado' }}
                 </div>
                 @php
@@ -59,7 +59,7 @@
                 @endphp
                 <div class="flex flex-col gap-x-3 gap-y-2 sm:flex-row md:ml-auto ticket-board__new">
                     @if(!empty($createRoute) && $canCreate)
-                        <a href="{{ $createRoute }}" class="transition duration-200 border shadow-sm inline-flex items-center justify-center py-2 px-3 rounded-md font-medium cursor-pointer focus:ring-4 focus:ring-primary focus:ring-opacity-20 focus-visible:outline-none dark:focus:ring-slate-700 dark:focus:ring-opacity-50 [&:hover:not(:disabled)]:bg-opacity-90 [&:hover:not(:disabled)]:border-opacity-90 [&:not(button)]:text-center disabled:opacity-70 disabled:cursor-not-allowed dark:border-danger/70 dark:text-danger" style="background-color:#c71010;color:#ffffff;">
+                        <a href="{{ $createRoute }}" data-ticket-create-link class="transition duration-200 border shadow-sm inline-flex items-center justify-center py-2 px-3 rounded-md font-medium cursor-pointer focus:ring-4 focus:ring-primary focus:ring-opacity-20 focus-visible:outline-none dark:focus:ring-slate-700 dark:focus:ring-opacity-50 [&:hover:not(:disabled)]:bg-opacity-90 [&:hover:not(:disabled)]:border-opacity-90 [&:not(button)]:text-center disabled:opacity-70 disabled:cursor-not-allowed dark:border-danger/70 dark:text-danger" style="background-color:#c71010;color:#ffffff;">
                             <i data-tw-merge="" data-lucide="plus" class="mr-2 h-4 w-4 stroke-[1.3]"></i>
                             Nuevo {{ $singularTitle ?? 'Registro' }}
                         </a>
@@ -116,23 +116,45 @@
                 @endphp
                 <div id="list-table-wrapper" class="flex w-full flex-col gap-8">
                     <!-- ESTADÍSTICAS -->
-                        <div class="box box--stacked ticket-stats-white  flex flex-col p-3">
-                            <div class="grid grid-cols-4 gap-5">
+                        <div class="ticket-stats-white w-full">
+                            <div class="ticket-stats-grid">
                                 @foreach($stats ?? [] as $stat)
-                                    <div class="box col-span-4 rounded-none border border-dashed border-slate-300/80 bg-white p-5 shadow-none md:col-span-2 xl:col-span-1">
-                                        <div class="text-base text-slate-500">{{ $stat['label'] }}</div>
-                                            <div class="mt-1.5 text-2xl font-medium stat-value">{{ $stat['value'] }}</div>
+                                    @php
+                                        $statLabel = (string) ($stat['label'] ?? '');
+                                        $normalizedStatLabel = mb_strtolower($statLabel);
+                                        $statTone = str_contains($normalizedStatLabel, 'pend')
+                                            ? 'pending'
+                                            : (str_contains($normalizedStatLabel, 'proceso') ? 'progress' : 'found');
+                                        $statIcon = match ($statTone) {
+                                            'pending' => 'clipboard-check',
+                                            'progress' => 'refresh-cw',
+                                            default => 'layers',
+                                        };
+                                    @endphp
+                                    <div class="ticket-stat-card">
+                                        <span class="ticket-stat-icon ticket-stat-icon--{{ $statTone }}">
+                                            <i data-lucide="{{ $statIcon }}" aria-hidden="true"></i>
+                                        </span>
+                                        <div class="min-w-0">
+                                            <div class="ticket-stat-label">{{ $statLabel }}</div>
+                                            <div class="ticket-stat-value">{{ $stat['value'] ?? 0 }}</div>
+                                        </div>
                                     </div>
                                 @endforeach
-                                <div class="box col-span-4 rounded-none border border-dashed border-slate-300/80 bg-white p-5 shadow-none md:col-span-2 xl:col-span-1">
-                                    <div class="text-base text-slate-500">{{ $resultsLabel }} encontrados</div>
-                                    <div class="mt-1.5 text-2xl font-medium stat-value" data-list-result-stat>{{ number_format($resultCount, 0, ',', '.') }}</div>
+                                <div class="ticket-stat-card">
+                                    <span class="ticket-stat-icon ticket-stat-icon--found">
+                                        <i data-lucide="layers" aria-hidden="true"></i>
+                                    </span>
+                                    <div class="min-w-0">
+                                        <div class="ticket-stat-label">{{ $resultsLabel }} encontrados</div>
+                                        <div class="ticket-stat-value" data-list-result-stat>{{ number_format($resultCount, 0, ',', '.') }}</div>
+                                    </div>
                                 </div>
                             </div>
                         </div>
 
                     <!-- TABLA -->
-                    <div class="box box--stacked ticket-table-white flex w-full flex-col">
+                    <div class="ticket-filters-panel w-full">
                     @php
                         $filters = $filters ?? [];
                         $showGroupClientsColumn = $showGroupClientsColumn ?? false;
@@ -144,11 +166,15 @@
                             ->count();
                     @endphp
                     <div class="p-3">
+                        <div class="mb-3 text-xs font-bold uppercase tracking-wide text-slate-500">Buscar y filtrar</div>
                         <form id="list-filter-form" method="GET" action="{{ url()->current() }}" class="ticket-filters-bar">
                             <div class="ticket-filters-track ">
                                 <div class="ticket-filter-item ticket-filter-item--wide">
                                     <label class="ticket-filter-label">Buscar</label>
-                                    <input type="text" name="q" autocomplete="off" value="{{ request('q') }}" placeholder="Buscar Gestiones" title="Buscar Gestiones" class="ticket-filter-control">
+                                    <div class="ticket-filter-search relative">
+                                        <i data-lucide="search" class="absolute inset-y-0 left-0 z-10 my-auto ml-3 h-4 w-4 stroke-[1.3]" aria-hidden="true"></i>
+                                        <input type="text" name="q" autocomplete="off" value="{{ request('q') }}" placeholder="Buscar Gestiones" title="Buscar Gestiones" class="ticket-filter-control pl-9">
+                                    </div>
                                 </div>
 
                                 @foreach($filters as $filter)
@@ -166,16 +192,19 @@
                                     <div class="ticket-filter-item {{ $isTomFilter ? 'ticket-filter-item--tom' : '' }} {{ $filterName === 'etapa' ? 'ticket-filter-item--etapa' : '' }}">
                                         <label class="ticket-filter-label">{{ $filterLabel }}</label>
                                         @if($filterType === 'date')
-                                            <input
-                                                type="text"
-                                                name="{{ $filterName }}"
-                                                value="{{ $filterValue }}"
-                                                placeholder="Selecciona la Fecha"
-                                                autocomplete="off"
-                                                class="ticket-filter-control datepicker"
-                                                data-no-default="true"
-                                                data-auto-apply="true"
-                                            >
+                                            <div class="ticket-filter-date relative">
+                                                <i data-lucide="calendar" class="absolute inset-y-0 left-0 z-10 my-auto ml-3 h-4 w-4 stroke-[1.3]" aria-hidden="true"></i>
+                                                <input
+                                                    type="text"
+                                                    name="{{ $filterName }}"
+                                                    value="{{ $filterValue }}"
+                                                    placeholder="Selecciona la Fecha"
+                                                    autocomplete="off"
+                                                    class="ticket-filter-control datepicker pl-9"
+                                                    data-no-default="true"
+                                                    data-auto-apply="true"
+                                                >
+                                            </div>
                                         @elseif($filterType === 'select' || !empty($filterOptions))
                                             @php
                                                 $selectClasses = 'ticket-filter-control ticket-filter-control--select';
@@ -187,7 +216,7 @@
                                                 name="{{ $filterName }}"
                                                 class="{{ $selectClasses }}"
                                                 data-placeholder="{{ $filterPlaceholder }}"
-                                                @if($filterName === 'emisor') data-max-options="{{ count($filterOptions) }}" @endif
+                                                @if($filterName === 'emisor') data-max-options="{{ count($filterOptions) + 1 }}" @endif
                                             >
                                                 <option value="">{{ $filterPlaceholder }}</option>
                                                 @foreach($filterOptions as $option)
@@ -222,6 +251,8 @@
                         </form>
                     </div>
 
+                    </div>
+                    <div class="ticket-table-white flex w-full flex-col">
                     <div class="overflow-auto xl:overflow-visible">
                         @php
                             $ticketColumnWidths = [
@@ -237,7 +268,7 @@
                                 'estado' => '7%',
                             ];
                         @endphp
-                        <table data-tw-merge="" class="w-full table-fixed text-left border-b border-slate-200/60" style="width: 100%; min-width: 1350px; table-layout: fixed;">
+                        <table data-tw-merge="" class="w-full table-fixed text-left" style="width: 100%; min-width: 1350px; table-layout: fixed;">
                             <colgroup>
                                 @foreach($columns as $column)
                                     <col style="width: {{ $ticketColumnWidths[$column['key'] ?? ''] ?? '10%' }};">
@@ -259,28 +290,28 @@
                                             }
                                         @endphp
                                         @if(($column['key'] ?? '') === 'estado')
-                                            <td data-tw-merge="" class="px-1 text-center align-middle border-b dark:border-darkmode-300 border-t border-slate-200/60 bg-slate-200 py-4 font-medium text-slate-700 @if(!empty($column['wrap'] ?? false)) w-[38%] @endif" style="@if(($column['key'] ?? '') === 'etapa_pendiente') background-color: #fdba74 !important; @elseif(($column['key'] ?? '') === 'etapa_realizada') background-color: #93c5fd !important; @endif">
+                                            <td data-tw-merge="" class="px-0.5 text-center align-middle border-b dark:border-darkmode-300 border-t border-slate-200/60 bg-slate-200 py-2 font-medium text-slate-700 @if(in_array(($column['key'] ?? ''), ['etapa_pendiente', 'etapa_realizada'], true)) ticket-stage-header @endif @if(!empty($column['wrap'] ?? false)) w-[38%] @endif" style="@if(($column['key'] ?? '') === 'etapa_pendiente') background-color: #b91c1c !important; color: #ffffff !important; @elseif(($column['key'] ?? '') === 'etapa_realizada') background-color: #b91c1c !important; color: #ffffff !important; @endif">
                                                 <div class="th-sort th-sort--center" role="button" tabindex="0" data-sort-index="{{ $sortColumnIndex }}" aria-label="Ordenar {{ $column['label'] }}">
                                                     <span class="th-sort__label">{{ $column['label'] }}</span>
                                                     <span class="th-sort__icon" aria-hidden="true"></span>
                                                 </div>
                                             </td>
                                         @else
-                                            <td data-tw-merge="" class="px-1 border-b dark:border-darkmode-300 border-t border-slate-200/60 bg-slate-200 py-4 font-medium text-slate-700 @if(!empty($column['wrap'] ?? false)) w-[38%] @endif" style="@if(($column['key'] ?? '') === 'etapa_pendiente') background-color: #fdba74 !important; @elseif(($column['key'] ?? '') === 'etapa_realizada') background-color: #93c5fd !important; @endif">
-                                                <div class="th-sort" role="button" tabindex="0" data-sort-index="{{ $sortColumnIndex }}" aria-label="Ordenar {{ $column['label'] }}">
+                                            <td data-tw-merge="" class="px-0.5 border-b dark:border-darkmode-300 border-t border-slate-200/60 bg-slate-200 py-2 font-medium text-slate-700 @if(in_array(($column['key'] ?? ''), ['etapa_pendiente', 'etapa_realizada'], true)) ticket-stage-header @endif @if(!empty($column['wrap'] ?? false)) w-[38%] @endif" style="@if(($column['key'] ?? '') === 'etapa_pendiente') background-color: #b91c1c !important; color: #ffffff !important; @elseif(($column['key'] ?? '') === 'etapa_realizada') background-color: #b91c1c !important; color: #ffffff !important; @endif">
+                                                <div class="{{ ($column['key'] ?? '') === 'tipo_operacion' ? 'th-sort th-sort--center' : 'th-sort' }}" role="button" tabindex="0" data-sort-index="{{ $sortColumnIndex }}" aria-label="Ordenar {{ $column['label'] }}">
                                                     <span class="th-sort__label">{{ $column['label'] }}</span>
                                                     <span class="th-sort__icon" aria-hidden="true"></span>
                                                 </div>
                                             </td>
                                         @endif
                                         @if(($showActionsColumn ?? true) && ($actionsColumnAfterFirst ?? false) && $loop->first)
-                                            <td data-tw-merge="" class="px-1 text-center align-middle border-b dark:border-darkmode-300 border-t border-slate-200/60 bg-slate-200 py-4 font-medium text-slate-700">
+                                            <td data-tw-merge="" class="px-0.5 text-center align-middle border-b dark:border-darkmode-300 border-t border-slate-200/60 bg-slate-200 py-2 font-bold text-slate-700">
                                                 Acción
                                             </td>
                                         @endif
                                     @endforeach                         
                                     @if(($showActionsColumn ?? true) && !($actionsColumnAfterFirst ?? false))
-                                        <td data-tw-merge="" class="px-1 text-center align-middle border-b dark:border-darkmode-300 border-t border-slate-200/60 bg-slate-200 py-4 font-medium text-slate-700">
+                                        <td data-tw-merge="" class="px-0.5 text-center align-middle border-b dark:border-darkmode-300 border-t border-slate-200/60 bg-slate-200 py-2 font-bold text-slate-700">
                                             Acción
                                         </td>
                                     @endif
@@ -290,7 +321,15 @@
                                 @forelse($items as $row)
                                     <tr data-tw-merge="" class="[&_td]:last:border-b-0">
                                         @foreach($columns as $columnIndex => $column)
-                                            <td data-tw-merge="" title="{{ data_get($row, $column['key']) ?? '-' }}" class="px-1 border-b dark:border-darkmode-300 border-dashed py-4 dark:bg-darkmode-600 @if(($column['key'] ?? '') === 'estado') text-center align-middle @endif" style="max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; @if(($column['key'] ?? '') === 'etapa_pendiente') background-color: #fed7aa !important; @elseif(($column['key'] ?? '') === 'etapa_realizada') background-color: #bfdbfe !important; @endif">
+                                            @php
+                                                $operationCode = mb_strtoupper(trim((string) (data_get($row, 'tipo_operacion') ?? '')));
+                                                $operationCellStyles = match ($operationCode) {
+                                                    'NP' => 'background-color: #ede9fe !important; color: #6d28d9;',
+                                                    'CT' => 'background-color: #dbeafe !important; color: #1d4ed8;',
+                                                    default => '',
+                                                };
+                                            @endphp
+                                            <td data-tw-merge="" title="{{ data_get($row, $column['key']) ?? '-' }}" class="px-0.5 border-b dark:border-darkmode-300 border-dashed py-2 dark:bg-darkmode-600 @if(in_array(($column['key'] ?? ''), ['estado', 'tipo_operacion'], true)) text-center align-middle @endif" style="max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; @if(($column['key'] ?? '') === 'etapa_pendiente') background-color: #fed7aa !important; @elseif(($column['key'] ?? '') === 'etapa_realizada') background-color: #bfdbfe !important; @elseif(($column['key'] ?? '') === 'tipo_operacion') {{ $operationCellStyles }} @endif">
                                                 @switch($column['type'] ?? 'text')
                                                     @case('text')
                                                         @if(($column['key'] ?? '') === 'etapa_realizada')
@@ -306,8 +345,15 @@
                                                             <span class="block w-full truncate whitespace-nowrap font-bold">
                                                                 {{ data_get($row, $column['key']) ?? '-' }}
                                                             </span>
+                                                        @elseif(($column['key'] ?? '') === 'tipo_operacion')
+                                                            @php
+                                                                $operationCode = mb_strtoupper(trim((string) (data_get($row, $column['key']) ?? '')));
+                                                            @endphp
+                                                            <span class="block w-full text-base font-bold leading-none">
+                                                                {{ $operationCode !== '' ? $operationCode : '-' }}
+                                                            </span>
                                                         @else
-                                                            <span class="block w-full truncate whitespace-nowrap {{ ($column['key'] ?? '') === 'etapa_pendiente' ? 'font-bold' : 'font-medium' }}">
+                                                            <span class="block w-full truncate whitespace-nowrap {{ ($column['key'] ?? '') === 'etapa_pendiente' ? 'font-bold' : 'font-medium' }} {{ in_array(($column['key'] ?? ''), ['idticket', 'doc_referencia'], true) ? 'text-center' : '' }}">
                                                                 @if($column['key'] === 'idticket' && data_get($row, $column['key']))
                                                                     # {{ data_get($row, $column['key']) }}
                                                                 @else
@@ -533,8 +579,10 @@
                             const option = vista.disponible
                                 ? document.createElement('a')
                                 : document.createElement('button');
+                            const looksLocked = Number(vista.orden) === 4 && !result.vista3Iniciada;
                             option.className = 'block w-full px-3 py-1.5 text-left text-sm text-slate-800 hover:bg-slate-100' +
-                                (vista.disponible ? '' : ' cursor-not-allowed opacity-50');
+                                (vista.disponible ? '' : ' cursor-not-allowed opacity-50') +
+                                (looksLocked ? ' cursor-not-allowed opacity-50' : '');
                             option.setAttribute('role', 'menuitem');
                             option.textContent = `${vista.orden}. ${vista.nombre}`;
 
@@ -703,10 +751,16 @@
                                 }
 
                                 const status = document.createElement('span');
-                                status.className = vista.resuelta
-                                    ? 'ticket-flow-dialog__status ticket-flow-dialog__status--resolved'
-                                    : 'ticket-flow-dialog__status';
-                                status.textContent = vista.estado || (vista.resuelta ? 'Resuelto' : 'No resuelto');
+                                status.className = 'ticket-flow-dialog__status';
+                                if (vista.resuelta) {
+                                    status.classList.add('ticket-flow-dialog__status--resolved');
+                                } else if (vista.pendiente) {
+                                    status.classList.add('ticket-flow-dialog__status--pending');
+                                    if (Number(vista.faltan) > 0) {
+                                        status.title = `Faltan: ${Number(vista.faltan)}`;
+                                    }
+                                }
+                                status.textContent = vista.estado || (vista.resuelta ? 'Realizado' : 'No resuelto');
 
                                 item.append(name, status, user);
                                 dialogList.appendChild(item);
@@ -737,11 +791,105 @@
     </script>
 
     <style>
-        .ticket-stats-white,
+        .ticket-stats-white {
+            background: transparent !important;
+            border: 0 !important;
+            border-radius: 0 !important;
+            box-shadow: none !important;
+        }
+
+        .ticket-stats-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 1rem;
+        }
+
+        @media (max-width: 1023px) {
+            .ticket-stats-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+        }
+
+        @media (max-width: 640px) {
+            .ticket-stats-grid {
+                grid-template-columns: minmax(0, 1fr);
+            }
+        }
+
+        .ticket-stat-card {
+            display: flex;
+            min-width: 0;
+            min-height: 5.75rem;
+            align-items: center;
+            gap: 1rem;
+            border: 1px solid #e2e8f0;
+            border-radius: 1rem;
+            background: #ffffff;
+            padding: 1rem 1.25rem;
+            box-shadow: 0 5px 16px rgba(15, 23, 42, .08);
+        }
+
+        .ticket-stat-icon {
+            display: inline-flex;
+            width: 3.5rem;
+            height: 3.5rem;
+            flex: 0 0 auto;
+            align-items: center;
+            justify-content: center;
+            border-radius: .9rem;
+        }
+
+        .ticket-stat-icon svg {
+            width: 2.2rem;
+            height: 2.2rem;
+            stroke-width: 2;
+        }
+
+        .ticket-stat-icon--pending {
+            background: #fff1f2;
+            color: #be123c;
+        }
+
+        .ticket-stat-icon--progress {
+            background: #fff7ed;
+            color: #ea580c;
+        }
+
+        .ticket-stat-icon--found {
+            background: #f5f3ff;
+            color: #7c3aed;
+        }
+
+        .ticket-stat-label {
+            color: #475569;
+            font-size: 1.0rem;
+            line-height: 1.25;
+        }
+
+        .ticket-stat-value {
+            margin-top: .2rem;
+            color: #1e293b;
+            font-size: 2.0rem;
+            font-weight: 700;
+            line-height: 1;
+        }
+
+        .ticket-filters-panel {
+            background: #ffffff;
+            border-radius: 1rem;
+            box-shadow: 0 8px 20px rgba(15, 23, 42, .12);
+        }
+
         .ticket-table-white {
             background: #ffffff !important;
-            box-shadow: none !important;
-            border-radius: .6rem !important;
+            box-shadow: 0 8px 20px rgba(15, 23, 42, .12) !important;
+            border: 0 !important;
+            border-radius: 1rem !important;
+        }
+
+        .ticket-table-white table {
+            border-collapse: separate;
+            border-spacing: 0;
         }
 
         .ticket-table-white tbody tr:nth-child(odd) > td {
@@ -856,20 +1004,11 @@
             color: #15803d;
         }
 
-        .ticket-stats-white {
-            border: 1px solid #d9e2ec !important;
-            padding: 1rem;
+        .ticket-flow-dialog__status--pending {
+            background: #ffedd5;
+            color: #c2410c;
         }
 
-        .ticket-stats-white .box {
-            padding: 1.25rem;
-        }
-
-        .ticket-stats-white .box .stat-value {
-            font-size: 2.25rem; /* más grande */
-            line-height: 1;
-        }
-        
         .erp-btn-primary svg {
             width: 14px;
             height: 14px;
@@ -878,10 +1017,6 @@
             fill: none;
             stroke-linecap: round;
             stroke-linejoin: round;
-        }
-
-        .ticket-table-white {
-            border: 1px solid #d9e2ec !important;
         }
 
         .ticket-filters-bar {
@@ -944,6 +1079,11 @@
             font-size: 0.86rem;
             background: #fff;
             color: #0f172a;
+        }
+
+        .ticket-filter-date .ticket-filter-control,
+        .ticket-filter-search .ticket-filter-control {
+            padding-left: 2.25rem;
         }
 
         .ticket-filter-control--select {
@@ -1139,11 +1279,9 @@
             margin-top: 0.8rem;
         }
 
-        /* Aumentar tamaño de fuente del título y ajustar alineado con la tabla */
+        /* Mantener la alineación del título con la tabla */
         .ticket-board__title {
-            font-size: 1.25rem;
             padding-left: 0.25rem;
-            font-weight: 600;
         }
 
         /* Tipografía compacta para mostrar las nuevas columnas */
@@ -1152,12 +1290,28 @@
             font-size: 0.82rem;
         }
 
+        .ticket-table-white thead td {
+            font-size: 1.0rem;
+            text-align: center;
+        }
+
+        .ticket-table-white thead tr:first-child > td:first-child {
+            border-top-left-radius: 1rem;
+        }
+
+        .ticket-table-white thead tr:first-child > td:last-child {
+            border-top-right-radius: 1rem;
+        }
+
         .th-sort {
-            display: inline-flex;
+            display: flex;
             align-items: center;
+            justify-content: center;
+            width: 100%;
             gap: 8px;
             cursor: pointer;
             user-select: none;
+            font-weight: 700;
         }
 
         .th-sort--center {
@@ -1191,6 +1345,38 @@
         .th-sort__icon::after {
             bottom: 0;
             border-top: 6px solid #94a3b8;
+        }
+
+        .ticket-table-white thead tr > td:not(.ticket-stage-header) {
+            background-color: #b91c1c !important;
+            color: #ffffff !important;
+        }
+
+        .ticket-table-white thead tr > td:not(.ticket-stage-header) .th-sort,
+        .ticket-table-white thead tr > td:not(.ticket-stage-header) .th-sort__label {
+            color: #ffffff !important;
+        }
+
+        .ticket-table-white thead tr > td:not(.ticket-stage-header) .th-sort__icon::before {
+            border-bottom-color: #ffffff !important;
+        }
+
+        .ticket-table-white thead tr > td:not(.ticket-stage-header) .th-sort__icon::after {
+            border-top-color: #ffffff !important;
+        }
+
+        .ticket-table-white thead .ticket-stage-header,
+        .ticket-table-white thead .ticket-stage-header .th-sort,
+        .ticket-table-white thead .ticket-stage-header .th-sort__label {
+            color: #ffffff !important;
+        }
+
+        .ticket-table-white thead .ticket-stage-header .th-sort__icon::before {
+            border-bottom-color: #ffffff !important;
+        }
+
+        .ticket-table-white thead .ticket-stage-header .th-sort__icon::after {
+            border-top-color: #ffffff !important;
         }
 
         /* Estilos para alertas de sesión en el layout de tickets */
@@ -1261,6 +1447,7 @@
         /* Ampliar los paneles principales en pantallas grandes */
         @media (min-width: 1200px) {
             .ticket-stats-white,
+            .ticket-filters-panel,
             .ticket-table-white,
             .session-alerts-container {
                 width: calc(100% + 20rem) ;
@@ -1683,6 +1870,10 @@
                     syncTomSelectControlWidth(instance);
 
                     if (instance && typeof instance.on === 'function') {
+                        instance.on('change', () => {
+                            clearTimeout(debounceTimer);
+                            debounceTimer = setTimeout(() => fetchList(buildUrl()), 150);
+                        });
                         instance.on('dropdown_open', () => {
                             syncTomSelectControlWidth(instance);
                             if (instance.settings.dropdownParent === 'body') {
@@ -2103,6 +2294,21 @@
                 }
             };
 
+            const syncListNavigationState = (requestedUrl) => {
+                const listUrl = new URL(requestedUrl, window.location.origin);
+                if (listUrl.origin !== window.location.origin) {
+                    return;
+                }
+
+                window.history.replaceState(window.history.state, '', `${listUrl.pathname}${listUrl.search}${listUrl.hash}`);
+                const createLink = document.querySelector('[data-ticket-create-link]');
+                if (createLink) {
+                    const createUrl = new URL(createLink.href, window.location.origin);
+                    createUrl.search = listUrl.search;
+                    createLink.href = createUrl.toString();
+                }
+            };
+
             const fetchList = async (url) => {
                 clearTimeout(debounceTimer);
                 setListControlsLoading(true);
@@ -2132,6 +2338,7 @@
                         return;
                     }
 
+                    syncListNavigationState(url);
                     await replaceWrapper(html, url);
 
                 } catch (error) {
@@ -2167,6 +2374,13 @@
                 debounceTimer = setTimeout(() => {
                     fetchList(buildUrl());
                 }, 350);
+            };
+
+            const handleFilterChange = () => {
+                clearTimeout(debounceTimer);
+                debounceTimer = setTimeout(() => {
+                    fetchList(buildUrl());
+                }, 150);
             };
 
             const handleClear = (event) => {
@@ -2229,6 +2443,19 @@
                     searchInput.removeEventListener('input', handleSearchInput);
                     searchInput.addEventListener('input', handleSearchInput);
                 }
+
+                form.querySelectorAll('select:not(.tom-select), input[type="text"]:not([name="q"]):not(.datepicker)').forEach((filter) => {
+                    filter.removeEventListener('change', handleFilterChange);
+                    filter.addEventListener('change', handleFilterChange);
+                });
+
+                form.querySelectorAll('input.datepicker').forEach((dateInput) => {
+                    dateInput.removeEventListener('change', handleFilterChange);
+                    dateInput.addEventListener('change', handleFilterChange);
+                    if (dateInput.__litepicker && typeof dateInput.__litepicker.on === 'function') {
+                        dateInput.__litepicker.on('selected', handleFilterChange);
+                    }
+                });
 
                 const clearBtn = form.querySelector('[data-list-clear]');
                 if (clearBtn) {

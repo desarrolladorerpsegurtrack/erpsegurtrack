@@ -1,6 +1,14 @@
 <tr class="[&_td]:last:border-b-0">
     @foreach($columns as $columnIndex => $column)
-        <td title="{{ data_get($row, $column['key']) ?? '-' }}" class="px-1 border-b dark:border-darkmode-300 border-dashed py-4 @if(($column['key'] ?? '') === 'estado') text-center align-middle @endif" style="max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; @if(($column['key'] ?? '') === 'etapa_pendiente') background-color: #fed7aa !important; @elseif(($column['key'] ?? '') === 'etapa_realizada') background-color: #bfdbfe !important; @endif">
+        @php
+            $operationCode = mb_strtoupper(trim((string) (data_get($row, 'tipo_operacion') ?? '')));
+            $operationCellStyles = match ($operationCode) {
+                'NP' => 'background-color: #ede9fe !important; color: #6d28d9;',
+                'CT' => 'background-color: #dbeafe !important; color: #1d4ed8;',
+                default => '',
+            };
+        @endphp
+        <td title="{{ data_get($row, $column['key']) ?? '-' }}" class="px-1 border-b dark:border-darkmode-300 border-dashed py-4 @if(in_array(($column['key'] ?? ''), ['estado', 'tipo_operacion'], true)) text-center align-middle @endif" style="max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; @if(($column['key'] ?? '') === 'etapa_pendiente') background-color: #fed7aa !important; @elseif(($column['key'] ?? '') === 'etapa_realizada') background-color: #bfdbfe !important; @elseif(($column['key'] ?? '') === 'tipo_operacion') {{ $operationCellStyles }} @endif">
             @switch($column['type'] ?? 'text')
                 @case('text')
                     @if(($column['key'] ?? '') === 'etapa_realizada')
@@ -16,8 +24,15 @@
                         <span class="block w-full truncate whitespace-nowrap font-bold">
                             {{ data_get($row, $column['key']) ?? '-' }}
                         </span>
+                    @elseif(($column['key'] ?? '') === 'tipo_operacion')
+                        @php
+                            $operationCode = mb_strtoupper(trim((string) (data_get($row, $column['key']) ?? '')));
+                        @endphp
+                        <span class="block w-full text-base font-bold leading-none">
+                            {{ $operationCode !== '' ? $operationCode : '-' }}
+                        </span>
                     @else
-                        <span class="block w-full truncate whitespace-nowrap {{ ($column['key'] ?? '') === 'etapa_pendiente' ? 'font-bold' : 'font-medium' }}">
+                        <span class="block w-full truncate whitespace-nowrap {{ in_array(($column['key'] ?? ''), ['etapa_pendiente', 'tipo_operacion'], true) ? 'font-bold' : 'font-medium' }}">
                             @if($column['key'] === 'idticket' && data_get($row, $column['key']))
                                 # {{ data_get($row, $column['key']) }}
                             @else

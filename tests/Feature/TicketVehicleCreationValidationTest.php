@@ -30,7 +30,7 @@ class TicketVehicleCreationValidationTest extends TestCase
         ], $assignments);
     }
 
-    public function test_component_assignments_keep_sensor_and_accessory_units_with_their_equipment(): void
+    public function test_component_assignments_classify_mobile_products_and_accessory_sensor_types(): void
     {
         $service = app(TicketsService::class);
         $method = new \ReflectionMethod(TicketsService::class, 'buildComponentAssignments');
@@ -44,13 +44,15 @@ class TicketVehicleCreationValidationTest extends TestCase
                 'cantidad' => 2,
                 'producto' => 'Sensor de combustible',
                 'tipo_nombre' => 'Sensor',
+                'usaRedMovil' => 'N',
             ],
             (object) [
                 'iddetalleCotizacion' => 202,
                 'almacen_idalmacen' => 502,
                 'cantidad' => 1,
                 'producto' => 'Botón de pánico',
-                'tipo_nombre' => 'Accesorio',
+                'tipo_nombre' => 'Sensor',
+                'usaRedMovil' => 'S',
             ],
             (object) [
                 'iddetalleCotizacion' => 203,
@@ -58,24 +60,38 @@ class TicketVehicleCreationValidationTest extends TestCase
                 'cantidad' => 1,
                 'producto' => 'Servicio GPS',
                 'tipo_nombre' => 'Servicio',
+                'usaRedMovil' => 'S',
+            ],
+            (object) [
+                'iddetalleCotizacion' => 204,
+                'almacen_idalmacen' => 504,
+                'cantidad' => 1,
+                'producto' => 'Cable de alimentación',
+                'tipo_nombre' => 'Accesorio',
+                'usaRedMovil' => 'N',
             ],
         ], [
-            100 => [0 => ['201_1', '202_1', '203_1']],
+            100 => [0 => ['201_1', '202_1', '203_1', '204_1']],
             101 => [0 => ['201_2']],
         ]);
 
+        $this->assertSame('Botón de pánico', $assignments['products'][0]['producto']);
+        $this->assertSame('100', $assignments['products'][0]['equipmentDetailId']);
+        $this->assertSame('product', $assignments['products'][0]['category']);
         $this->assertSame('Sensor de combustible', $assignments['sensors'][0]['producto']);
+        $this->assertSame('sensor', $assignments['sensors'][0]['category']);
         $this->assertSame('100', $assignments['sensors'][0]['equipmentDetailId']);
         $this->assertSame(0, $assignments['sensors'][0]['equipmentIndex']);
         $this->assertSame(1, $assignments['sensors'][0]['position']);
         $this->assertSame('101', $assignments['sensors'][1]['equipmentDetailId']);
         $this->assertSame(1, $assignments['sensors'][1]['position']);
-        $this->assertSame('Botón de pánico', $assignments['accessories'][0]['producto']);
+        $this->assertSame('Cable de alimentación', $assignments['accessories'][0]['producto']);
+        $this->assertCount(1, $assignments['products']);
         $this->assertCount(2, $assignments['sensors']);
         $this->assertCount(1, $assignments['accessories']);
     }
 
-    public function test_finishing_a_flow_links_selected_sensors_and_accessories_to_their_equipment_vehicles(): void
+    public function test_finishing_a_flow_links_products_sensors_and_accessories_to_their_equipment_vehicles(): void
     {
         Schema::create('vehiculo', function (Blueprint $table): void {
             $table->string('placa')->primary();
@@ -130,23 +146,33 @@ class TicketVehicleCreationValidationTest extends TestCase
                 'almacen_idalmacen' => 501,
                 'producto' => 'Sensor combustible',
                 'tipo_nombre' => 'Sensor',
+                'usaRedMovil' => 'S',
             ],
             (object) [
                 'iddetalleCotizacion' => 202,
+                'almacen_idalmacen' => 501,
+                'producto' => 'Sensor de combustible',
+                'tipo_nombre' => 'Sensor',
+                'usaRedMovil' => 'N',
+            ],
+            (object) [
+                'iddetalleCotizacion' => 203,
                 'almacen_idalmacen' => 502,
                 'producto' => 'Botón de pánico',
                 'tipo_nombre' => 'Accesorio',
+                'usaRedMovil' => 'N',
             ],
         ], [
             100 => [0 => ['201_1']],
-            101 => [0 => ['202_1']],
+            101 => [0 => ['202_1', '203_1']],
         ]);
 
         $persistDevices = new \ReflectionMethod(TicketsService::class, 'persistComponentDevices');
         $persistDevices->invoke($service, $components, [
             'component_imeis' => [
                 201 => [1 => 'SENSOR-IMEI'],
-                202 => [1 => 'ACCESSORY-IMEI'],
+                202 => [1 => 'SECOND-SENSOR-IMEI'],
+                203 => [1 => 'ACCESSORY-IMEI'],
             ],
             'placas' => [
                 100 => [0 => 'ABC-123'],
@@ -154,10 +180,15 @@ class TicketVehicleCreationValidationTest extends TestCase
             ],
         ]);
 
-        $sensor = DB::table('dispositivocliente')->where('iddispositivoCliente', 'SENSOR-IMEI')->first();
+        $product = DB::table('dispositivocliente')->where('iddispositivoCliente', 'SENSOR-IMEI')->first();
+        $sensor = DB::table('dispositivocliente')->where('iddispositivoCliente', 'SECOND-SENSOR-IMEI')->first();
         $accessory = DB::table('dispositivocliente')->where('iddispositivoCliente', 'ACCESSORY-IMEI')->first();
 
-        $this->assertSame('ABC-123', $sensor->vehiculo_placa);
+        $this->assertSame('ABC-123', $product->vehiculo_placa);
+        $this->assertSame('Marca sensor', $product->marcaDispositivo);
+        $this->assertSame('Modelo sensor', $product->modeloDispositivo);
+        $this->assertSame('1', $product->estado);
+        $this->assertSame('XYZ-987', $sensor->vehiculo_placa);
         $this->assertSame('Marca sensor', $sensor->marcaDispositivo);
         $this->assertSame('Modelo sensor', $sensor->modeloDispositivo);
         $this->assertSame('1', $sensor->estado);
@@ -304,15 +335,16 @@ class TicketVehicleCreationValidationTest extends TestCase
                 ],
             ],
             'componentAssignments' => [
-                'sensors' => [
+                'products' => [
                     [
                         'detailId' => '201',
                         'unitIndex' => 1,
-                        'category' => 'sensor',
+                        'category' => 'product',
                         'producto' => 'Sensor de combustible',
                         'availableImeis' => ['SENSOR-IMEI'],
                     ],
                 ],
+                'sensors' => [],
                 'accessories' => [
                     [
                         'detailId' => '202',
@@ -342,7 +374,7 @@ class TicketVehicleCreationValidationTest extends TestCase
         $messages = implode(' ', $result['messages']);
         $this->assertStringContainsString('IMEIs no están disponibles', $messages);
         $this->assertStringContainsString('mismo IMEI', $messages);
-        $this->assertStringContainsString('IMEI válido a cada sensor y accesorio', $messages);
+        $this->assertStringContainsString('IMEI válido a cada producto, sensor y accesorio', $messages);
         $this->assertContains('Accesorio: Botón de pánico', $result['missingComponentImeis']);
     }
 
@@ -422,15 +454,16 @@ class TicketVehicleCreationValidationTest extends TestCase
                 ],
             ],
             'componentAssignments' => [
-                'sensors' => [
+                'products' => [
                     [
                         'detailId' => '200',
                         'unitIndex' => 1,
-                        'category' => 'sensor',
+                        'category' => 'product',
                         'producto' => 'Sensor',
                         'availableImeis' => ['VALID-COMPONENT-IMEI'],
                     ],
                 ],
+                'sensors' => [],
                 'accessories' => [],
             ],
             'vehiculosExistentes' => [(object) ['placa' => 'PLATE-1']],
@@ -725,13 +758,14 @@ class TicketVehicleCreationValidationTest extends TestCase
         ]);
         DB::table('tipoelemento')->insert([
             'idtipoElemento' => 1,
-            'nombre' => 'Equipo GPS',
+            'nombre' => 'Sensor GPS',
         ]);
         DB::table('almacen')->insert([
             'idalmacen' => 501,
             'tipoElemento_idtipoElemento' => 1,
             'detalle' => 'GPS',
             'cantidadDisponible' => 1,
+            'usaRedMovil' => 'S',
         ]);
         DB::table('detallecotizacion')->insert([
             'iddetalleCotizacion' => 100,
@@ -872,6 +906,7 @@ class TicketVehicleCreationValidationTest extends TestCase
             $table->integer('cantidadDisponible')->nullable();
             $table->string('periodo')->nullable();
             $table->integer('operador_idoperador')->nullable();
+            $table->string('usaRedMovil', 1)->nullable();
         });
         Schema::create('tipoelemento', function (Blueprint $table): void {
             $table->integer('idtipoElemento')->primary();

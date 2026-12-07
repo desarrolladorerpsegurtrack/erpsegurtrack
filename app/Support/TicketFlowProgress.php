@@ -54,7 +54,8 @@ final class TicketFlowProgress
         }
 
         foreach ($rules->take($index) as $previousRule) {
-            if (!self::isComplete($previousRule, $progress)) {
+            $previousProgress = $progress[(int) $previousRule->idflujoregla] ?? null;
+            if (!self::isComplete($previousRule, $progress) && $previousProgress !== 'parcial') {
                 return false;
             }
         }

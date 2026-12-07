@@ -29,5 +29,6 @@ class ServicePeriodTest extends TestCase
     {
         $this->assertSame('2027-02-28', ServicePeriod::addToDate('2027-01-31', 1)->format('Y-m-d'));
         $this->assertSame('2028-02-29', ServicePeriod::addToDate('2027-01-31', 13)->format('Y-m-d'));
+        $this->assertSame('2027-01-07', ServicePeriod::addToDate('2026-12-07', 1)->format('Y-m-d'));
     }
 }

@@ -15,6 +15,87 @@ use Tests\TestCase;
 
 class QuotationCreditContinuationTest extends TestCase
 {
+    public function test_zero_value_quotation_registers_zero_payment_details(): void
+    {
+        config(['locks.enabled' => false]);
+        $this->createSchema();
+
+        DB::table('formapago')->insert(['idformaPago' => 1, 'detalle' => 'Contado']);
+        DB::table('entidadbancaria')->insert(['identidadBancaria' => 1]);
+        DB::table('moneda')->insert(['idmoneda' => 1]);
+        DB::table('tipoelemento')->insert(['idtipoElemento' => 1, 'nombre' => 'EQUIPAMIENTO']);
+        DB::table('almacen')->insert([
+            'idalmacen' => 1,
+            'tipoElemento_idtipoElemento' => 1,
+        ]);
+        DB::table('cotizacion')->insert([
+            'nroCotizacion' => 'CT-ZERO-DEMO',
+            'estado' => '1',
+            'cliente_idcliente' => 'CLIENTE-1',
+            'moneda_idmoneda' => 1,
+            'formaPago_idformaPago' => 1,
+            'total' => 0,
+        ]);
+        DB::table('detallecotizacion')->insert([
+            'cotizacion_nroCotizacion' => 'CT-ZERO-DEMO',
+            'almacen_idalmacen' => 1,
+        ]);
+        DB::table('cuentasporcobrar')->insert([
+            'idcuentasPorCobrar' => 1,
+            'cliente_idcliente' => 'CLIENTE-1',
+            'tipoCobro_idtipoCobros' => 1,
+            'moneda_idmoneda' => 1,
+            'descripcion' => 'COTIZACION:CT-ZERO-DEMO',
+            'montoOriginal' => 0,
+            'montoActual' => 0,
+            'estado' => 'NUEVO',
+        ]);
+
+        $submittedPayment = null;
+        $cxcService = Mockery::mock(CxcService::class);
+        $cxcService->shouldReceive('procesarPagoGrupo')
+            ->once()
+            ->withArgs(function (array $cxcIds, array $paymentData, $file) use (&$submittedPayment): bool {
+                $submittedPayment = $paymentData;
+
+                return $cxcIds === [1] && $file === null;
+            })
+            ->andReturn([]);
+        $request = Request::create('/quotation/CT-ZERO-DEMO', 'POST', [
+            'fecha_pago' => '2026-12-04',
+            'docReferencia' => 'F00-841697',
+            'formaPago_idformaPago' => 1,
+            'entidadBancaria_identidadBancaria' => 1,
+            'modo_pago' => 'total',
+            'montoPago' => 0,
+            'moneda_idmoneda' => 1,
+            'payment_currency_mode' => 'same',
+            'descripcion' => 'Demo no se cobra',
+        ], [], [], [
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest',
+        ]);
+        $request->setLaravelSession(app('session')->driver());
+        app()->instance('request', $request);
+
+        $response = (new CuentasPorCobrarController(
+            $cxcService,
+            new CuentasPorCobrarService(),
+            new CotizacionService()
+        ))->approveQuotation($request, 'CT-ZERO-DEMO');
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame('Cotización aprobada correctamente.', $response->getData(true)['message']);
+        $this->assertSame(0.0, (float) $submittedPayment['montoPago']);
+        $this->assertSame('cotizacion', $submittedPayment['origen_pago']);
+        $this->assertSame('Demo no se cobra', $submittedPayment['descripcion']);
+        $this->assertSame('2', DB::table('cotizacion')->where('nroCotizacion', 'CT-ZERO-DEMO')->value('estado'));
+        $this->assertSame(
+            'CANCELADO',
+            DB::table('cuentasporcobrar')->where('idcuentasPorCobrar', 1)->value('estado')
+        );
+    }
+
     public function test_partial_quotation_payment_keeps_withholding_pending_without_confirmation(): void
     {
         config(['locks.enabled' => false]);

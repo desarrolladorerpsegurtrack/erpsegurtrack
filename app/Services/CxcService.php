@@ -1488,6 +1488,104 @@ class CxcService
         ]);
     }
 
+    public function aplicarPagoCotizacionAlServicio(
+        int $cxcServicioId,
+        int $servicioId,
+        string $cotizacionId,
+        string $usuarioVista6
+    ): bool
+    {
+        return DB::transaction(function () use ($cxcServicioId, $servicioId, $cotizacionId, $usuarioVista6): bool {
+            $quotationColumns = [
+                'idcuentasPorCobrar',
+                'fechaCancelacion',
+                'docReferencia',
+            ];
+
+            $quotationCxc = DB::table('cuentasporcobrar')
+                ->where('descripcion', 'COTIZACION:' . $cotizacionId)
+                ->whereIn('estado', ['3', 'CANCELADO'])
+                ->orderByDesc('idcuentasPorCobrar')
+                ->lockForUpdate()
+                ->first($quotationColumns);
+            if (!$quotationCxc) {
+                return false;
+            }
+
+            $serviceCxc = DB::table('cuentasporcobrar')
+                ->where('idcuentasPorCobrar', $cxcServicioId)
+                ->lockForUpdate()
+                ->first();
+            $service = DB::table('serviciocliente')
+                ->where('idservicioCliente', $servicioId)
+                ->lockForUpdate()
+                ->first(['docReferencia']);
+            if (!$serviceCxc || !$service) {
+                throw new \RuntimeException('No se encontró la cuenta por cobrar o el servicio asociado.');
+            }
+
+            $invoiceReference = trim((string) ($quotationCxc->docReferencia ?? ''));
+            $invoiceReference = $invoiceReference !== '' ? mb_substr($invoiceReference, 0, 15) : null;
+            $serviceCxcState = mb_strtoupper(trim((string) ($serviceCxc->estado ?? '')), 'UTF-8');
+            $existingServiceReference = trim((string) ($service->docReferencia ?? ''));
+            if (
+                in_array($serviceCxcState, ['3', 'CANCELADO'], true)
+                && $existingServiceReference === (string) ($invoiceReference ?? '')
+                && trim((string) ($serviceCxc->docReferencia ?? '')) === (string) ($invoiceReference ?? '')
+            ) {
+                return true;
+            }
+            if (!in_array($serviceCxcState, ['1', 'NUEVO', 'PENDIENTE'], true)) {
+                return false;
+            }
+
+            $paymentDate = !empty($quotationCxc->fechaCancelacion)
+                ? Carbon::parse($quotationCxc->fechaCancelacion)
+                : Carbon::now();
+
+            $this->renovarServicioVinculado(
+                $serviceCxc,
+                0,
+                $paymentDate,
+                [$servicioId],
+                isset($serviceCxc->tipoCobro_idtipoCobros) ? (int) $serviceCxc->tipoCobro_idtipoCobros : null,
+                null,
+                false,
+                null,
+                $paymentDate->format('Y-m-d H:i:s')
+            );
+
+            $serviceCxcUpdate = [
+                'montoActual' => 0,
+                'docReferencia' => $invoiceReference,
+                'estado' => 'CANCELADO',
+            ];
+            DB::table('cuentasporcobrar')
+                ->where('idcuentasPorCobrar', $cxcServicioId)
+                ->update($serviceCxcUpdate);
+
+            DB::table('serviciocliente')
+                ->where('idservicioCliente', $servicioId)
+                ->update(['docReferencia' => $invoiceReference]);
+
+            $hardwareInfo = $this->serviceDeviceInfo($servicioId);
+            DB::table('historial_servicio')->insert([
+                'usuario_usuario' => $usuarioVista6,
+                'serv_usuario' => 'Sistema',
+                'servicioCliente_idservicioCliente' => $servicioId,
+                'fecha_accion' => now()->format('Y-m-d H:i:s'),
+                'motivo' => 'Pago de cotización',
+                'descripcion' => 'Periodo inicial cubierto por la cotización ' . $cotizacionId
+                    . ' (pago registrado el ' . $paymentDate->format('d/m/Y') . ').',
+                'doc_referencia' => $invoiceReference,
+                'dispositivo' => $hardwareInfo['device_id'],
+                'numerotelefono' => $hardwareInfo['phone_number'],
+            ]);
+
+            return true;
+        });
+    }
+
     public function crearCobroPorReactivacionDesdeServicio(array $dataServicio): int
     {
         return DB::transaction(function () use ($dataServicio): int {
@@ -2496,22 +2594,12 @@ class CxcService
         $docFactura = null;
         if ($docOrFile instanceof UploadedFile) {
             $docFactura = mb_substr($docOrFile->store('cuentasxcobrar/facturas', 'public'), 0, 50);
-            if (empty($docRef)) {
-                $docRef = mb_substr(basename($docFactura), 0, 15);
-            }
         } elseif (is_string($docOrFile) && !empty($docOrFile)) {
             $docFactura = mb_substr(trim($docOrFile), 0, 50);
-            if (empty($docRef)) {
-                $docRef = mb_substr(basename($docFactura), 0, 15);
-            }
-        }
-
-        if (empty($docRef)) {
-            $docRef = 'FAC-' . time();
         }
 
         $updateData = [
-            'docReferencia' => $docRef,
+            'docReferencia' => $docRef !== '' ? $docRef : null,
             'estado' => '2',
         ];
 
@@ -2524,27 +2612,34 @@ class CxcService
             ->where('idcuentasPorCobrar', $idCxc)
             ->update($updateData);
 
-        // El documento vigente de los servicios seleccionados sigue al documento más reciente de su CXC.
-        $serviceQuery = DB::table('serviciocliente')
-            ->where('cliente_idcliente', $cxc->cliente_idcliente);
+        $this->syncServiceDocumentReferences($parsedServiceIds, null, $user);
 
-        if (!empty($parsedServiceIds)) {
-            $serviceQuery->whereIn('idservicioCliente', $parsedServiceIds);
-        } else {
-            $serviceQuery->where('monto', $cxc->montoOriginal);
-            $serviceQuery->where(function ($q) {
-                $q->whereNull('docReferencia')->orWhere('docReferencia', '');
-            });
+        return true;
+    }
+
+    /**
+     * Keep service references aligned with invoices only after their CXC is paid.
+     *
+     * @param array<int, int> $serviceIds
+     */
+    private function syncServiceDocumentReferences(array $serviceIds, ?string $document, ?string $user): void
+    {
+        $serviceIds = array_values(array_unique(array_filter(array_map('intval', $serviceIds))));
+        if ($serviceIds === []) {
+            return;
         }
 
-        $servicesToUpdate = $serviceQuery->lockForUpdate()->get([
-            'idservicioCliente',
-            'docReferencia',
-        ]);
+        $document = trim((string) $document);
+        $document = $document !== '' ? mb_substr($document, 0, 15) : null;
         $historyUser = trim((string) $user) !== '' ? trim((string) $user) : 'anonimo';
-        foreach ($servicesToUpdate as $service) {
+        $services = DB::table('serviciocliente')
+            ->whereIn('idservicioCliente', $serviceIds)
+            ->lockForUpdate()
+            ->get(['idservicioCliente', 'docReferencia']);
+
+        foreach ($services as $service) {
             $previousDocument = trim((string) ($service->docReferencia ?? ''));
-            if ($previousDocument === $docRef) {
+            if ($previousDocument === (string) ($document ?? '')) {
                 continue;
             }
 
@@ -2559,7 +2654,7 @@ class CxcService
 
             DB::table('serviciocliente')
                 ->where('idservicioCliente', $service->idservicioCliente)
-                ->update(['docReferencia' => $docRef]);
+                ->update(['docReferencia' => $document]);
 
             DB::table('historial_servicio')->insert([
                 'usuario_usuario' => $historyUser,
@@ -2569,14 +2664,12 @@ class CxcService
                 'motivo' => 'Actualización de documento',
                 'descripcion' => 'Documento del servicio actualizado de '
                     . ($previousDocument !== '' ? $previousDocument : '(sin documento)')
-                    . ' a ' . $docRef,
-                'doc_referencia' => $docRef,
+                    . ' a ' . ($document ?? '(sin documento)'),
+                'doc_referencia' => $document,
                 'dispositivo' => $deviceId,
                 'numerotelefono' => $phoneNumber,
             ]);
         }
-
-        return true;
     }
 
     /**
@@ -3122,7 +3215,7 @@ class CxcService
                             !$isPartialPaymentCompletion
                             || ($existingPendingWithholdingByCxc[$cxcId] ?? 0) <= 0
                         ))
-                        || ((float) $cxc->montoActual <= 0.005 && !$this->isZeroValueServiceReceivable($cxc));
+                        || ((float) $cxc->montoActual <= 0.005 && !$this->isZeroValueCxcReceivable($cxc));
                 })) {
                     throw new \RuntimeException('Una de las cuentas seleccionadas ya no tiene deuda pendiente.');
                 }
@@ -3171,6 +3264,7 @@ class CxcService
                     if (
                         abs((float) $groupCxc->montoActual) <= 0.005
                         && ($serviceIdsByCxc[(int) $groupCxc->idcuentasPorCobrar] ?? []) === []
+                        && !$this->isZeroValueQuotationReceivable($groupCxc)
                     ) {
                         throw new \RuntimeException('No se pudo identificar el servicio asociado a una cuenta por cobrar de importe cero.');
                     }
@@ -3538,12 +3632,12 @@ class CxcService
                 if ($advancePeriods > 0 && $breakdown['new_credit'] > 0.01) {
                     throw new \RuntimeException('Con mensualidades adelantadas, el monto debe coincidir con los periodos indicados; el excedente no se registra como saldo a favor.');
                 }
-                $hasOnlyZeroValueServiceCxcs = $cxcs->every(
-                    fn ($cxc): bool => $this->isZeroValueServiceReceivable($cxc)
+                $hasOnlyZeroValueCxcs = $cxcs->every(
+                    fn ($cxc): bool => $this->isZeroValueCxcReceivable($cxc)
                 );
                 if (
                     $breakdown['deduction'] + $breakdown['credit_applied'] + $breakdown['cash_applied'] <= 0
-                    && !$hasOnlyZeroValueServiceCxcs
+                    && !$hasOnlyZeroValueCxcs
                 ) {
                     throw new \RuntimeException('El monto de pago, detracción/retención y saldo a favor no cubren ninguna parte de la deuda.');
                 }
@@ -3707,11 +3801,10 @@ class CxcService
                     $renewsServices = isset($renewalCxcIds[(int) $cxc->idcuentasPorCobrar]);
                     $advanceForCxc = $isRenewalCxc ? $advanceCashApplied : 0.0;
                     $cashHeldForWithholdingCxc = $isRenewalCxc ? $cashHeldForWithholding : 0.0;
-                    $isZeroValueServiceCxc = $this->isZeroValueServiceReceivable($cxc)
-                        && ($serviceIdsByCxc[(int) $cxc->idcuentasPorCobrar] ?? []) !== [];
+                    $isZeroValueCxc = $this->isZeroValueCxcReceivable($cxc);
                     if (
                         $deduction + $credit + $cashApplied + $excess + $advanceForCxc + $cashHeldForWithholdingCxc <= 0
-                        && !$isZeroValueServiceCxc
+                        && !$isZeroValueCxc
                     ) {
                         continue;
                     }
@@ -3798,7 +3891,7 @@ class CxcService
                         'monto_excedente' => $excessInPaymentCurrency,
                         'monto_adelantado' => $advanceForCxc,
                         'monto_deduccion_pendiente' => $pendingWithholdingForCxc,
-                        'registrar_cxc_sin_monto' => $isZeroValueServiceCxc,
+                        'registrar_cxc_sin_monto' => $isZeroValueCxc,
                         'withholding_proof_path' => $withholdingProofPath,
                         'withholding_bank_id' => $groupWithholdingBankId,
                         'adelanto_hasta' => $renewsServices ? $advanceUntil : null,
@@ -4353,6 +4446,42 @@ class CxcService
                 ->exists();
     }
 
+    private function isZeroValueCxcReceivable(object $cxc): bool
+    {
+        return $this->isZeroValueServiceReceivable($cxc)
+            || $this->isZeroValueQuotationReceivable($cxc);
+    }
+
+    private function isZeroValueQuotationReceivable(object $cxc): bool
+    {
+        $state = mb_strtoupper(trim((string) ($cxc->estado ?? '')), 'UTF-8');
+        $description = trim((string) ($cxc->descripcion ?? ''));
+        if (
+            abs((float) ($cxc->montoOriginal ?? 0)) > 0.005
+            || abs((float) ($cxc->montoActual ?? 0)) > 0.005
+            || !in_array($state, ['1', '2', '4', 'PENDIENTE', 'FACTURADO', 'VENCIDO', 'NUEVO'], true)
+            || !str_starts_with($description, 'COTIZACION:')
+            || !Schema::hasTable('cotizacion')
+            || !Schema::hasColumn('cotizacion', 'total')
+        ) {
+            return false;
+        }
+
+        $quoteId = trim(substr($description, strlen('COTIZACION:')));
+        $quoteTotal = $quoteId !== ''
+            ? DB::table('cotizacion')->where('nroCotizacion', $quoteId)->value('total')
+            : null;
+        if ($quoteTotal === null || abs((float) $quoteTotal) > 0.005) {
+            return false;
+        }
+
+        return !Schema::hasTable('detallecxc')
+            || !DB::table('detallecxc')
+                ->where('cuentasPorCobrar_idcuentasPorCobrar', $cxc->idcuentasPorCobrar)
+                ->where('estado', '1')
+                ->exists();
+    }
+
     public function isMonthlyProrationCharge(
         object $cxc,
         array $serviceIds,
@@ -4777,7 +4906,11 @@ class CxcService
             $montoFavorAplicado = round(max(0, (float) ($pagoData['monto_saldo_favor_aplicado'] ?? 0)), 2);
             $montoNotaCreditoAplicado = round(max(0, (float) ($pagoData['monto_nota_credito_aplicado'] ?? 0)), 2);
             $notaCreditoAplicaciones = array_values((array) ($pagoData['nota_credito_aplicaciones'] ?? []));
-            $docRef = trim((string) ($pagoData['docReferencia'] ?? $cxc->docReferencia ?? ''));
+            $docRef = trim((string) (
+                ($pagoData['docReferencia'] ?? '') !== ''
+                    ? $pagoData['docReferencia']
+                    : ($cxc->docReferencia ?? '')
+            ));
             $descripcion = trim((string) ($pagoData['descripcion'] ?? 'Pago de CXC #' . $idCxc));
             $quotationNumber = preg_match('/^COTIZACION:(.+)$/u', trim((string) ($cxc->descripcion ?? '')), $quotationMatch) === 1
                 ? trim($quotationMatch[1])
@@ -4795,7 +4928,7 @@ class CxcService
             $registrarCxcSinMonto = filter_var(
                 $pagoData['registrar_cxc_sin_monto'] ?? false,
                 FILTER_VALIDATE_BOOLEAN
-            ) && $this->isZeroValueServiceReceivable($cxc);
+            ) && $this->isZeroValueCxcReceivable($cxc);
             if ($montoPago < 0 || $montoPago > $deudaActual
                 || abs($montoNotasDetalle - $montoNotaCreditoAplicado) > 0.01
                 || (
@@ -4999,11 +5132,17 @@ class CxcService
                     $detallePagoId = DB::table('detallecxc')->insertGetId($paymentDetailData);
                 }
             } elseif ($registrarCxcSinMonto) {
+                $zeroValuePaymentInformation = $quotationNumber !== null && $quotationNumber !== ''
+                    ? $bankPaymentInformation
+                    : 'Registro CXC sin importe #' . $idCxc . ' - ' . $descripcion;
+                $zeroValuePaymentDetailDescription = $quotationNumber !== null && $quotationNumber !== ''
+                    ? 'Registro de cotización sin importe: ' . $descripcion
+                    : 'Registro de servicio sin importe: ' . $descripcion;
                 $idBancoMov = DB::table('bancos')->insertGetId([
                     'entidadBancaria_identidadBancaria' => $entidadBancariaId,
                     'fechaRegistro' => $fechaPago,
                     'informacion' => mb_substr(
-                        'Registro CXC sin importe #' . $idCxc . ' - ' . $descripcion,
+                        $zeroValuePaymentInformation,
                         0,
                         self::BANK_INFORMATION_MAX_LENGTH,
                         'UTF-8'
@@ -5025,7 +5164,7 @@ class CxcService
                     'formaPago_idformaPago' => $formaPagoId,
                     'cuentasPorCobrar_idcuentasPorCobrar' => $idCxc,
                     'moneda_idmoneda' => $monedaPagoId,
-                    'descripcion' => mb_substr('Registro de servicio sin importe: ' . $descripcion, 0, 80),
+                    'descripcion' => mb_substr($zeroValuePaymentDetailDescription, 0, 80),
                     'fechaPagoProgramada' => $fechaPago,
                     'fechaPago' => $fechaPago,
                     'nCuota' => null,
@@ -5151,6 +5290,17 @@ class CxcService
                     'docReferencia' => $docRef !== '' ? mb_substr($docRef, 0, 15) : $cxc->docReferencia,
                     'estado' => $persistedState,
                 ]);
+
+            if (
+                in_array(mb_strtoupper(trim((string) $persistedState), 'UTF-8'), ['3', 'CANCELADO'], true)
+                && trim($docRef) !== ''
+            ) {
+                $this->syncServiceDocumentReferences(
+                    (array) ($pagoData['servicio_ids'] ?? []),
+                    $docRef,
+                    $pagoData['usuario_usuario'] ?? null
+                );
+            }
 
             $isServiceCreditPlan = ($pagoData['origen_pago'] ?? '') !== 'cotizacion'
                 && count($cuotas) > 1

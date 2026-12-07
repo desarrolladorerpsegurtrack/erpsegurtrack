@@ -291,6 +291,7 @@ class PersonalController extends Controller
                     'type' => 'select',
                     'label' => 'Estado',
                     'required' => false,
+                    'value' => '1',
                     'options' => ['1' => 'Activo', '0' => 'Inactivo'],
                 ],
                 [
@@ -314,8 +315,8 @@ class PersonalController extends Controller
     {
         $validated = $request->validate([
             'dniPersonal' => ['required', 'digits:8', 'unique:personal,dniPersonal'],
-            'apellido' => ['nullable', 'string', 'max:50', 'regex:/^$|^[A-Za-zÁÉÍÓÚáéíóúÑñ\s]{2,}$/u', 'unique:personal,apellido'],
-            'nombre' => ['nullable', 'string', 'max:50', 'regex:/^$|^[A-Za-zÁÉÍÓÚáéíóúÑñ\s]{2,}$/u', 'unique:personal,nombre'],
+            'apellido' => ['nullable', 'string', 'max:50', 'regex:/^$|^[A-Za-zÁÉÍÓÚáéíóúÑñ\s]{2,}$/u'],
+            'nombre' => ['nullable', 'string', 'max:50', 'regex:/^$|^[A-Za-zÁÉÍÓÚáéíóúÑñ\s]{2,}$/u'],
             'cargoPersonal_idcargoPersonal' => ['required', 'integer', 'exists:cargopersonal,idcargoPersonal'],
             'foto' => ['nullable', 'image', 'mimes:jpg,jpeg,png', 'max:2048'],
             'firma' => ['nullable', 'image', 'mimes:jpg,jpeg,png', 'max:2048'],
@@ -324,8 +325,6 @@ class PersonalController extends Controller
         ], [
             'dniPersonal.unique' => 'El DNI ya está registrado en personal.',
             'dniPersonal.digits' => 'El DNI debe tener exactamente 8 dígitos.',
-            'nombre.unique' => 'El nombre ya está registrado en personal.',
-            'apellido.unique' => 'El apellido ya está registrado en personal.',
             'foto' => 'La foto no debe ser mayor a 2MB.',
             'firma' => 'La firma no debe ser mayor a 2MB.',
         ]);
@@ -344,6 +343,8 @@ class PersonalController extends Controller
             $path = $file->storePubliclyAs('personal', $filename, 'public');
             $validated['firma'] = $path;
         }
+
+        $validated['estado'] = $validated['estado'] ?? '1';
 
         DB::table('personal')->insert($validated);
         $this->publishResourceEvent('personal', $validated['dniPersonal'], 'created');
@@ -468,8 +469,8 @@ class PersonalController extends Controller
 
         $validated = $request->validate([
             'dniPersonal' => ['required', 'digits:8', Rule::unique('personal', 'dniPersonal')->ignore($dni, 'dniPersonal')],
-            'apellido' => ['nullable', 'string', 'max:50', 'regex:/^$|^[A-Za-zÁÉÍÓÚáéíóúÑñ\s]{2,}$/u', Rule::unique('personal', 'apellido')->ignore($dni, 'dniPersonal')],
-            'nombre' => ['nullable', 'string', 'max:50', 'regex:/^$|^[A-Za-zÁÉÍÓÚáéíóúÑñ\s]{2,}$/u', Rule::unique('personal', 'nombre')->ignore($dni, 'dniPersonal')],
+            'apellido' => ['nullable', 'string', 'max:50', 'regex:/^$|^[A-Za-zÁÉÍÓÚáéíóúÑñ\s]{2,}$/u'],
+            'nombre' => ['nullable', 'string', 'max:50', 'regex:/^$|^[A-Za-zÁÉÍÓÚáéíóúÑñ\s]{2,}$/u'],
             'cargoPersonal_idcargoPersonal' => ['required', 'integer', 'exists:cargopersonal,idcargoPersonal'],
             'foto' => ['nullable', 'image', 'mimes:jpg,jpeg,png', 'max:2048'],
             'firma' => ['nullable', 'image', 'mimes:jpg,jpeg,png', 'max:2048'],
@@ -478,8 +479,6 @@ class PersonalController extends Controller
         ], [
             'dniPersonal.unique' => 'El DNI ya está registrado en personal.',
             'dniPersonal.digits' => 'El DNI debe tener exactamente 8 dígitos.',
-            'nombre.unique' => 'El nombre ya está registrado en personal.',
-            'apellido.unique' => 'El apellido ya está registrado en personal.',
             'foto' => 'La foto no debe ser mayor a 2MB.',
             'firma' => 'La firma no debe ser mayor a 2MB.',
         ]);

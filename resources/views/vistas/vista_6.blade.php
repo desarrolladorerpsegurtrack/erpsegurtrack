@@ -13,6 +13,7 @@
     </nav>
 @endsection
 @section('content')
+    @php $persistedProgrammedAssignmentLookup = array_fill_keys($persistedProgrammedAssignmentKeys ?? [], true); @endphp
     <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-2xl font-semibold text-slate-900">
             <span class="h-5 w-1.5 shrink-0 rounded-full bg-danger" aria-hidden="true"></span>
@@ -59,13 +60,13 @@
                                         Datos del Cliente
                                     </h3>
                                     <div class="space-y-2 text-sm text-slate-800">
-                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Fecha Emisión:</strong> {{ $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-' }}</div>
-                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong> {{ data_get($cot, 'cliente_idcliente', '-') }}</div>
-                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Cliente:</strong> {{ $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-' }}</div>
-                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Correo:</strong> {{ $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo' }}</div>
-                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Teléfono:</strong> {{ $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono' }}</div>
-                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Dirección:</strong> {{ $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección' }}</div>
-                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Grupo Cliente:</strong> {{ $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Fecha Emisión:</strong> @include('vistas._copyable_value', ['value' => $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-', 'label' => 'fecha de emisión'])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong> @include('vistas._copyable_value', ['value' => data_get($cot, 'cliente_idcliente', '-'), 'label' => $clienteTipo])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Cliente:</strong> @include('vistas._copyable_value', ['value' => $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-', 'label' => 'cliente'])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Correo:</strong> @include('vistas._copyable_value', ['value' => $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo', 'label' => 'correo'])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Teléfono:</strong> @include('vistas._copyable_value', ['value' => $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono', 'label' => 'teléfono'])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Dirección:</strong> @include('vistas._copyable_value', ['value' => $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección', 'label' => 'dirección'])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Grupo Cliente:</strong> @include('vistas._copyable_value', ['value' => $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo', 'label' => 'grupo de cliente'])</div>
                                     </div>
                                 </div>
 
@@ -104,12 +105,11 @@
 
                         @if(!empty($readyEquipmentUnitKeys))
                             <div class="mb-4 flex items-start gap-2 rounded-lg  px-4 py-3 text-sm text-danger" role="status">
-                                <span>{{ count($readyEquipmentUnitKeys) }} vehículo(s) tienen todos sus servicios finalizados y se guardarán al confirmar esta vista. Los demás permanecerán pendientes.</span>
+                                <span>Los servicios seleccionados se guardarán al confirmar la gestion. Los demás permanecerán pendientes.</span>
                             </div>
                         @else
-                            <div class="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800" role="status">
-                                <i data-lucide="triangle-alert" class="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true"></i>
-                                <span>No hay vehículos nuevos listos para guardar. Completa la programación de los pendientes antes de continuar.</span>
+                            <div class="mb-4 flex items-start gap-2 rounded-lg bg-white px-2 py-2 text-sm text-danger" role="status">
+                                <span>La programación está pendiente; si quiere continuar, debe estar finalizada.</span>
                             </div>
                         @endif
 
@@ -124,12 +124,13 @@
                                         $hasAccessoryColumn = $hasAccessoryColumn || str_contains($programmedDeviceType, 'accesor');
                                     }
                                 }
-                                $tableMinWidth = 2350 + ($hasSensorColumn ? 220 : 0) + ($hasAccessoryColumn ? 220 : 0);
+                                $tableMinWidth = 2280 + ($hasSensorColumn ? 220 : 0) + ($hasAccessoryColumn ? 220 : 0);
                             @endphp
                             <div class="mb-6 w-full min-w-0 max-w-full overflow-hidden rounded-md border border-slate-300 bg-slate-50 shadow-sm">
                                 <div class="max-h-[28rem] w-full min-w-0 max-w-full overflow-auto overscroll-contain">
                                     <table class="w-full table-fixed text-left text-sm text-slate-600" style="min-width: {{ $tableMinWidth }}px;">
                                         <colgroup>
+                                            <col style="width: 64px;">
                                             <col style="width: 90px;">
                                             <col style="width: 135px;">
                                             <col style="width: 210px;">
@@ -146,10 +147,15 @@
                                             @if($hasAccessoryColumn)
                                                 <col style="width: 220px;">
                                             @endif
-                                            <col style="width: 140px;">
+                                            <col style="width: 100px;">
                                         </colgroup>
                                         <thead class="text-[11px] uppercase tracking-wide text-slate-700">
                                             <tr>
+                                                <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3 text-center" style="width: 64px;">
+                                                    <input type="checkbox" data-row-completion-toggle
+                                                        class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
+                                                        aria-label="Marcar o desmarcar todas las filas">
+                                                </th>
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Placa</th>
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Vehículo</th>
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Equipo / IMEI</th>
@@ -195,6 +201,13 @@
                                                     $isAssignmentFinished = ($assignment['status'] ?? '') === 'Finalizado';
                                                 @endphp
                                                 <tr class="align-top even:bg-slate-50/70">
+                                                    <td class="px-3 py-3 text-center">
+                                                        <input type="checkbox" data-row-completion-item form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $assignment['completion_key'] }}"
+                                                            class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
+                                                            aria-label="Marcar servicio de {{ $assignment['plate'] }} como completado"
+                                                            @checked(isset($persistedProgrammedAssignmentLookup[(string) $assignment['completion_key']]) || in_array((string) $assignment['completion_key'], $rowCompletionSelected ?? [], true))
+                                                            @disabled(isset($persistedProgrammedAssignmentLookup[(string) $assignment['completion_key']]))>
+                                                    </td>
                                                     <td class="break-words px-3 py-3 font-bold text-slate-900">{{ $assignment['plate'] }}</td>
                                                     <td class="break-words px-3 py-3 font-medium text-slate-800">{{ $vehicleName !== '' ? $vehicleName : 'Sin datos del vehículo' }}</td>
                                                     <td class="break-words px-3 py-3">
@@ -202,14 +215,14 @@
                                                             <div class="mb-1 text-xs text-slate-700">
                                                                 <div class="font-semibold text-slate-900">{{ trim((string) ($device['product'] ?? '')) ?: (trim(($device['brand'] ?? '').' '.($device['model'] ?? '')) ?: 'Equipo') }}</div>
                                                                 @if(!empty($device['identifier']))
-                                                                    <span class="text-slate-500">IMEI: {{ $device['identifier'] }}</span>
+                                                                    <div class="text-slate-500">IMEI: @include('vistas._copyable_value', ['value' => $device['identifier'], 'label' => 'IMEI'])</div>
                                                                 @endif
                                                             </div>
                                                         @empty
                                                             <span class="text-xs text-slate-500">Sin equipo registrado</span>
                                                         @endforelse
                                                     </td>
-                                                    <td class="break-words px-3 py-3 text-slate-800">{{ trim((string) ($assignment['phone_number'] ?? '')) ?: '—' }}</td>
+                                                    <td class="break-words px-3 py-3 text-slate-800">@include('vistas._copyable_value', ['value' => trim((string) ($assignment['phone_number'] ?? '')) ?: '—', 'label' => 'número telefónico'])</td>
                                                     <td class="break-words px-3 py-3 text-xs text-slate-700">{{ $assignment['service_name'] }}</td>
                                                     <td class="px-3 py-3">
                                                         @if($startAt && $endAt)
@@ -233,7 +246,7 @@
                                                     </td>
                                                     <td class="break-words px-3 py-3">
                                                         @forelse($assignment['technicians'] as $technician)
-                                                            <div class="mb-1 text-xs text-slate-800">{{ $technician['name'] }}</div>
+                                                            <div class="mb-1 text-md text-slate-800">{{ $technician['name'] }}</div>
                                                         @empty
                                                             <span class="text-xs text-slate-500">Sin técnico asignado</span>
                                                         @endforelse
@@ -246,7 +259,7 @@
                                                                 <div class="mb-1 text-xs text-slate-700">
                                                                     {{ trim((string) ($device['product'] ?? '')) ?: (trim(($device['brand'] ?? '').' '.($device['model'] ?? '')) ?: 'Sensor') }}
                                                                     @if(!empty($device['identifier']))
-                                                                        <span class="block text-slate-500">IMEI: {{ $device['identifier'] }}</span>
+                                                                        <span class="block text-slate-500">IMEI: @include('vistas._copyable_value', ['value' => $device['identifier'], 'label' => 'IMEI'])</span>
                                                                     @endif
                                                                 </div>
                                                             @empty
@@ -260,7 +273,7 @@
                                                                 <div class="mb-1 text-xs text-slate-700">
                                                                     {{ trim((string) ($device['product'] ?? '')) ?: (trim(($device['brand'] ?? '').' '.($device['model'] ?? '')) ?: 'Accesorio') }}
                                                                     @if(!empty($device['identifier']))
-                                                                        <span class="block text-slate-500">IMEI: {{ $device['identifier'] }}</span>
+                                                                        <span class="block text-slate-500">IMEI: @include('vistas._copyable_value', ['value' => $device['identifier'], 'label' => 'IMEI'])</span>
                                                                     @endif
                                                                 </div>
                                                             @empty

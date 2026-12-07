@@ -976,7 +976,7 @@ const collectPayload = (panel) => {
         throw new Error('La fecha y hora de fin debe ser posterior al inicio.');
     }
     if (!observation) {
-        throw new Error('La observación es obligatoria.');
+        throw new Error('El comentario es obligatoria.');
     }
 
     const makePayload = (operationId, services, mode) => ({
@@ -1019,6 +1019,8 @@ const openAttendanceModal = async (operationIds, mode = 'attend') => {
             <span class="attendance-muted">Cargando datos de la gestión...</span>
         </div>`;
     modal.hidden = false;
+    document.documentElement.classList.add('programaciones-attendance-modal-open');
+    document.body.classList.add('programaciones-attendance-modal-open');
 
     try {
         const responses = await Promise.all(operationIds.map(async (id) => {
@@ -1055,6 +1057,8 @@ const openAttendanceModal = async (operationIds, mode = 'attend') => {
 
 const closeModal = () => {
     modal.hidden = true;
+    document.documentElement.classList.remove('programaciones-attendance-modal-open');
+    document.body.classList.remove('programaciones-attendance-modal-open');
     panelContainer.innerHTML = '';
     clearError();
     if (savedChanges) {

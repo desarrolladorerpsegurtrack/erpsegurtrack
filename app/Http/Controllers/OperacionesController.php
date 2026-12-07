@@ -202,14 +202,17 @@ class OperacionesController extends Controller
             return $row;
         });
 
+        $authData = $request->session()->get('erp_auth', []);
+        $canEditServiceStatus = collect($authData['roles'] ?? [])
+            ->contains(fn ($role): bool => mb_strtolower(trim((string) $role)) === 'admin')
+            || collect($authData['permissions']['programaciones.operaciones'] ?? [])
+                ->contains('editar');
+
         return view('programaciones.operaciones', [
             'title' => 'Programación: Operaciones',
             'singularTitle' => 'Gestión',
             'items' => $items,
-            'canEditServiceStatus' => collect($request->session()->get('erp_auth.roles', []))
-                ->contains(fn ($role): bool => mb_strtolower(trim((string) $role)) === 'admin')
-                || collect($request->session()->get('erp_auth.permissions.programaciones.operaciones', []))
-                    ->contains('editar'),
+            'canEditServiceStatus' => $canEditServiceStatus,
             'columns' => [
                 ['key' => 'gestionLabel', 'label' => 'Gestión', 'type' => 'custom'],
                 ['key' => 'operationType', 'label' => 'Operación', 'type' => 'text'],

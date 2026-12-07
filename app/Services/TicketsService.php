@@ -213,6 +213,7 @@ class TicketsService
                 }
 
                 foreach (array_merge(
+                    $viewData['componentAssignments']['products'] ?? [],
                     $viewData['componentAssignments']['sensors'] ?? [],
                     $viewData['componentAssignments']['accessories'] ?? []
                 ) as $component) {
@@ -359,6 +360,7 @@ class TicketsService
     private function hasCompleteComponentAssignments(array $viewData, array $submitted): bool
     {
         foreach (array_merge(
+            $viewData['componentAssignments']['products'] ?? [],
             $viewData['componentAssignments']['sensors'] ?? [],
             $viewData['componentAssignments']['accessories'] ?? []
         ) as $component) {
@@ -431,12 +433,14 @@ class TicketsService
         $nros       = $cotizaciones->pluck('nroCotizacion')->toArray();
         $clienteIds = $cotizaciones->pluck('cliente_idcliente')->filter()->unique()->toArray();
 
-        // --- Equipamiento (items tipo Equipo / Equipos) ---
+        // --- Productos que usan red móvil ---
         $equipamiento = DB::table('detallecotizacion as d')
             ->join('almacen as a', 'd.almacen_idalmacen', '=', 'a.idalmacen')
             ->join('tipoelemento as te', 'a.tipoElemento_idtipoElemento', '=', 'te.idtipoElemento')
             ->whereIn('d.cotizacion_nroCotizacion', $nros)
-            ->whereRaw("LOWER(TRIM(te.nombre)) LIKE ?", ['equipo%'])
+            ->whereIn(DB::raw("LOWER(TRIM(COALESCE(a.usaRedMovil, '')))"), ['s', 'si', 'sí', '1', 'y', 'yes'])
+            ->whereRaw("LOWER(TRIM(te.nombre)) NOT LIKE ?", ['%plan%'])
+            ->whereRaw("LOWER(TRIM(te.nombre)) NOT LIKE ?", ['%servicio%'])
             ->select('d.*', 'a.detalle as producto', 'a.cantidadDisponible', 'te.nombre as tipo_nombre')
             ->orderBy('d.iddetalleCotizacion')
             ->get();
@@ -447,12 +451,20 @@ class TicketsService
             ->leftJoin('plataforma as p', 'p.idplataforma', '=', 'te.plataforma_idplataforma')
             ->leftJoin('operador as o', 'o.idoperador', '=', 'a.operador_idoperador')
             ->whereIn('d.cotizacion_nroCotizacion', $nros)
-            ->where('te.nombre', 'not like', '%EQUIP%')
+            ->where(function ($query) {
+                $query->whereNotIn(
+                    DB::raw("LOWER(TRIM(COALESCE(a.usaRedMovil, '')))"),
+                    ['s', 'si', 'sí', '1', 'y', 'yes']
+                )
+                    ->orWhereRaw("LOWER(TRIM(te.nombre)) LIKE ?", ['%plan%'])
+                    ->orWhereRaw("LOWER(TRIM(te.nombre)) LIKE ?", ['%servicio%']);
+            })
             ->select(
                 'd.*',
                 'a.detalle as producto',
                 'a.periodo as periodo',
                 'a.operador_idoperador',
+                'a.usaRedMovil',
                 'te.nombre as tipo_nombre',
                 'p.nombrePlataforma as plataforma',
                 'o.nombre as operador_nombre'
@@ -490,7 +502,11 @@ class TicketsService
 
         $componentAssignments = $this->buildComponentAssignments($equipamiento, $servicios, $selectedAssignments);
         $credentialServices = $this->buildCredentialServices($servicios, $selectedAssignments);
-        $componentItems = array_merge($componentAssignments['sensors'], $componentAssignments['accessories']);
+        $componentItems = array_merge(
+            $componentAssignments['products'],
+            $componentAssignments['sensors'],
+            $componentAssignments['accessories']
+        );
 
         $deviceIds = collect($equipamiento)
             ->pluck('almacen_idalmacen')
@@ -533,6 +549,7 @@ class TicketsService
             $componentItems[$index]['selectedImei'] = $tempData['component_imeis'][$component['detailId']][$component['unitIndex']] ?? '';
         }
         $componentAssignments = [
+            'products' => array_values(array_filter($componentItems, fn($item) => $item['category'] === 'product')),
             'sensors' => array_values(array_filter($componentItems, fn($item) => $item['category'] === 'sensor')),
             'accessories' => array_values(array_filter($componentItems, fn($item) => $item['category'] === 'accessory')),
         ];
@@ -940,6 +957,7 @@ class TicketsService
                     ->all();
 
                 return [
+                    'completion_key' => (string) $first->serviceId.'|'.mb_strtoupper(trim((string) $first->plate)),
                     'detail_id' => (int) $first->detailId,
                     'service_id' => (int) $first->serviceId,
                     'service_name' => trim((string) ($first->serviceName ?? '')) ?: 'Servicio del ticket',
@@ -1108,19 +1126,34 @@ class TicketsService
             ->join('almacen as a', 'd.almacen_idalmacen', '=', 'a.idalmacen')
             ->join('tipoelemento as te', 'a.tipoElemento_idtipoElemento', '=', 'te.idtipoElemento')
             ->whereIn('d.cotizacion_nroCotizacion', $nros)
-            ->where(function ($query) {
-                $query->where('te.nombre', 'like', '%EQUIP%')
-                    ->orWhere('te.nombre', 'like', '%SENSOR%');
-            })
+            ->whereIn(DB::raw("LOWER(TRIM(COALESCE(a.usaRedMovil, '')))"), ['s', 'si', 'sí', '1', 'y', 'yes'])
+            ->whereRaw("LOWER(TRIM(te.nombre)) NOT LIKE ?", ['%plan%'])
+            ->whereRaw("LOWER(TRIM(te.nombre)) NOT LIKE ?", ['%servicio%'])
             ->select('d.*', 'a.detalle as producto', 'a.cantidadDisponible', 'te.nombre as tipo_nombre')
             ->get();
 
         $servicios = DB::table('detallecotizacion as d')
             ->join('almacen as a', 'd.almacen_idalmacen', '=', 'a.idalmacen')
             ->join('tipoelemento as te', 'a.tipoElemento_idtipoElemento', '=', 'te.idtipoElemento')
+            ->leftJoin('cotizacion as c', 'd.cotizacion_nroCotizacion', '=', 'c.nroCotizacion')
             ->whereIn('d.cotizacion_nroCotizacion', $nros)
-            ->where('te.nombre', 'not like', '%EQUIP%')
-            ->select('d.*', 'a.detalle as producto', 'te.nombre as tipo_nombre', 'd.precioUnitario')
+            ->where(function ($query) {
+                $query->whereNotIn(
+                    DB::raw("LOWER(TRIM(COALESCE(a.usaRedMovil, '')))"),
+                    ['s', 'si', 'sí', '1', 'y', 'yes']
+                )
+                    ->orWhereRaw("LOWER(TRIM(te.nombre)) LIKE ?", ['%plan%'])
+                    ->orWhereRaw("LOWER(TRIM(te.nombre)) LIKE ?", ['%servicio%']);
+            })
+            ->select(
+                'd.*',
+                'a.detalle as producto',
+                'a.periodo as periodo',
+                'a.usaRedMovil',
+                'te.nombre as tipo_nombre',
+                'd.precioUnitario',
+                'c.moneda_idmoneda as cotizacion_moneda_id'
+            )
             ->get();
 
         // --- 2. Obtener tipoPedido CT ---
@@ -1349,61 +1382,69 @@ class TicketsService
                     }
                 }
 
-                // --- 7. Crear ServicioCliente con placa y plan ---
+                // --- 7. Crear ServicioCliente solo para servicios con periodo ---
                 $planesArray = $planAssignments[$item->iddetalleCotizacion][$idx] ?? [];
 
-                if ($placa && $primeraCot) {
-                    if (empty($planesArray)) {
+                if ($placa && $primeraCot && !empty($planesArray)) {
+                    if (!is_array($planesArray)) {
+                        $planesArray = [$planesArray];
+                    }
+
+                    foreach ($planesArray as $pIdVal) {
+                        $pId = explode('_', (string) $pIdVal)[0];
+                        $planItem = $pId !== ''
+                            ? $servicios->firstWhere('iddetalleCotizacion', $pId)
+                            : null;
+                        $periodMonths = \App\Support\ServicePeriod::months($planItem->periodo ?? null);
+                        if (!$planItem || $periodMonths === null) {
+                            continue;
+                        }
+
+                        $serviceStart = now();
                         $serviceData = [
                             'cliente_idcliente' => $primeraCot->cliente_idcliente,
                             'vehiculo_placa'    => $placa,
-                            'almacen_idalmacen' => (int) $item->almacen_idalmacen,
-                            'fechaInicio'       => now()->format('Y-m-d H:i:s'),
-                            'fecheVencimiento'  => null,
-                            'monto'             => null,
-                            'moneda_idmoneda'   => $primeraCot->moneda_idmoneda ?? 1,
+                            'almacen_idalmacen' => (int) ($planItem->almacen_idalmacen ?? $item->almacen_idalmacen),
+                            'fechaInicio'       => $serviceStart->format('Y-m-d H:i:s'),
+                            'fecheVencimiento'  => \App\Support\ServicePeriod::addToDate(
+                                $serviceStart->toDateString(),
+                                $periodMonths
+                            )->format('Y-m-d'),
+                            'monto'             => (float) ($planItem->precioUnitario ?? 0),
+                            'moneda_idmoneda'   => $planItem->cotizacion_moneda_id
+                                ?? $primeraCot->moneda_idmoneda
+                                ?? 1,
                             'estado'            => 'activo',
-                            'docReferencia'     => mb_substr($idPedido, 0, 15),
+                            'docReferencia'     => null,
                         ];
                         $serviceId = DB::table('serviciocliente')->insertGetId($serviceData);
+                        $credentialServiceIds[(string) $pId] ??= (int) $serviceId;
                         $this->createServiceDeviceDetail($serviceId, (string) $placa, (string) $imei);
-                        app(CxcService::class)->crearCobroDesdeServicio(array_merge($serviceData, [
+
+                        DB::table('historial_servicio')->insert([
+                            'usuario_usuario' => $currentUser,
+                            'serv_usuario' => $currentUser,
+                            'servicioCliente_idservicioCliente' => $serviceId,
+                            'fecha_accion' => $serviceStart->format('Y-m-d H:i:s'),
+                            'motivo' => 'Creacion',
+                            'descripcion' => trim((string) data_get($tempData, 'comentarios.3', '')),
+                            'doc_referencia' => null,
+                            'dispositivo' => $imei,
+                            'numerotelefono' => $numeroTelef ?: null,
+                        ]);
+
+                        $cxcService = app(CxcService::class);
+                        $serviceCxcId = $cxcService->crearCobroDesdeServicio(array_merge($serviceData, [
                             'idservicioCliente' => $serviceId,
                         ]));
-                    } else {
-                        // For string backwards compatibility just in case, wrap in array if not array
-                        if (!is_array($planesArray)) $planesArray = [$planesArray];
-                        
-                        foreach ($planesArray as $pIdVal) {
-                            $pId = explode('_', (string)$pIdVal)[0];
-                            $planMonto = null;
-                            $planAlmacenId = (int) $item->almacen_idalmacen;
-                            if ($pId) {
-                                $planItem  = $servicios->firstWhere('iddetalleCotizacion', $pId);
-                                $planMonto = $planItem ? (float) ($planItem->precioUnitario ?? 0) : null;
-                                // Usar el almacén del plan específico en lugar del equipo
-                                if ($planItem) {
-                                    $planAlmacenId = (int) ($planItem->almacen_idalmacen ?? $item->almacen_idalmacen);
-                                }
-                            }
-
-                            $serviceData = [
-                                'cliente_idcliente' => $primeraCot->cliente_idcliente,
-                                'vehiculo_placa'    => $placa,
-                                'almacen_idalmacen' => $planAlmacenId,
-                                'fechaInicio'       => now()->format('Y-m-d H:i:s'),
-                                'fecheVencimiento'  => null,
-                                'monto'             => $planMonto,
-                                'moneda_idmoneda'   => $primeraCot->moneda_idmoneda ?? 1,
-                                'estado'            => 'activo',
-                                'docReferencia'     => mb_substr($idPedido, 0, 15),
-                            ];
-                            $serviceId = DB::table('serviciocliente')->insertGetId($serviceData);
-                            $credentialServiceIds[(string) $pId] ??= (int) $serviceId;
-                            $this->createServiceDeviceDetail($serviceId, (string) $placa, (string) $imei);
-                            app(CxcService::class)->crearCobroDesdeServicio(array_merge($serviceData, [
-                                'idservicioCliente' => $serviceId,
-                            ]));
+                        $quotationId = trim((string) ($planItem->cotizacion_nroCotizacion ?? ''));
+                        if ($quotationId !== '') {
+                            $cxcService->aplicarPagoCotizacionAlServicio(
+                                $serviceCxcId,
+                                (int) $serviceId,
+                                $quotationId,
+                                $currentUser
+                            );
                         }
                     }
                 }
@@ -1542,7 +1583,8 @@ class TicketsService
                 foreach (is_array($selectedItems) ? $selectedItems : [] as $selectedId) {
                     [$detailId] = array_pad(explode('_', (string) $selectedId, 2), 2, '');
                     $service = $servicesById->get($detailId);
-                    if (!$service || !str_contains(mb_strtolower((string) ($service->tipo_nombre ?? ''), 'UTF-8'), 'plan')) {
+                    if (!$service
+                        || !str_contains(mb_strtolower((string) ($service->tipo_nombre ?? ''), 'UTF-8'), 'plan')) {
                         continue;
                     }
 
@@ -1568,7 +1610,7 @@ class TicketsService
 
     private function buildComponentAssignments(iterable $equipamiento, iterable $servicios, array $assignments): array
     {
-        $componentsByCategory = ['sensors' => [], 'accessories' => []];
+        $componentsByCategory = ['products' => [], 'sensors' => [], 'accessories' => []];
         $serviceItems = collect($servicios)->keyBy(fn($service) => (string) $service->iddetalleCotizacion);
         $seen = [];
         $positions = [];
@@ -1583,11 +1625,11 @@ class TicketsService
                         continue;
                     }
 
-                    $type = mb_strtolower(trim((string) ($service->tipo_nombre ?? '')), 'UTF-8');
-                    $category = str_contains($type, 'sensor')
-                        ? 'sensor'
-                        : (str_contains($type, 'accesorio') ? 'accessory' : null);
-                    if ($category === null) {
+                    $category = \App\Support\TicketAssignmentCategory::forService(
+                        $service->tipo_nombre ?? null,
+                        $service->usaRedMovil ?? null
+                    );
+                    if (!\in_array($category, ['producto', 'sensor', 'accesorio'], true)) {
                         continue;
                     }
 
@@ -1597,7 +1639,9 @@ class TicketsService
                     }
                     $seen[$componentKey] = true;
 
-                    $bucket = $category === 'sensor' ? 'sensors' : 'accessories';
+                    $bucket = $category === 'producto'
+                        ? 'products'
+                        : ($category === 'sensor' ? 'sensors' : 'accessories');
                     $equipmentSlot = $equipmentId . '_' . (int) $equipmentIndex;
                     $positions[$equipmentSlot][$category] = ($positions[$equipmentSlot][$category] ?? 0) + 1;
                     $componentsByCategory[$bucket][] = [
@@ -1610,7 +1654,9 @@ class TicketsService
                         'producto' => (string) $service->producto,
                         'tipo_nombre' => (string) $service->tipo_nombre,
                         'almacen_idalmacen' => (int) $service->almacen_idalmacen,
-                        'category' => $category,
+                        'category' => $category === 'producto'
+                            ? 'product'
+                            : ($category === 'sensor' ? 'sensor' : 'accessory'),
                     ];
                 }
             }
@@ -1622,6 +1668,7 @@ class TicketsService
     private function persistComponentDevices(array $componentAssignments, array $tempData): void
     {
         foreach (array_merge(
+            $componentAssignments['products'],
             $componentAssignments['sensors'],
             $componentAssignments['accessories']
         ) as $component) {
@@ -1760,7 +1807,7 @@ class TicketsService
             $tempData = is_array($decodedTempData) ? $decodedTempData : [];
 
             $persistedUnitKeys = array_fill_keys(array_keys((array) ($tempData['persisted_units'] ?? [])), true);
-            $preserveExisting = $request->input('action') === 'partial_save';
+            $preserveExisting = in_array($request->input('action'), ['partial_save', 'save_progress'], true);
             $previousOperators = is_array($tempData['operadores'] ?? null)
                 ? $tempData['operadores']
                 : [];
@@ -1785,7 +1832,10 @@ class TicketsService
                 );
             }
 
-            if ($request->has('comentario') && $request->input('action') !== 'partial_save') {
+            if ($request->has('comentario')
+                && $request->input('action') !== 'save_progress'
+                && ($request->input('action') !== 'partial_save'
+                    || trim((string) $request->input('comentario')) !== '')) {
                 if ($vistaId === 1) {
                     $tempData['comentario_vista1'] = trim((string) $request->input('comentario'));
                 }
@@ -1816,7 +1866,7 @@ class TicketsService
                 }
             }
 
-            if ($request->has('comentario_devolucion') && $request->input('action') !== 'partial_save') {
+            if ($request->has('comentario_devolucion') && !in_array($request->input('action'), ['partial_save', 'save_progress'], true)) {
                 $tempData['comentario_devolucion'] = trim((string) $request->input('comentario_devolucion'));
             }
 
@@ -1849,7 +1899,7 @@ class TicketsService
                 }
             }
 
-            if ($vistaId === 5 && $request->has('credenciales')) {
+            if ($vistaId === 5 && $request->has('credenciales') && $request->input('action') !== 'save_progress') {
                 $savedAt = now()->format('Y-m-d H:i:s');
                 $tempData['credenciales'] = [];
                 foreach ($request->input('credenciales', []) as $detailId => $credential) {
@@ -1866,20 +1916,41 @@ class TicketsService
                 }
             }
 
-            if ($request->has('personalReceptor') && $request->input('action') !== 'partial_save') {
+            if ($request->has('personalReceptor') && !in_array($request->input('action'), ['partial_save', 'save_progress'], true)) {
                 $tempData['personalReceptor'] = $request->input('personalReceptor');
             }
 
-            if ($request->has('personalEmisor') && $request->input('action') !== 'partial_save') {
+            if ($request->has('personalEmisor') && !in_array($request->input('action'), ['partial_save', 'save_progress'], true)) {
                 $tempData['personalEmisor'] = $request->input('personalEmisor');
             }
 
-            if ($vistaId === 1 && $request->input('action') !== 'partial_save') {
-                $tempData['cliente_nuevo'] = $request->boolean('cliente_nuevo');
-                if (!$tempData['cliente_nuevo']) {
-                    $tempData['credenciales'] = [];
+            if ($request->has('row_completion_present')
+                && in_array($request->input('action'), ['save_progress', 'complete', 'confirm', 'next', 'save', 'finish'], true)) {
+                $tempData['row_completion'] = is_array($tempData['row_completion'] ?? null)
+                    ? $tempData['row_completion']
+                    : [];
+                $tempData['row_completion_saved'] = is_array($tempData['row_completion_saved'] ?? null)
+                    ? $tempData['row_completion_saved']
+                    : [];
+                $tempData['row_completion_users'] = is_array($tempData['row_completion_users'] ?? null)
+                    ? $tempData['row_completion_users']
+                    : [];
+                $selectedRows = $request->input("row_completion.{$vistaId}", []);
+                $tempData['row_completion'][$vistaId] = is_array($selectedRows)
+                    ? array_values(array_unique(array_map('strval', $selectedRows)))
+                    : [];
+                $tempData['row_completion_saved'][$vistaId] = true;
+                $tempData['row_completion_users'][$vistaId] = $currentUser;
+            }
+
+            if ($vistaId === 1 && $request->input('action') !== 'save_progress') {
+                if ($request->input('action') !== 'partial_save') {
+                    $tempData['cliente_nuevo'] = $request->boolean('cliente_nuevo');
+                    if (!$tempData['cliente_nuevo']) {
+                        $tempData['credenciales'] = [];
+                    }
+                    $tempData['personalEmisor'] = $currentUser;
                 }
-                $tempData['personalEmisor'] = $currentUser;
                 if ($request->has('referencia_cliente')) {
                     $reference = $request->input('referencia_cliente', []);
                     $tempData['referencia_cliente'] = [
@@ -1892,7 +1963,7 @@ class TicketsService
                 }
             }
 
-            if ($vistaId === 2 && $request->input('action') !== 'partial_save') {
+            if ($vistaId === 2 && !in_array($request->input('action'), ['partial_save', 'save_progress'], true)) {
                 $tempData['personalReceptor'] = $currentUser;
                 if (!isset($tempData['fechaHoraRecepcion'])) {
                     $tempData['fechaHoraRecepcion'] = now()->format('Y-m-d H:i:s');
@@ -2081,6 +2152,7 @@ class TicketsService
                         ->get([
                             'current_progress.flujoregla_idflujoregla',
                             'current_progress.resultado',
+                            'current_progress.detalle',
                             'current_progress.idhistorialflujo',
                             'current_progress.usuario_usuario',
                         ])
@@ -2090,24 +2162,39 @@ class TicketsService
                         $result = $latestRuleProgress->get($rule->idflujoregla)->resultado ?? null;
                         return in_array($result, ['completado', 'finalizado'], true);
                     });
-                    $lastCompletedRule = $completedRules
-                        ->sortBy(fn ($rule) => $latestRuleProgress->get($rule->idflujoregla)->idhistorialflujo ?? 0)
-                        ->last();
+                    $lastActivityRule = $reglas->filter(function ($rule) use ($latestRuleProgress): bool {
+                        $ruleProgress = $latestRuleProgress->get($rule->idflujoregla);
+                        $result = (string) ($ruleProgress->resultado ?? '');
+                        $isCompleted = in_array($result, ['completado', 'finalizado'], true);
+                        $isPartial = $result === 'pendiente'
+                            && str_starts_with(trim((string) ($ruleProgress->detalle ?? '')), 'Avance parcial:');
+
+                        return $isCompleted || $isPartial;
+                    })->sortBy(
+                        fn ($rule) => $latestRuleProgress->get($rule->idflujoregla)->idhistorialflujo ?? 0
+                    )->last();
+                    $progressedRules = $reglas->filter(function ($rule) use ($latestRuleProgress): bool {
+                        $ruleProgress = $latestRuleProgress->get($rule->idflujoregla);
+                        $result = (string) ($ruleProgress->resultado ?? '');
+                        return in_array($result, ['completado', 'finalizado'], true)
+                            || ($result === 'pendiente'
+                                && str_starts_with(trim((string) ($ruleProgress->detalle ?? '')), 'Avance parcial:'));
+                    });
                     $nextPendingRule = $reglas->first(function ($rule) use ($latestRuleProgress): bool {
                         $result = $latestRuleProgress->get($rule->idflujoregla)->resultado ?? null;
                         return !in_array($result, ['completado', 'finalizado'], true);
                     });
 
-                    $faseTexto = 'Avance: ' . $completedRules->count() . ' de ' . $reglas->count();
-                    $etapaRealizada = $lastCompletedRule
-                        ? (trim((string) ($lastCompletedRule->vista_nombre ?? '')) ?: 'Vista ' . $lastCompletedRule->vista_idvista)
+                    $faseTexto = 'Avance: ' . $progressedRules->count() . ' de ' . $reglas->count();
+                    $etapaRealizada = $lastActivityRule
+                        ? (trim((string) ($lastActivityRule->vista_nombre ?? '')) ?: 'Vista ' . $lastActivityRule->vista_idvista)
                         : '-';
-                    $lastCompletedProgress = $lastCompletedRule
-                        ? $latestRuleProgress->get($lastCompletedRule->idflujoregla)
+                    $lastActivityProgress = $lastActivityRule
+                        ? $latestRuleProgress->get($lastActivityRule->idflujoregla)
                         : null;
-                    $lastCompletedUsername = trim((string) ($lastCompletedProgress->usuario_usuario ?? ''));
-                    $etapaRealizadaUsuario = $lastCompletedUsername !== ''
-                        ? $this->resolveUserDisplayNameFromUsername($lastCompletedUsername)
+                    $lastActivityUsername = trim((string) ($lastActivityProgress->usuario_usuario ?? ''));
+                    $etapaRealizadaUsuario = $lastActivityUsername !== ''
+                        ? $this->resolveUserDisplayNameFromUsername($lastActivityUsername)
                         : null;
                     $etapaPendiente = $nextPendingRule
                         ? (trim((string) ($nextPendingRule->vista_nombre ?? '')) ?: 'Vista ' . $nextPendingRule->vista_idvista)

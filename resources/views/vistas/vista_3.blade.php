@@ -16,6 +16,7 @@
 @endsection
 @section('content')
     @php
+        $persistedUnitLookup = array_fill_keys($persistedUnits ?? [], true);
         $equipmentUnitCount = collect($equipamiento ?? [])->sum(fn ($equipment) => (int) ($equipment->cantidad ?? 0));
         $completeUnitCount = count($completeEquipmentUnitKeys ?? []);
         $pendingUnitCount = max(0, $equipmentUnitCount - $completeUnitCount);
@@ -70,13 +71,13 @@
                                         Datos del Cliente
                                     </h3>
                                     <div class="space-y-2 text-sm text-slate-800">
-                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Fecha Emisión:</strong> {{ $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-' }}</div>
-                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong> {{ data_get($cot, 'cliente_idcliente', '-') }}</div>
-                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Cliente:</strong> {{ $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-' }}</div>
-                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Correo:</strong> {{ $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo' }}</div>
-                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Teléfono:</strong> {{ $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono' }}</div>
-                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Dirección:</strong> {{ $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección' }}</div>
-                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Grupo Cliente:</strong> {{ $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo' }}</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Fecha Emisión:</strong> @include('vistas._copyable_value', ['value' => $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-', 'label' => 'fecha de emisión'])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong> @include('vistas._copyable_value', ['value' => data_get($cot, 'cliente_idcliente', '-'), 'label' => $clienteTipo])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Cliente:</strong> @include('vistas._copyable_value', ['value' => $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-', 'label' => 'cliente'])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Correo:</strong> @include('vistas._copyable_value', ['value' => $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo', 'label' => 'correo'])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Teléfono:</strong> @include('vistas._copyable_value', ['value' => $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono', 'label' => 'teléfono'])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Dirección:</strong> @include('vistas._copyable_value', ['value' => $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección', 'label' => 'dirección'])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Grupo Cliente:</strong> @include('vistas._copyable_value', ['value' => $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo', 'label' => 'grupo de cliente'])</div>
                                     </div>
                                 </div>
 
@@ -112,6 +113,7 @@
                             $assignmentCategoryDefinitions = [
                                 'plan' => ['label' => 'Planes', 'width' => 360],
                                 'servicio' => ['label' => 'Servicios', 'width' => 380],
+                                'producto' => ['label' => 'Productos / IMEI', 'width' => 420],
                                 'sensor' => ['label' => 'Sensores / IMEI', 'width' => 420],
                                 'accesorio' => ['label' => 'Accesorios / IMEI', 'width' => 420],
                             ];
@@ -124,12 +126,10 @@
                                         $assignedService = collect($servicios ?? [])->firstWhere('iddetalleCotizacion', $serviceId);
                                         if (!$assignedService) continue;
 
-                                        $serviceType = mb_strtolower((string) ($assignedService->tipo_nombre ?? ''), 'UTF-8');
-                                        $assignedCategory = str_contains($serviceType, 'plan')
-                                            ? 'plan'
-                                            : (str_contains($serviceType, 'servicio')
-                                                ? 'servicio'
-                                                : (str_contains($serviceType, 'sensor') ? 'sensor' : 'accesorio'));
+                                        $assignedCategory = \App\Support\TicketAssignmentCategory::forService(
+                                            $assignedService->tipo_nombre ?? null,
+                                            $assignedService->usaRedMovil ?? null
+                                        );
                                         $usedAssignmentCategories[$assignedCategory] = true;
                                     }
                                 }
@@ -138,7 +138,7 @@
                                 $assignmentCategoryDefinitions,
                                 $usedAssignmentCategories
                             );
-                            $summaryTableWidth = 980;
+                            $summaryTableWidth = 1044;
                             foreach ($visibleAssignmentCategories as $categoryDefinition) {
                                 $summaryTableWidth += $categoryDefinition['width'];
                             }
@@ -148,6 +148,11 @@
                                 <table class="w-full table-fixed text-left text-sm text-slate-600" style="min-width: {{ $summaryTableWidth }}px;">
                                     <thead class="bg-slate-200 text-xs uppercase tracking-[0.16em] text-slate-700">
                                         <tr>
+                                            <th class="whitespace-nowrap px-2 py-3 text-center" style="width: 64px;">
+                                                <input type="checkbox" data-row-completion-toggle
+                                                    class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
+                                                    aria-label="Marcar o desmarcar todas las filas">
+                                            </th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 300px;">Producto / IMEI</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 220px;">Placa / Vehículo</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 240px;">Número Telefónico</th>
@@ -168,6 +173,7 @@
                                                     $assignedByCategory = [
                                                         'plan' => [],
                                                         'servicio' => [],
+                                                        'producto' => [],
                                                         'sensor' => [],
                                                         'accesorio' => [],
                                                     ];
@@ -177,12 +183,10 @@
                                                         $service = collect($servicios ?? [])->firstWhere('iddetalleCotizacion', $detailId);
                                                         if (!$service) continue;
 
-                                                        $type = mb_strtolower((string) ($service->tipo_nombre ?? ''), 'UTF-8');
-                                                        $category = str_contains($type, 'plan')
-                                                            ? 'plan'
-                                                            : (str_contains($type, 'servicio')
-                                                                ? 'servicio'
-                                                                : (str_contains($type, 'sensor') ? 'sensor' : 'accesorio'));
+                                                        $category = \App\Support\TicketAssignmentCategory::forService(
+                                                            $service->tipo_nombre ?? null,
+                                                            $service->usaRedMovil ?? null
+                                                        );
                                                         $period = $category === 'plan'
                                                             ? \App\Support\ServicePeriod::label($service->periodo ?? null)
                                                             : '';
@@ -192,11 +196,13 @@
                                                             'plataforma' => $category === 'plan' ? trim((string) ($service->plataforma ?? '')) : '',
                                                         ];
 
-                                                        if (in_array($category, ['sensor', 'accesorio'], true)) {
+                                                        if (in_array($category, ['producto', 'sensor', 'accesorio'], true)) {
                                                             $componentKey = $detailId . '_' . (int) $unitIndex;
-                                                            $componentList = $category === 'sensor'
-                                                                ? ($componentAssignments['sensors'] ?? [])
-                                                                : ($componentAssignments['accessories'] ?? []);
+                                                            $componentList = $category === 'producto'
+                                                                ? ($componentAssignments['products'] ?? [])
+                                                                : ($category === 'sensor'
+                                                                    ? ($componentAssignments['sensors'] ?? [])
+                                                                    : ($componentAssignments['accessories'] ?? []));
                                                             $component = collect($componentList)->first(function ($entry) use ($componentKey, $item, $i) {
                                                                 return $entry['key'] === $componentKey
                                                                     && $entry['equipmentDetailId'] === (string) $item->iddetalleCotizacion
@@ -215,12 +221,45 @@
                                                         ->values();
                                                 @endphp
                                                 <tr class="border-t border-slate-300 bg-white">
+                                                    @php
+                                                        $rowCompletionKey = (string) $item->iddetalleCotizacion . ':' . $i;
+                                                        $isPersistedUnit = isset($persistedUnitLookup[$rowCompletionKey]);
+                                                    @endphp
+                                                    <td class="px-2 py-4 text-center">
+                                                        <input type="checkbox" data-row-completion-item form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $rowCompletionKey }}"
+                                                            class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
+                                                            aria-label="Marcar fila {{ $i + 1 }} como completada"
+                                                            @checked($isPersistedUnit || in_array($rowCompletionKey, $rowCompletionSelected ?? [], true))
+                                                            @disabled($isPersistedUnit)>
+                                                    </td>
                                                     <td class="px-2 py-2 text-slate-900">
                                                         <div class="font-semibold">{{ $item->producto }}</div>
-                                                        <div class="mt-1 text-sm text-slate-900">IMEI: {{ $imeiRaw !== '' ? $imeiRaw : 'No asignado' }}</div>
+                                                        <div class="mt-1 inline-flex max-w-full flex-wrap items-center gap-1 text-sm text-slate-900">
+                                                            <span>IMEI: {{ $imeiRaw !== '' ? $imeiRaw : 'No asignado' }}</span>
+                                                            <span role="button" tabindex="0" class="inline-flex cursor-pointer rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary" data-copy-value="{{ $imeiRaw !== '' ? $imeiRaw : 'No asignado' }}" aria-label="Copiar IMEI" title="Copiar IMEI">
+                                                                <i data-lucide="copy" class="h-4 w-4" aria-hidden="true"></i>
+                                                            </span>
+                                                            <span class="text-xs text-green-700" data-copy-feedback aria-live="polite"></span>
+                                                        </div>
                                                     </td>
-                                                    <td class="px-2 py-2 text-slate-900">{{ $placaRaw !== '' ? $placaRaw : 'Falta placa' }}</td>
-                                                    <td class="px-2 py-2 text-slate-900">{{ $numeroRaw !== '' ? $numeroRaw : 'Sin número' }}</td>
+                                                    <td class="px-2 py-2 text-slate-900">
+                                                        <div class="inline-flex max-w-full flex-wrap items-center gap-1">
+                                                            <span>{{ $placaRaw !== '' ? $placaRaw : 'Falta placa' }}</span>
+                                                            <span role="button" tabindex="0" class="inline-flex cursor-pointer rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary" data-copy-value="{{ $placaRaw !== '' ? $placaRaw : 'Falta placa' }}" aria-label="Copiar placa" title="Copiar placa">
+                                                                <i data-lucide="copy" class="h-4 w-4" aria-hidden="true"></i>
+                                                            </span>
+                                                            <span class="text-xs text-green-700" data-copy-feedback aria-live="polite"></span>
+                                                        </div>
+                                                    </td>
+                                                    <td class="px-2 py-2 text-slate-900">
+                                                        <div class="inline-flex max-w-full flex-wrap items-center gap-1">
+                                                            <span>{{ $numeroRaw !== '' ? $numeroRaw : 'Sin número' }}</span>
+                                                            <span role="button" tabindex="0" class="inline-flex cursor-pointer rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary" data-copy-value="{{ $numeroRaw !== '' ? $numeroRaw : 'Sin número' }}" aria-label="Copiar número" title="Copiar número">
+                                                                <i data-lucide="copy" class="h-4 w-4" aria-hidden="true"></i>
+                                                            </span>
+                                                            <span class="text-xs text-green-700" data-copy-feedback aria-live="polite"></span>
+                                                        </div>
+                                                    </td>
                                                     <td class="px-2 py-2 align-top text-slate-900">
                                                         @if($platforms->isEmpty())
                                                             <span class="text-slate-500">Sin plataforma</span>
@@ -242,7 +281,13 @@
                                                                         <li class="mb-2 break-words text-slate-700">
                                                                             <div class="font-semibold">{{ $assignment['producto'] }}</div>
                                                                             @if($assignment['imei'] !== null)
-                                                                                <div class="text-sm text-slate-900">IMEI: {{ $assignment['imei'] }}</div>
+                                                                                <div class="inline-flex max-w-full flex-wrap items-center gap-1 text-sm text-slate-900">
+                                                                                    <span>IMEI: {{ $assignment['imei'] }}</span>
+                                                                                    <span role="button" tabindex="0" class="inline-flex cursor-pointer rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary" data-copy-value="{{ $assignment['imei'] }}" aria-label="Copiar IMEI" title="Copiar IMEI">
+                                                                                        <i data-lucide="copy" class="h-4 w-4" aria-hidden="true"></i>
+                                                                                    </span>
+                                                                                    <span class="text-xs text-green-700" data-copy-feedback aria-live="polite"></span>
+                                                                                </div>
                                                                             @endif
                                                                         </li>
                                                                     @endforeach

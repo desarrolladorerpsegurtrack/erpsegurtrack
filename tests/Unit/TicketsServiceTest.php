@@ -12,6 +12,24 @@ use Tests\TestCase;
 
 class TicketsServiceTest extends TestCase
 {
+    public function test_vista_seven_displays_finalization_errors(): void
+    {
+        session()->flash('error', 'No se pudo finalizar el ticket.');
+
+        $html = view('vistas.vista_7', [
+            'title' => 'Resumen Final del Ticket',
+            'ticket' => (object) ['idticket' => 1],
+            'vista' => (object) ['idvista' => 7],
+            'currentStep' => 7,
+            'totalSteps' => 7,
+            'cotizaciones' => [],
+            'readerMode' => false,
+        ])->render();
+
+        $this->assertStringContainsString('role="alert"', $html);
+        $this->assertStringContainsString('No se pudo finalizar el ticket.', $html);
+    }
+
     public function test_view_can_advance_only_when_it_has_data_to_process_or_confirm(): void
     {
         $service = new TicketsService();
@@ -104,6 +122,25 @@ class TicketsServiceTest extends TestCase
         $this->assertFalse($service->canAdvanceView(8, ['equipamiento' => [(object) ['id' => 1]]]));
     }
 
+    public function test_view_seven_requires_all_equipment_assignments_without_row_checkboxes(): void
+    {
+        $service = new TicketsService();
+        $incomplete = (object) [
+            'iddetalleCotizacion' => 10,
+            'cantidad' => 2,
+            'imeis_seleccionados' => ['IMEI-10'],
+            'placas_seleccionadas' => ['ABC-123'],
+            'numeros_seleccionados' => ['999111222'],
+        ];
+        $complete = clone $incomplete;
+        $complete->imeis_seleccionados = ['IMEI-10', 'IMEI-11'];
+        $complete->placas_seleccionadas = ['ABC-123', 'DEF-456'];
+        $complete->numeros_seleccionados = ['999111222', '999111223'];
+
+        $this->assertFalse($service->canAdvanceView(7, ['equipamiento' => [$incomplete]]));
+        $this->assertTrue($service->canAdvanceView(7, ['equipamiento' => [$complete]]));
+    }
+
     public function test_actions_partial_hides_save_button_when_view_has_no_data(): void
     {
         $html = view('vistas._actions', [
@@ -115,6 +152,57 @@ class TicketsServiceTest extends TestCase
 
         $this->assertStringContainsString('Cancelar', $html);
         $this->assertStringNotContainsString('Guardar', $html);
+    }
+
+    public function test_view_seven_actions_do_not_require_row_completion_selection(): void
+    {
+        $html = view('vistas._actions', [
+            'ticket' => (object) ['idticket' => 1],
+            'vista' => (object) ['idvista' => 7],
+            'canAdvance' => true,
+            'canSaveRowProgress' => true,
+        ])->render();
+
+        $this->assertSame(0, preg_match('/<button\b[^>]*\bdata-row-completion-submit\b/s', $html));
+        $this->assertStringNotContainsString('name="row_completion_present"', $html);
+    }
+
+    public function test_annulled_ticket_shows_anulado_instead_of_an_action(): void
+    {
+        foreach ([true, false] as $canAttend) {
+            $html = view('ticket.partials.actions-cell', [
+                'row' => (object) ['idticket' => 1, 'estado' => 'Anulado'],
+                'canAttend' => $canAttend,
+            ])->render();
+
+            $this->assertStringContainsString('Anulado', $html);
+            $this->assertStringNotContainsString('Gestionar', $html);
+            $this->assertStringNotContainsString('Seguimiento', $html);
+        }
+    }
+
+    public function test_resolved_ticket_opens_permitted_views_from_purple_finalizado_action(): void
+    {
+        $html = view('ticket.partials.actions-cell', [
+            'row' => (object) ['idticket' => 1, 'estado' => 'Resuelto'],
+            'canAttend' => true,
+        ])->render();
+
+        $this->assertStringContainsString('Finalizado', $html);
+        $this->assertStringNotContainsString('Gestionar', $html);
+        $this->assertStringContainsString('data-ticket-vistas-toggle', $html);
+        $this->assertStringContainsString('background-color: #7e22ce;', $html);
+    }
+
+    public function test_resolved_ticket_without_view_permission_remains_follow_up_only(): void
+    {
+        $html = view('ticket.partials.actions-cell', [
+            'row' => (object) ['idticket' => 1, 'estado' => 'Resuelto'],
+            'canAttend' => false,
+        ])->render();
+
+        $this->assertStringContainsString('Seguimiento', $html);
+        $this->assertStringNotContainsString('data-ticket-vistas-toggle', $html);
     }
 
     public function test_actions_keep_advance_button_visible_on_views_one_and_two(): void
@@ -274,7 +362,7 @@ class TicketsServiceTest extends TestCase
                 'placas_seleccionadas' => ['ABC-123'],
                 'numeros_seleccionados' => [''],
             ]],
-            'componentAssignments' => ['sensors' => [], 'accessories' => []],
+            'componentAssignments' => ['products' => [], 'sensors' => [], 'accessories' => []],
             'tempData' => [],
             'advanceUrl' => '/advance',
             'cancelUrl' => '/cancel',
@@ -651,6 +739,62 @@ class TicketsServiceTest extends TestCase
             $this->assertSame('IMEI-NUEVO', $savedData['imeis']['10'][1]);
             $this->assertSame('DEF-456', $savedData['placas']['10'][1]);
             $this->assertSame('988111222', $savedData['numeros']['10'][1]);
+        } finally {
+            Schema::dropIfExists('ticket');
+        }
+    }
+
+    public function test_partial_save_persists_vista_one_comment_and_reference_without_changing_saved_units(): void
+    {
+        Schema::dropIfExists('ticket');
+        Schema::create('ticket', function (Blueprint $table): void {
+            $table->unsignedBigInteger('idticket')->primary();
+            $table->text('temp_data')->nullable();
+        });
+        DB::table('ticket')->insert([
+            'idticket' => 1,
+            'temp_data' => json_encode([
+                'persisted_units' => ['10:0' => '2026-12-04 10:00:00'],
+                'placas' => ['10' => [0 => 'ABC-123', 1 => '']],
+                'operadores' => ['10' => [0 => '1', 1 => '']],
+                'comentario_vista1' => 'Comentario anterior',
+                'referencia_cliente' => [
+                    'fecha_inicio' => '2026-12-08T08:00',
+                    'fecha_fin' => '2026-12-08T23:59',
+                    'ubicacion' => 'Ubicación anterior',
+                    'latitud' => '-12.0464',
+                    'longitud' => '-77.0428',
+                ],
+            ]),
+        ]);
+
+        try {
+            $savedData = (new TicketsService())->persistTempSession(
+                Request::create('/', 'POST', [
+                    'action' => 'partial_save',
+                    'placas' => ['10' => [0 => 'XYZ-999', 1 => 'DEF-456']],
+                    'operadores' => ['10' => [0 => '2', 1 => '2']],
+                    'comentario' => 'Comentario nuevo',
+                    'referencia_cliente' => [
+                        'fecha_inicio' => '2026-12-09T08:00',
+                        'fecha_fin' => '2026-12-09T23:59',
+                        'ubicacion' => 'Ubicación nueva',
+                        'latitud' => '-12.0500',
+                        'longitud' => '-77.0500',
+                    ],
+                ]),
+                1,
+                'ticket_temp_1',
+                1,
+                'operador'
+            );
+
+            $this->assertSame('ABC-123', $savedData['placas']['10'][0]);
+            $this->assertSame('DEF-456', $savedData['placas']['10'][1]);
+            $this->assertSame('Comentario nuevo', $savedData['comentario_vista1']);
+            $this->assertSame('Ubicación nueva', $savedData['referencia_cliente']['ubicacion']);
+            $this->assertSame('-12.0500', $savedData['referencia_cliente']['latitud']);
+            $this->assertSame('-77.0500', $savedData['referencia_cliente']['longitud']);
         } finally {
             Schema::dropIfExists('ticket');
         }

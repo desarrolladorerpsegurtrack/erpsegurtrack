@@ -84,15 +84,23 @@
                 ],
                 'records' => []
             ];
+            $serviceVehicleGroup = $groupsByKey->get('vehiculos_por_servicio') ?? ['records' => []];
+            $vehicleDisplayRecords = collect($vehicleGroup['records'] ?? [])
+                ->map(function ($record) {
+                    $record['_service_specific'] = false;
+                    return $record;
+                })
+                ->concat(collect($serviceVehicleGroup['records'] ?? [])->map(function ($record) {
+                    $record['_service_specific'] = true;
+                    return $record;
+                }))
+                ->values();
 
             $hasServices = !empty($serviceGroup['records']);
             $hasVehicles = !empty($vehicleGroup['records']);
             $serviceTypeCount = collect($serviceGroup['records'] ?? [])->count();
-            $serviceVehicleCount = collect($serviceGroup['records'] ?? [])
-                ->flatMap(function ($service) {
-                    $plates = $service['vehicle_plates'] ?? [];
-                    return !empty($plates) ? $plates : [data_get($service, 'vehiculo_placa')];
-                })
+            $clientVehicleCount = collect($vehicleGroup['records'] ?? [])
+                ->pluck('placa')
                 ->filter(fn ($plate) => trim((string) $plate) !== '')
                 ->unique()
                 ->count();
@@ -142,7 +150,7 @@
                                 </div>
                                 <div class="ml-auto flex shrink-0 items-center gap-4 text-sm font-semibold text-slate-800">
                                     <span>N° Tipo Servicios: {{ $serviceTypeCount }}</span>
-                                    <span>N° Vehículos: {{  $serviceVehicleCount }}</span>
+                                    <span>N° Vehículos: {{ $clientVehicleCount }}</span>
                                 </div>
                             </div>
                             <div style="max-height: 200px; overflow-x: auto; overflow-y: auto;">
@@ -192,6 +200,7 @@
                                             <tr style="{{ $recVigenteStyle }}" class="bg-slate-100 border-b border-black hover:bg-slate-200 cursor-pointer transition-colors service-row-clickable"
                                                 data-service-type="{{ $record['almacen_detalle'] ?? '' }}"
                                                 data-service-plates='@json($record['vehicle_plates'] ?? [])'
+                                                data-service-ids='@json($record['service_ids'] ?? [])'
                                                 data-service-id="{{ $record['idservicioCliente'] ?? '' }}">
                                                 @foreach(($serviceGroup['columns'] ?? []) as $columnIndex => $column)
                                                     @php
@@ -283,7 +292,7 @@
                                 </div>
                                 <div class="ml-auto flex shrink-0 items-center gap-4 text-sm font-semibold text-slate-800">
                                     <span>N° Tipo Servicios: {{ $serviceTypeCount }}</span>
-                                    <span>N° Vehículos: {{ $serviceVehicleCount }}</span>
+                                    <span>N° Vehículos: <span class="lvl2-vehicle-count">{{ $clientVehicleCount }}</span></span>
                                 </div>
                             </div>
                             <div style="max-width: 100%; max-height: 200px; overflow-x: auto; overflow-y: auto;">
@@ -310,21 +319,23 @@
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        @foreach(($vehicleGroup['records'] ?? []) as $record)
+                                        @foreach($vehicleDisplayRecords as $record)
                                             @php
+                                                $isServiceSpecific = !empty($record['_service_specific']);
                                                 $editConfig = $relationEditRoutes['vehiculos'] ?? null;
                                                 $editValue = $editConfig ? data_get($record, $editConfig['key']) : null;
                                                 $recFecha = data_get($record, 'fechaAsignacion') ?? data_get($record, 'fecha_asignacion') ?? null;
                                                 $recVigenteStyle = '';
-                                                if (!empty($recFecha) && !empty($vehicleMaxTs)) {
+                                                if (!$isServiceSpecific && !empty($recFecha) && !empty($vehicleMaxTs)) {
                                                     $recTs = @strtotime($recFecha);
                                                     if ($recTs !== false && $recTs === $vehicleMaxTs) {
                                                         $recVigenteStyle = 'color: #dc2626 !important;';
                                                     }
                                                 }
                                             @endphp
-                                            <tr style="{{ $recVigenteStyle }}; width: 100%;" class="bg-slate-100 border-b border-black hover:bg-slate-200 transition-colors vehicle-row-clickable"
-                                                data-placa="{{ $record['placa'] ?? '' }}">
+                                            <tr style="{{ $recVigenteStyle }}; width: 100%;" class="bg-slate-100 border-b border-black hover:bg-slate-200 transition-colors vehicle-row-clickable {{ $isServiceSpecific ? 'service-vehicle-row-clickable hidden' : '' }}"
+                                                data-placa="{{ $record['placa'] ?? '' }}"
+                                                data-service-id="{{ $isServiceSpecific ? ($record['service_id'] ?? '') : '' }}">
                                                 @foreach(($vehicleGroup['columns'] ?? []) as $columnIndex => $column)
                                                     @php
                                                         $relationValue = data_get($record, $column['key'] ?? '') ?? '-';

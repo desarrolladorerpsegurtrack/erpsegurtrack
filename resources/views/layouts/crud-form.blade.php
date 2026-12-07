@@ -2179,7 +2179,7 @@
                 <div class="col-span-12">
                     <!-- HEADER -->
                     <div class="panel panel-header mb-6 flex items-center justify-between gap-3">
-                        <h1 class="min-w-0 flex-1 truncate text-xl font-semibold text-slate-900">{{ $title ?? 'Formulario' }}</h1>
+                        <h1 class="min-w-0 flex-1 truncate text-xl font-bold text-slate-900">{{ $title ?? 'Formulario' }}</h1>
                         <a href="{{ $backRoute }}" class="shrink-0 transition duration-200 border shadow-sm inline-flex items-center justify-center py-2 px-3 rounded-md font-medium cursor-pointer focus:ring-4 focus:ring-primary focus:ring-opacity-20 focus-visible:outline-none dark:focus:ring-slate-700 dark:focus:ring-opacity-50 [&:hover:not(:disabled)]:bg-opacity-90 [&:hover:not(:disabled)]:border-opacity-90 [&:not(button)]:text-center disabled:opacity-70 disabled:cursor-not-allowed border-secondary text-slate-500 dark:border-darkmode-100/40 dark:text-slate-300 [&:hover:not(:disabled)]:bg-secondary/20 [&:hover:not(:disabled)]:dark:bg-darkmode-100/10" style="border-color:#000000;color:#000000;">
                             <i data-tw-merge="" data-lucide="arrow-left" class="mr-2 h-4 w-4 stroke-[1.3]"></i>
                             Volver
@@ -3565,7 +3565,7 @@
                         </div>
 
                         @if(!empty($extraSections) && is_array($extraSections))
-                            <div class="mt-8 space-y-6">
+                            <div class="mt-4 space-y-6">
                                 @foreach($extraSections as $extraSection)
                                     @include($extraSection['view'], $extraSection['data'] ?? [])
                                 @endforeach

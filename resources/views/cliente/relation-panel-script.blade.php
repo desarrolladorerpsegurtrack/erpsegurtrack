@@ -15,6 +15,7 @@
                 sep1: panel.querySelector('.sep-1'),
                 sep2: panel.querySelector('.sep-2'),
                 lvl2TitleLabel: panel.querySelector('.lvl2-title-label'),
+                lvl2VehicleCount: panel.querySelector('.lvl2-vehicle-count'),
                 hasServices: panel.getAttribute('data-has-services') === 'true',
                 hasVehicles: panel.getAttribute('data-has-vehicles') === 'true',
             };
@@ -36,33 +37,46 @@
             }
             else if (level === 2 && ctx.lvl2Container) {
                 ctx.lvl2Container.classList.remove('hidden');
-                const rows = ctx.lvl2Container.querySelectorAll('.vehicle-row-clickable');
+                const rows = Array.from(ctx.lvl2Container.querySelectorAll('.vehicle-row-clickable'));
+                const clientRows = rows.filter(row => !row.classList.contains('service-vehicle-row-clickable'));
+                const serviceRows = rows.filter(row => row.classList.contains('service-vehicle-row-clickable'));
                 const noRecordsRow = ctx.lvl2Container.querySelector('.no-records-row');
-                let visibleCount = 0;
 
                 const hasServicePlateFilter = Array.isArray(contextData.placas) || Boolean(contextData.placa);
                 const servicePlates = Array.isArray(contextData.placas)
                     ? contextData.placas
                     : (contextData.placa ? [contextData.placa] : []);
+                const serviceIds = Array.isArray(contextData.serviceIds)
+                    ? contextData.serviceIds.map(String)
+                    : [];
 
-                if (hasServicePlateFilter) {
-                    rows.forEach(row => {
-                        if (servicePlates.includes(row.getAttribute('data-placa'))) {
+                if (serviceIds.length > 0) {
+                    rows.forEach(row => row.classList.add('hidden'));
+                    serviceRows.forEach(row => {
+                        if (serviceIds.includes(String(row.getAttribute('data-service-id')))) {
                             row.classList.remove('hidden');
-                            visibleCount++;
-                        } else {
-                            row.classList.add('hidden');
                         }
                     });
                     if (ctx.lvl2TitleLabel) ctx.lvl2TitleLabel.textContent = `Vehículos (Servicio: ${contextData.serviceType || contextData.serviceId || ''})`;
-                } else {
-                    rows.forEach(row => {
-                        row.classList.remove('hidden');
-                        visibleCount++;
+                } else if (hasServicePlateFilter) {
+                    serviceRows.forEach(row => row.classList.add('hidden'));
+                    clientRows.forEach(row => {
+                        row.classList.toggle('hidden', !servicePlates.includes(row.getAttribute('data-placa')));
                     });
+                    if (ctx.lvl2TitleLabel) ctx.lvl2TitleLabel.textContent = `Vehículos (Servicio: ${contextData.serviceType || contextData.serviceId || ''})`;
+                } else {
+                    serviceRows.forEach(row => row.classList.add('hidden'));
+                    clientRows.forEach(row => row.classList.remove('hidden'));
                     if (ctx.lvl2TitleLabel) ctx.lvl2TitleLabel.textContent = "Vehículos del Cliente";
                 }
 
+                const visiblePlates = new Set(rows
+                    .filter(row => !row.classList.contains('hidden'))
+                    .map(row => row.getAttribute('data-placa'))
+                    .filter(Boolean));
+                const visibleCount = visiblePlates.size;
+
+                if (ctx.lvl2VehicleCount) ctx.lvl2VehicleCount.textContent = String(visibleCount);
                 if (noRecordsRow) {
                     if (visibleCount === 0) noRecordsRow.classList.remove('hidden');
                     else noRecordsRow.classList.add('hidden');
@@ -120,10 +134,16 @@
                     } catch (error) {
                         placas = [];
                     }
+                    let serviceIds = [];
+                    try {
+                        serviceIds = JSON.parse(serviceRow.getAttribute('data-service-ids') || '[]');
+                    } catch (error) {
+                        serviceIds = [];
+                    }
                     const placa = serviceRow.getAttribute('data-vehicle-placa');
                     const serviceId = serviceRow.getAttribute('data-service-id');
                     const serviceType = serviceRow.getAttribute('data-service-type');
-                    showLevel(2, ctx, { placa, placas, serviceId, serviceType });
+                    showLevel(2, ctx, { placa, placas, serviceIds, serviceId, serviceType });
                 }
                 return;
             }

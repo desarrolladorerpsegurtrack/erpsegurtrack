@@ -137,6 +137,11 @@ class CuentasPorCobrarController extends Controller
                     'fp.tiempo as forma_pago_tiempo',
                     'm.detalle as moneda_detalle',
                 ]);
+            if (Schema::hasColumn('cotizacion', 'fechaPago')) {
+                $cotizacionesQuery->addSelect('c.fechaPago as quote_paid_date');
+            } elseif (Schema::hasColumn('cotizacion', 'fecha_pago')) {
+                $cotizacionesQuery->addSelect('c.fecha_pago as quote_paid_date');
+            }
             if ($filterByServiceType) {
                 $cotizacionesQuery->addSelect(DB::raw("COALESCE(cotizacion_tipo.servicio, 'EQUIPAMIENTO') as servicio"));
             } else {
@@ -365,6 +370,7 @@ class CuentasPorCobrarController extends Controller
                         'cuentasporcobrar.moneda_idmoneda as cxc_moneda_id',
                         'cuentasporcobrar.estado',
                         'cuentasporcobrar.fechaRegistro as cxc_fecha_aprobacion',
+                        'cuentasporcobrar.fechaCancelacion as cxc_fecha_cancelacion',
                         'cuentasporcobrar.docReferencia',
                         'cxc_moneda.simbolo as cxc_moneda_simbolo',
                     ]);
@@ -403,6 +409,7 @@ class CuentasPorCobrarController extends Controller
                 }
                 $row->cxc_monto_pendiente = $cxc ? (float) $cxc->montoActual : null;
                 $row->cxc_monto_total = $cxc ? (float) $cxc->cxc_monto_total : null;
+                $row->cxc_fecha_cancelacion = $cxc->cxc_fecha_cancelacion ?? null;
                 $row->cxc_moneda_id = $cxc->cxc_moneda_id ?? $row->moneda_idmoneda;
                 $row->cxc_moneda_simbolo = $cxc->cxc_moneda_simbolo ?? '';
                 $row->cxc_doc_referencia = $cxc->docReferencia ?? '';
@@ -497,8 +504,7 @@ class CuentasPorCobrarController extends Controller
                 $paymentComment = trim((string) ($paymentMovement->informacion ?? ''));
                 if (
                     $paymentMovement
-                    && str_starts_with(trim((string) $paymentMovement->descripcion), 'Pago ')
-                    && preg_match('/\((.*)\)$/u', $paymentComment, $commentMatch) === 1
+                    && preg_match('/^Pago\s+\S+\s+\((.*)\)$/u', $paymentComment, $commentMatch) === 1
                 ) {
                     $paymentComment = trim($commentMatch[1]);
                 } elseif (preg_match('/^Pago de CXC #\d+$/u', $paymentComment) === 1) {
@@ -517,8 +523,10 @@ class CuentasPorCobrarController extends Controller
                     ? asset('storage/' . $withholdingEvidence->archivo)
                     : null;
                 $row->withholding_proof_type = $row->withholding_type;
-                $row->quote_payment_date = $paymentMovement?->fechaPago
-                    ? Carbon::parse($paymentMovement->fechaPago)->format('d/m/Y')
+                $paymentDate = $paymentMovement?->fechaPago
+                    ?? ($row->quote_paid_date ?? $row->cxc_fecha_cancelacion ?? null);
+                $row->quote_payment_date = $paymentDate
+                    ? Carbon::parse($paymentDate)->format('d/m/Y')
                     : '';
                 $row->quote_payment_comment = $paymentComment;
                 $withholdingInformation = (string) ($withholdingMovement->informacion ?? '');
@@ -576,7 +584,13 @@ class CuentasPorCobrarController extends Controller
                         );
                     })
                     ->values();
-                $row->quote_payment_amount_display = $paymentAmountsByCurrency->implode(' + ');
+                $isZeroValueCancelledQuote = in_array((string) ($row->cxc_estado ?? ''), ['CANCELADO', '3'], true)
+                    && abs((float) ($row->cxc_monto_total ?? $row->total ?? 0)) <= 0.005;
+                $row->quote_payment_amount_display = $paymentAmountsByCurrency->isNotEmpty()
+                    ? $paymentAmountsByCurrency->implode(' + ')
+                    : ($isZeroValueCancelledQuote
+                        ? $this->formatCurrencyValue(0, $currencySymbol)
+                        : '');
                 $row->quote_withholding_amount_display = $withholdingMovements->isNotEmpty()
                     ? $this->formatCurrencyValue((float) $row->quote_withholding_amount, $currencySymbol)
                     : '';
@@ -1902,36 +1916,6 @@ class CuentasPorCobrarController extends Controller
                         ->update(['docReferencia' => $invoiceReference]);
                 }
 
-                $currentBalance = $targetBalance;
-                if ($currentBalance <= 0) {
-                    DB::table('cuentasporcobrar')
-                        ->where('idcuentasPorCobrar', $cxcId)
-                        ->update([
-                            'montoActual' => (float) ($cxc->montoOriginal ?? $quote->total ?? 0),
-                            'moneda_idmoneda' => $targetCurrencyId,
-                            'estado' => 'CANCELADO',
-                            'fechaCancelacion' => Carbon::parse($validated['fecha_pago'])->format('Y-m-d H:i:s'),
-                        ]);
-
-                    $quoteUpdate = ['estado' => '2'];
-                    if ($storedPath !== null) {
-                        $quoteUpdate['archivoPago'] = $storedPath;
-                    }
-                    if (DB::getSchemaBuilder()->hasColumn('cotizacion', 'fechaPago')) {
-                        $quoteUpdate['fechaPago'] = $validated['fecha_pago'];
-                    } elseif (DB::getSchemaBuilder()->hasColumn('cotizacion', 'fecha_pago')) {
-                        $quoteUpdate['fecha_pago'] = $validated['fecha_pago'];
-                    }
-                    DB::table('cotizacion')->where('nroCotizacion', $id)->update($quoteUpdate);
-
-                    return [
-                        'cxc_id' => $cxcId,
-                        'paid' => true,
-                        'installment_number' => $installmentNumber,
-                        'is_credit_continuation' => $isCreditContinuation,
-                    ];
-                }
-
                 $descripcion = trim((string) ($validated['descripcion'] ?? ''));
                 $paymentData = [
                     'entidadBancaria_identidadBancaria' => $validated['entidadBancaria_identidadBancaria'],
@@ -3216,6 +3200,7 @@ class CuentasPorCobrarController extends Controller
                     'renewal_cxc_id' => $renewalCxcId,
                     'renewal_cxc_ids' => $renewalCxcIds,
                     'docReferencia' => $docText,
+                    'usuario_usuario' => (string) $request->session()->get('erp_auth.usuario', 'anonimo'),
                     'descripcion' => $validated['descripcionPago'] ?? 'Pago y facturación de CXC',
                 ];
 
@@ -3568,6 +3553,7 @@ class CuentasPorCobrarController extends Controller
                 'period_cxc_ids' => $periodCxcIds,
                 'renewal_cxc_id' => (int) ($validated['idcuentasPorCobrar'] ?? ($currentCxcIds[0] ?? 0)),
                 'renewal_cxc_ids' => array_map('intval', $currentCxcIds),
+                'usuario_usuario' => (string) $request->session()->get('erp_auth.usuario', 'anonimo'),
             ];
             $paymentResult = DB::transaction(function () use ($currentCxcIds, $periodCxcIds, $serviceIds, $paymentData, $file): array {
                 if ($serviceIds !== []) {

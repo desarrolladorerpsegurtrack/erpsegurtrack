@@ -1,4 +1,4 @@
-<div class="mt-8 mb-6">
+<div class="mt-4 mb-6">
     <label class="block text-sm font-semibold text-slate-700 mb-2">Historial del servicio</label>
     <div class="overflow-hidden rounded-md border border-slate-200 bg-white shadow-sm">
         <div style="overflow-x: auto; overflow-y: auto; max-height: 200px;">

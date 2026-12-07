@@ -1,6 +1,11 @@
 <td class="px-1 border-b dark:border-darkmode-300 relative border-dashed py-4 dark:bg-darkmode-600">
     <div class="flex items-center justify-center h-full">
-        @if(!$canAttend)
+        @php $isResolved = mb_strtolower(trim((string) ($row->estado ?? ''))) === 'resuelto'; @endphp
+        @if(mb_strtolower(trim((string) ($row->estado ?? ''))) === 'anulado')
+            <span class="inline-flex items-center justify-center rounded-md border px-2 py-1 text-xs font-semibold" style="color: #b91c1c; background-color: #fee2e2;">
+                Anulado
+            </span>
+        @elseif(!$canAttend)
             <div class="flex flex-col items-center gap-1">
                 <span class="inline-flex items-center justify-center rounded-md border px-2 py-1 text-xs font-semibold text-slate-500 bg-slate-100 border-slate-200">
                     Seguimiento
@@ -11,15 +16,15 @@
                 <div
                     class="relative inline-flex"
                     data-ticket-vistas-dropdown
-                    data-ticket-vistas-url="{{ route('modules.tickets.available-views', ['ticketId' => $row->idticket]) }}">
+                    data-ticket-vistas-url="{{ route('modules.tickets.available-views', ['ticketId' => $row->idticket] + request()->only(['q', 'estado', 'tipo_operacion', 'emisor', 'etapa', 'desde', 'hasta', 'perPage', 'page'])) }}">
                     <button
                         type="button"
                         data-ticket-vistas-toggle
                         aria-haspopup="menu"
                         aria-expanded="false"
                         class="inline-flex items-center justify-center rounded-md border px-2 py-1 text-xs font-semibold transition duration-200"
-                        style="color: #ffffff; background-color: #c71010;">
-                        Gestionar
+                        style="{{ $isResolved ? 'background-color: #15803d; color: #FFFFFF;' : 'color: #ffffff; background-color: #c71010;' }}">
+                        {{ $isResolved ? 'Finalizado' : 'Gestionar' }}
                     </button>
                     <div
                         data-ticket-vistas-menu

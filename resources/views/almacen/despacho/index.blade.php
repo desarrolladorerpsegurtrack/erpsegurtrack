@@ -193,9 +193,10 @@
                     return;
                 }
 
+                const hasProducts = data.equipment.some((equipment) => (equipment.products || []).length > 0);
                 const hasSensors = data.equipment.some((equipment) => (equipment.sensors || []).length > 0);
                 const hasAccessories = data.equipment.some((equipment) => (equipment.accessories || []).length > 0);
-                const hasComponents = hasSensors || hasAccessories;
+                const hasComponents = hasProducts || hasSensors || hasAccessories;
                 const tableWrapper = document.createElement('div');
                 tableWrapper.className = 'overflow-auto rounded-lg border border-slate-200';
                 tableWrapper.style.borderColor = '#e2e8f0';
@@ -216,6 +217,7 @@
                     ['Vehículo', 'vehicle'],
                     ['IMEI', 'imei'],
                 ];
+                if (hasProducts) columns.push(['Productos', 'products']);
                 if (hasSensors) columns.push(['Sensores', 'sensors']);
                 if (hasAccessories) columns.push(['Accesorios', 'accessories']);
                 columns.forEach(([label]) => {
@@ -247,6 +249,7 @@
                     });
 
                     const componentColumns = [];
+                    if (hasProducts) componentColumns.push('products');
                     if (hasSensors) componentColumns.push('sensors');
                     if (hasAccessories) componentColumns.push('accessories');
                     componentColumns.forEach((key) => {

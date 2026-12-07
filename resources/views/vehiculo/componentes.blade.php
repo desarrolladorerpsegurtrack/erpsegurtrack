@@ -4,7 +4,7 @@
 @endphp
 
 @if($componentesVehiculo->isNotEmpty() || $vehicleComponentsView)
-    <div class="mt-8 mb-6">
+    <div class="mt-4 mb-6">
         <div class="mb-2 flex flex-wrap items-center justify-between gap-3">
             <label class="block text-sm font-semibold text-slate-700">
                 {{ $componentesTitle ?? 'Accesorios' }}

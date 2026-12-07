@@ -44,6 +44,19 @@ class TicketFlowProgressTest extends TestCase
         $this->assertTrue(TicketFlowProgress::isEligible($rules[6], $rules, $progress));
     }
 
+    public function test_partial_previous_view_allows_continuing_but_remains_incomplete(): void
+    {
+        $rules = new Collection([
+            (object) ['idflujoregla' => 1, 'vista_idvista' => 1],
+            (object) ['idflujoregla' => 2, 'vista_idvista' => 2],
+            (object) ['idflujoregla' => 3, 'vista_idvista' => 3],
+        ]);
+        $progress = [1 => 'parcial', 2 => 'completado'];
+
+        $this->assertTrue(TicketFlowProgress::isEligible($rules[2], $rules, $progress));
+        $this->assertFalse(TicketFlowProgress::isComplete($rules[0], $progress));
+    }
+
     public function test_completed_view_can_be_edited_until_two_later_views_are_completed(): void
     {
         $rules = new Collection([

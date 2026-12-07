@@ -227,6 +227,7 @@ class AlmacenDespachoController extends Controller
         $extraData = $this->ticketsService->buildShowExtraData($ticket, 2, $ticketId);
         $tempData = $extraData['tempData'] ?? [];
         $componentAssignments = $extraData['componentAssignments'] ?? [
+            'products' => [],
             'sensors' => [],
             'accessories' => [],
         ];
@@ -251,6 +252,7 @@ class AlmacenDespachoController extends Controller
                     'product' => (string) ($item->producto ?? ''),
                     'vehicle' => trim((string) ($tempData['placas'][$detailId][$unitIndex] ?? '')),
                     'imei' => trim((string) ($tempData['imeis'][$detailId][$unitIndex] ?? '')),
+                    'products' => $componentsForUnit('products'),
                     'sensors' => $componentsForUnit('sensors'),
                     'accessories' => $componentsForUnit('accessories'),
                 ];

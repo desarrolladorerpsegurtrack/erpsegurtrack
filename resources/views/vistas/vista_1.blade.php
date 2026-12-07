@@ -65,13 +65,13 @@
                                     Datos del Cliente
                                 </h3>
                                 <div class="space-y-2 text-sm text-slate-800">
-                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Fecha Emisión:</strong> {{ $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-' }}</div>
-                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong> {{ data_get($cot, 'cliente_idcliente', '-') }}</div>
-                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Cliente:</strong> {{ $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-' }}</div>
-                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Correo:</strong> {{ $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo' }}</div>
-                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Teléfono:</strong> {{ $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono' }}</div>
-                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Dirección:</strong> {{ $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección' }}</div>
-                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Grupo Cliente:</strong> {{ $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo' }}</div>
+                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Fecha Emisión:</strong> @include('vistas._copyable_value', ['value' => $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-', 'label' => 'fecha de emisión'])</div>
+                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong> @include('vistas._copyable_value', ['value' => data_get($cot, 'cliente_idcliente', '-'), 'label' => $clienteTipo])</div>
+                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Cliente:</strong> @include('vistas._copyable_value', ['value' => $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-', 'label' => 'cliente'])</div>
+                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Correo:</strong> @include('vistas._copyable_value', ['value' => $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo', 'label' => 'correo'])</div>
+                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Teléfono:</strong> @include('vistas._copyable_value', ['value' => $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono', 'label' => 'teléfono'])</div>
+                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Dirección:</strong> @include('vistas._copyable_value', ['value' => $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección', 'label' => 'dirección'])</div>
+                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Grupo Cliente:</strong> @include('vistas._copyable_value', ['value' => $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo', 'label' => 'grupo de cliente'])</div>
                                 </div>
                             </div>
 
@@ -100,7 +100,7 @@
                                 <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style="background-color: #fee2e2; color: #dc2626;">
                                     <i data-lucide="package" class="h-5 w-5" aria-hidden="true"></i>
                                 </span>
-                                Planes, Servicios, Sensores y Accesorios Disponibles a Asignar:
+                                Planes, Servicios, Productos, Sensores y Accesorios Disponibles a Asignar:
                             </h3>
                             @if($hasAssignableItems)
                                 <ul class="space-y-1 pl-8 text-sm text-slate-700">
@@ -117,11 +117,10 @@
                                                 - {{ $periodoPlan }}
                                             @endif
                                             @php
-                                                $tipoGeneral = str_contains($tipoNombre, 'plan')
-                                                    ? 'Plan'
-                                                    : (str_contains($tipoNombre, 'servicio')
-                                                        ? 'Servicio'
-                                                        : (str_contains($tipoNombre, 'sensor') ? 'Sensor' : 'Accesorio'));
+                                                $tipoGeneral = ucfirst(\App\Support\TicketAssignmentCategory::forService(
+                                                    $srv->tipo_nombre ?? null,
+                                                    $srv->usaRedMovil ?? null
+                                                ));
                                             @endphp
                                             ({{ $tipoGeneral }})
                                         </li>
@@ -211,18 +210,18 @@
                         $selectedContacto = collect($contactosCliente ?? [])
                             ->firstWhere('id', (int) $selectedContactoId);
                     @endphp
-                    <div class="flex flex-col gap-3 border-b pb-2 mb-4 md:flex-row md:items-center md:justify-between">
+                    <div class="flex flex-col gap-1 border-b pb-2 mb-4 md:flex-row md:items-center md:justify-between">
                         <h2 class="flex items-center gap-2 text-base font-semibold text-slate-800">
                             <i data-lucide="car-front" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
                             Asignación por Equipo
                         </h2>
-                        <div class="flex flex-wrap items-center gap-4">
+                        <div class="flex flex-wrap items-center gap-2">
                             <button type="button"
                                 class="inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-semibold text-white transition duration-200 bg-danger" onclick="abrirModalPlaca()">
                                 <i data-lucide="plus" class="w-4 h-4 mr-1"></i>
                                 <span>Añadir Placa / Vehículo</span>
                             </button>
-                            <div class="flex flex-wrap items-center gap-2">
+                            <div class="flex flex-wrap items-center gap-1">
                                 <button type="button" id="abrir-modal-contacto"
                                     class="inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-semibold text-white transition" style="background-color: #334155;"
                                     @disabled(empty($clienteId))>
@@ -277,29 +276,34 @@
                                 $categoriasAsignacion = [
                                     'plan' => 'Planes',
                                     'servicio' => 'Servicios',
+                                    'producto' => 'Productos',
                                     'sensor' => 'Sensores',
                                     'accesorio' => 'Accesorios',
                                 ];
                                 $categoriasDisponibles = collect($servicios ?? [])
                                     ->map(function ($servicio) {
-                                        $tipo = mb_strtolower((string) ($servicio->tipo_nombre ?? ''), 'UTF-8');
-                                        if (str_contains($tipo, 'plan')) return 'plan';
-                                        if (str_contains($tipo, 'servicio')) return 'servicio';
-                                        if (str_contains($tipo, 'sensor')) return 'sensor';
-                                        return 'accesorio';
+                                        return \App\Support\TicketAssignmentCategory::forService(
+                                            $servicio->tipo_nombre ?? null,
+                                            $servicio->usaRedMovil ?? null
+                                        );
                                     })
                                     ->unique()
                                     ->all();
                                 $categoriasAsignacion = array_intersect_key($categoriasAsignacion, array_flip($categoriasDisponibles));
-                                $tablaMinWidth = 980 + (count($categoriasAsignacion) * 320);
+                                $tablaMinWidth = 1044 + (count($categoriasAsignacion) * 320);
                             @endphp
                             <div id="form-validation-error" class="hidden mb-4 rounded-md border border-danger/20 bg-danger/10 px-4 py-3 text-sm text-danger"></div>
                             <div class="mb-6 w-full min-w-0 max-w-full overflow-hidden rounded-3xl border border-slate-300 bg-slate-50 shadow-sm">
                                 <div class="assignment-table-scroll w-full min-w-0 max-w-full overflow-x-auto overscroll-x-contain">
                                     <table class="min-w-full table-fixed text-left text-sm text-slate-600"
-                                        style="width: {{ $tablaMinWidth }}px; min-width: {{ $tablaMinWidth }}px;">
+                                        style="width: 100%; min-width: {{ $tablaMinWidth }}px;">
                                     <thead class="bg-slate-200 text-xs uppercase tracking-[0.16em] text-slate-700">
                                         <tr>
+                                            <th class="whitespace-nowrap px-2 py-3 text-center" style="width: 64px;">
+                                                <input type="checkbox" data-row-completion-toggle
+                                                    class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
+                                                    aria-label="Marcar o desmarcar todas las filas">
+                                            </th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 300px;">Producto</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 220px;">Placa / Vehículo</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 240px;">Operador</th>
@@ -337,6 +341,13 @@
                                                     data-row-id="{{ $item->iddetalleCotizacion }}_{{ $i }}"
                                                     data-detail-id="{{ $item->iddetalleCotizacion }}"
                                                     data-product-key="{{ $item->almacen_idalmacen }}">
+                                                    <td class="px-2 py-4 text-center">
+                                                        <input type="checkbox" data-row-completion-item name="row_completion[{{ $vista->idvista }}][]" value="{{ $unitKey }}"
+                                                            class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
+                                                            aria-label="Marcar fila {{ $i + 1 }} como completada"
+                                                            @checked($isPersistedUnit || in_array($unitKey, $rowCompletionSelected ?? [], true))
+                                                            @disabled($isPersistedUnit)>
+                                                    </td>
                                                     <td data-label="Producto" class="px-4 py-4 text-slate-900 vertical-align-middle">
                                                         <div class="w-full">
                                                             <div class="font-medium truncate" title="{{ $item->producto }}">
@@ -432,14 +443,6 @@
                                 class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
                                 placeholder="Añade un comentario sobre esta gestión...">{{ old('comentario', $tempData['comentario_vista1'] ?? '') }}</textarea>
                         </div>
-
-                        @if(trim((string) ($tempData['comentario_devolucion'] ?? '')) !== '')
-                            <div class="mt-4">
-                                <label for="comentario_devolucion" class="inline-block mb-2 text-slate-600 font-medium">Observación de devolución (editable)</label>
-                                <textarea id="comentario_devolucion" name="comentario_devolucion" rows="3"
-                                    class="form-control w-full rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary">{{ old('comentario_devolucion', $tempData['comentario_devolucion']) }}</textarea>
-                            </div>
-                        @endif
 
                         <div class="mt-6 flex flex-wrap items-center justify-end gap-3">
                             @include('vistas._actions')
@@ -1579,7 +1582,7 @@
 
                 if (response.ok && data?.status === 'success' && data?.data) {
                     const result = data.data;
-                    ['anio', 'marca', 'modelo', 'tipoUnidad_idtable1'].forEach(fieldName => {
+                    ['anio', 'marca', 'modelo', 'color', 'tipoUnidad_idtable1'].forEach(fieldName => {
                         const field = document.getElementById(fieldName === 'tipoUnidad_idtable1'
                             ? 'nuevo-tipo-vehiculo-select'
                             : `nuevo-${fieldName}-input`);
@@ -1751,6 +1754,10 @@
                             id: @json($srv->iddetalleCotizacion . '_' . $j),
                             nombre: @json($srv->producto),
                             tipo: @json($srv->tipo_nombre),
+                            categoria: @json(\App\Support\TicketAssignmentCategory::forService(
+                                $srv->tipo_nombre ?? null,
+                                $srv->usaRedMovil ?? null
+                            )),
                             operadorId: @json($srv->operador_idoperador),
                             plataforma: @json(trim((string) ($srv->plataforma ?? ''))),
                             periodo: @json(str_contains(mb_strtolower((string) ($srv->tipo_nombre ?? ''), 'UTF-8'), 'plan')
@@ -1764,12 +1771,8 @@
 
         let planesSelections = {};
 
-        function categoriaElemento(tipo) {
-            const normalizedType = String(tipo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('es');
-            if (normalizedType.includes('plan')) return 'plan';
-            if (normalizedType.includes('servicio')) return 'servicio';
-            if (normalizedType.includes('sensor')) return 'sensor';
-            return 'accesorio';
+        function categoriaElemento(elemento) {
+            return String(elemento && elemento.categoria || '');
         }
 
         function getAssignedPlanIds() {
@@ -1798,7 +1801,7 @@
                 platformSummary.replaceChildren();
                 const platforms = Array.from(new Set(selectedIds
                     .map(id => availablePlanesGlobal.find(option => option.id === id))
-                    .filter(item => item && categoriaElemento(item.tipo) === 'plan')
+                    .filter(item => item && categoriaElemento(item) === 'plan')
                     .map(item => String(item.plataforma || '').trim())
                     .filter(platform => platform !== '')));
 
@@ -1824,7 +1827,7 @@
 
                 selectedIds.forEach(id => {
                     const item = availablePlanesGlobal.find(option => option.id === id);
-                    if (!item || categoriaElemento(item.tipo) !== categoryContainer.dataset.category) return;
+                    if (!item || categoriaElemento(item) !== categoryContainer.dataset.category) return;
                     const line = document.createElement('li');
                     line.className = 'break-words mb-2';
                     line.textContent = item.periodo ? `${item.nombre} - ${item.periodo}` : item.nombre;
@@ -1835,6 +1838,7 @@
                     const emptyLabel = {
                         servicio: 'Sin servicios',
                         plan: 'Sin planes',
+                        producto: 'Sin productos',
                         sensor: 'Sin sensores',
                         accesorio: 'Sin accesorios'
                     }[categoryContainer.dataset.category];
@@ -1884,7 +1888,7 @@
             let optionsCount = 0;
 
             availablePlanesGlobal.forEach(plan => {
-                if (categoriaElemento(plan.tipo) !== category) return;
+                if (categoriaElemento(plan) !== category) return;
                 if (selectedInOtherRows.includes(plan.id)) return;
                 optionsCount++;
 
@@ -1932,7 +1936,7 @@
             const newCategorySelections = Array.from(checkboxes).map(checkbox => checkbox.value);
             const otherCategorySelections = (planesSelections[rowId] || []).filter(id => {
                 const item = availablePlanesGlobal.find(option => option.id === id);
-                return item && categoriaElemento(item.tipo) !== category;
+                return item && categoriaElemento(item) !== category;
             });
             const newSelections = [...otherCategorySelections, ...newCategorySelections];
             planesSelections[rowId] = newSelections;
@@ -1953,7 +1957,7 @@
                 const operatorSelect = container.querySelector('.operator-select');
                 const planWithOperator = newSelections
                     .map(id => availablePlanesGlobal.find(option => option.id === id))
-                    .find(option => option && categoriaElemento(option.tipo) === 'plan' && String(option.operadorId || '').trim() !== '');
+                    .find(option => option && categoriaElemento(option) === 'plan' && String(option.operadorId || '').trim() !== '');
                 if (operatorSelect) {
                     const operatorId = planWithOperator ? String(planWithOperator.operadorId) : '';
                     if (operatorSelect.tomselect) {

@@ -2450,7 +2450,7 @@ class CxcAutomaticPeriodGenerationTest extends TestCase
         $generated = (new CxcService())->generarPeriodosAutomaticos(Carbon::parse('2026-10-01'));
 
         $this->assertSame(0, $generated);
-        $this->assertSame(1, DB::table('cuentasporcobrar')->count());
+        $this->assertSame(2, DB::table('cuentasporcobrar')->count());
         $this->assertSame('2026-10-23', DB::table('serviciocliente')->where('idservicioCliente', 41)->value('fecheVencimiento'));
     }
 
@@ -7344,9 +7344,208 @@ class CxcAutomaticPeriodGenerationTest extends TestCase
             ->value('docReferencia'));
     }
 
+    public function test_paid_monthly_quotation_covers_initial_service_period_and_prorates_next_charge_once(): void
+    {
+        Carbon::setTestNow('2026-09-10 10:00:00');
+        $this->createSchema(false, true, true);
+        DB::table('almacen')->insert(['idalmacen' => 1, 'periodo' => '1']);
+        DB::table('moneda')->insert(['idmoneda' => 1, 'simbolo' => 'S/']);
+        $this->createOctoberService();
+        DB::table('serviciocliente')->where('idservicioCliente', 41)->update([
+            'fechaInicio' => '2026-09-07',
+            'fecheVencimiento' => '2026-10-07',
+            'almacen_idalmacen' => 1,
+            'monto' => 60,
+        ]);
+        DB::table('detalle_serviciodispositivo')->insert([
+            'servicioCliente_idservicioCliente' => 41,
+            'dispositivoCliente_iddispositivoCliente' => 7041,
+        ]);
+        Schema::create('detnumerosdispositivo', function (Blueprint $table): void {
+            $table->increments('iddetalleNumeroDispositivo');
+            $table->integer('dispositivoCliente_iddispositivoCliente');
+            $table->string('numeroTelefonico_numeroTelefonico');
+            $table->dateTime('fechaAsignacion')->nullable();
+        });
+        DB::table('detnumerosdispositivo')->insert([
+            'dispositivoCliente_iddispositivoCliente' => 7041,
+            'numeroTelefonico_numeroTelefonico' => '987654321',
+            'fechaAsignacion' => '2026-09-01 10:00:00',
+        ]);
+
+        $service = DB::table('serviciocliente')->where('idservicioCliente', 41)->first();
+        $cxcService = new CxcService();
+        $initialCxcId = $cxcService->crearCobroDesdeServicio((array) $service + [
+            'idservicioCliente' => 41,
+        ]);
+        DB::table('cuentasporcobrar')->insert([
+            'cliente_idcliente' => 'CLIENTE-1',
+            'tipoCobro_idtipoCobros' => 1,
+            'moneda_idmoneda' => 1,
+            'docReferencia' => 'F001-700',
+            'descripcion' => 'COTIZACION:CT-MONTHLY-PAID',
+            'montoOriginal' => 100,
+            'montoActual' => 100,
+            'fechaCancelacion' => '2026-09-09 15:00:00',
+            'estado' => 'CANCELADO',
+        ]);
+
+        $this->assertTrue($cxcService->aplicarPagoCotizacionAlServicio(
+            $initialCxcId,
+            41,
+            'CT-MONTHLY-PAID',
+            'usuario-vista6'
+        ));
+        $this->assertTrue($cxcService->aplicarPagoCotizacionAlServicio(
+            $initialCxcId,
+            41,
+            'CT-MONTHLY-PAID',
+            'usuario-vista6'
+        ));
+
+        $initialCxc = DB::table('cuentasporcobrar')->where('idcuentasPorCobrar', $initialCxcId)->first();
+        $successor = DB::table('cuentasporcobrar')
+            ->where('descripcion', 'like', 'REN-CXC-' . $initialCxcId . ' P %')
+            ->first();
+        $this->assertSame('CANCELADO', $initialCxc->estado);
+        $this->assertSame('F001-700', $initialCxc->docReferencia);
+        $this->assertSame('F001-700', DB::table('serviciocliente')
+            ->where('idservicioCliente', 41)
+            ->value('docReferencia'));
+        $this->assertSame('2026-11-30', DB::table('serviciocliente')
+            ->where('idservicioCliente', 41)
+            ->value('fecheVencimiento'));
+        $this->assertSame('2026-11-30', $successor->fechaCancelacion);
+        $this->assertSame(48.0, (float) $successor->montoOriginal);
+        $this->assertSame(1, DB::table('historial_servicio')
+            ->where('servicioCliente_idservicioCliente', 41)
+            ->where('motivo', 'Pago de cotización')
+            ->count());
+        $this->assertSame('usuario-vista6', DB::table('historial_servicio')
+            ->where('servicioCliente_idservicioCliente', 41)
+            ->where('motivo', 'Pago de cotización')
+            ->value('usuario_usuario'));
+        $this->assertSame('Sistema', DB::table('historial_servicio')
+            ->where('servicioCliente_idservicioCliente', 41)
+            ->where('motivo', 'Pago de cotización')
+            ->value('serv_usuario'));
+        $this->assertSame('F001-700', DB::table('historial_servicio')
+            ->where('servicioCliente_idservicioCliente', 41)
+            ->where('motivo', 'Pago de cotización')
+            ->value('doc_referencia'));
+        $this->assertSame(7041, DB::table('historial_servicio')
+            ->where('servicioCliente_idservicioCliente', 41)
+            ->where('motivo', 'Pago de cotización')
+            ->value('dispositivo'));
+        $this->assertSame('987654321', DB::table('historial_servicio')
+            ->where('servicioCliente_idservicioCliente', 41)
+            ->where('motivo', 'Pago de cotización')
+            ->value('numerotelefono'));
+        Carbon::setTestNow();
+    }
+
+    public function test_paid_quarterly_quotation_advances_by_full_period_without_monthly_proration(): void
+    {
+        Carbon::setTestNow('2026-02-11 10:00:00');
+        $this->createSchema();
+        DB::table('almacen')->insert(['idalmacen' => 1, 'periodo' => '3']);
+        DB::table('moneda')->insert(['idmoneda' => 1, 'simbolo' => 'S/']);
+        $this->createOctoberService();
+        DB::table('serviciocliente')->where('idservicioCliente', 41)->update([
+            'fechaInicio' => '2026-02-10',
+            'fecheVencimiento' => '2026-05-10',
+            'almacen_idalmacen' => 1,
+            'tipoCobro_idtipoCobros' => 6,
+        ]);
+
+        $service = DB::table('serviciocliente')->where('idservicioCliente', 41)->first();
+        $cxcService = new CxcService();
+        $initialCxcId = $cxcService->crearCobroDesdeServicio((array) $service + [
+            'idservicioCliente' => 41,
+        ]);
+        DB::table('cuentasporcobrar')->insert([
+            'cliente_idcliente' => 'CLIENTE-1',
+            'tipoCobro_idtipoCobros' => 1,
+            'moneda_idmoneda' => 1,
+            'docReferencia' => 'F001-701',
+            'descripcion' => 'COTIZACION:CT-QUARTERLY-PAID',
+            'montoOriginal' => 100,
+            'montoActual' => 100,
+            'fechaCancelacion' => '2026-02-09 15:00:00',
+            'estado' => 'CANCELADO',
+        ]);
+
+        $this->assertTrue($cxcService->aplicarPagoCotizacionAlServicio(
+            $initialCxcId,
+            41,
+            'CT-QUARTERLY-PAID',
+            'usuario-vista6'
+        ));
+
+        $successor = DB::table('cuentasporcobrar')
+            ->where('descripcion', 'like', 'REN-CXC-' . $initialCxcId . ' P %')
+            ->first();
+        $this->assertSame('2026-08-10', DB::table('serviciocliente')
+            ->where('idservicioCliente', 41)
+            ->value('fecheVencimiento'));
+        $this->assertSame('2026-08-10', $successor->fechaCancelacion);
+        $this->assertSame(45.0, (float) $successor->montoOriginal);
+        Carbon::setTestNow();
+    }
+
+    public function test_unpaid_quotation_does_not_cover_initial_service_period(): void
+    {
+        Carbon::setTestNow('2026-09-10 10:00:00');
+        $this->createSchema();
+        DB::table('almacen')->insert(['idalmacen' => 1, 'periodo' => '1']);
+        DB::table('moneda')->insert(['idmoneda' => 1, 'simbolo' => 'S/']);
+        $this->createOctoberService();
+        DB::table('serviciocliente')->where('idservicioCliente', 41)->update([
+            'fechaInicio' => '2026-09-07',
+            'fecheVencimiento' => '2026-10-07',
+            'almacen_idalmacen' => 1,
+        ]);
+
+        $service = DB::table('serviciocliente')->where('idservicioCliente', 41)->first();
+        $cxcService = new CxcService();
+        $initialCxcId = $cxcService->crearCobroDesdeServicio((array) $service + [
+            'idservicioCliente' => 41,
+        ]);
+        DB::table('cuentasporcobrar')->insert([
+            'cliente_idcliente' => 'CLIENTE-1',
+            'tipoCobro_idtipoCobros' => 1,
+            'moneda_idmoneda' => 1,
+            'docReferencia' => null,
+            'descripcion' => 'COTIZACION:CT-UNPAID',
+            'montoOriginal' => 100,
+            'montoActual' => 40,
+            'fechaCancelacion' => null,
+            'estado' => 'Pendiente Pago parcial',
+        ]);
+
+        $this->assertFalse($cxcService->aplicarPagoCotizacionAlServicio(
+            $initialCxcId,
+            41,
+            'CT-UNPAID',
+            'usuario-vista6'
+        ));
+        $this->assertSame('1', DB::table('cuentasporcobrar')
+            ->where('idcuentasPorCobrar', $initialCxcId)
+            ->value('estado'));
+        $this->assertSame('2026-10-07', DB::table('serviciocliente')
+            ->where('idservicioCliente', 41)
+            ->value('fecheVencimiento'));
+        $this->assertSame(2, DB::table('cuentasporcobrar')->count());
+        $this->assertFalse(DB::table('cuentasporcobrar')
+            ->where('descripcion', 'like', 'REN-CXC-' . $initialCxcId . ' P %')
+            ->exists());
+        Carbon::setTestNow();
+    }
+
     private function createSchema(
         bool $serviceExpirationDateTime = false,
-        bool $serviceHasTipoCobro = true
+        bool $serviceHasTipoCobro = true,
+        bool $historyUserRequired = false
     ): void
     {
         Schema::create('almacen', function (Blueprint $table): void {
@@ -7397,7 +7596,7 @@ class CxcAutomaticPeriodGenerationTest extends TestCase
             $table->string('estado');
             $table->string('mod_monto', 30)->nullable();
         });
-        $this->createBajaHistorySchema();
+        $this->createBajaHistorySchema($historyUserRequired);
 
         DB::table('tipocobro')->insert([
             ['idtipoCobros' => 5, 'recurrencia' => 'M', 'tiempo' => 1],
@@ -7496,12 +7695,15 @@ class CxcAutomaticPeriodGenerationTest extends TestCase
         ]);
     }
 
-    private function createBajaHistorySchema(): void
+    private function createBajaHistorySchema(bool $userRequired = false): void
     {
         if (!Schema::hasTable('historial_servicio')) {
-            Schema::create('historial_servicio', function (Blueprint $table): void {
+            Schema::create('historial_servicio', function (Blueprint $table) use ($userRequired): void {
                 $table->increments('idhistorial_servicio');
-                $table->string('usuario_usuario')->nullable();
+                $table->string('usuario_usuario');
+                if (!$userRequired) {
+                    $table->nullable();
+                }
                 $table->string('serv_usuario')->nullable();
                 $table->integer('servicioCliente_idservicioCliente');
                 $table->dateTime('fecha_accion');

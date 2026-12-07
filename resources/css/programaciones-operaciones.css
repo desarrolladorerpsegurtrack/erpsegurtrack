@@ -3,6 +3,11 @@
     display: none !important;
 }
 
+html.programaciones-attendance-modal-open,
+body.programaciones-attendance-modal-open {
+    overflow: hidden !important;
+}
+
 #programaciones-attendance-modal {
     position: fixed;
     inset: 0;

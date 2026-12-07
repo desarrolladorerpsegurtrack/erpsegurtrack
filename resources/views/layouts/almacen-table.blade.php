@@ -51,7 +51,7 @@
 	<div class="grid w-full grid-cols-12 gap-x-6 gap-y-10">
 		<div class="col-span-12">
 			<div class="flex flex-col gap-y-3 md:h-10 md:flex-row md:items-center">
-				<div class="text-base font-medium almacen-board__title pl-5 group-[.mode--light]:text-white">
+				<div class="text-3xl font-bold almacen-board__title pl-5 group-[.mode--light]:text-white">
 					{{ $title ?? 'Listado' }}
 				</div>
 				

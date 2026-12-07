@@ -18,7 +18,7 @@
     <div class="grid w-full grid-cols-12 gap-x-6 gap-y-10">
         <div class="col-span-12">
             <div class="flex flex-col gap-y-3 md:h-10 md:flex-row md:items-center">
-                <div class="text-base font-medium group-[.mode--light]:text-white">
+                <div class="text-3xl font-bold group-[.mode--light]:text-white">
                     Calendario
                 </div>
                 <div class="flex flex-col gap-x-3 gap-y-2 sm:flex-row md:ml-auto">

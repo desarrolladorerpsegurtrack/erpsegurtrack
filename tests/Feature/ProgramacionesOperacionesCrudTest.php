@@ -307,6 +307,35 @@ class ProgramacionesOperacionesCrudTest extends TestCase
         $this->assertFalse(Route::has('modules.tickets.programaciones.finalize'));
     }
 
+    public function test_operations_status_action_column_uses_the_granular_edit_permission(): void
+    {
+        $this->withSession([
+            'erp_auth' => [
+                'usuario' => 'operador.programaciones',
+                'roles' => ['operador'],
+                'modules' => ['programaciones.operaciones'],
+                'permissions' => [
+                    'programaciones.operaciones' => ['ver', 'editar'],
+                ],
+            ],
+        ])->get(route('modules.programaciones.operaciones.index'))
+            ->assertOk()
+            ->assertSee('canEditServiceStatus: true', false);
+
+        $this->withSession([
+            'erp_auth' => [
+                'usuario' => 'operador.programaciones',
+                'roles' => ['operador'],
+                'modules' => ['programaciones.operaciones'],
+                'permissions' => [
+                    'programaciones.operaciones' => ['ver'],
+                ],
+            ],
+        ])->get(route('modules.programaciones.operaciones.index'))
+            ->assertOk()
+            ->assertSee('canEditServiceStatus: false', false);
+    }
+
     public function test_operations_filter_lists_and_filters_by_existing_operation_type(): void
     {
         $maintenanceTypeId = (int) DB::table('tipooperacion')->insertGetId([

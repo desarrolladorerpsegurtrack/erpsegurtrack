@@ -78,6 +78,7 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             $table->increments('idhistorialflujo');
             $table->unsignedInteger('ticket_idticket');
             $table->unsignedInteger('vista_idvista');
+            $table->string('detalle')->nullable();
             $table->string('resultado', 20);
         });
         Schema::create('cliente', function (Blueprint $table): void {
@@ -204,14 +205,27 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             'vista_idvista' => 2,
             'resultado' => 'completado',
         ]);
+        DB::table('ticket')->insert([
+            'idticket' => 3,
+            'pedidoReferencia' => 'PED-3',
+        ]);
+        DB::table('historialflujo')->insert([
+            'ticket_idticket' => 3,
+            'vista_idvista' => 1,
+            'detalle' => 'Avance parcial: 1 de 2 filas completadas',
+            'resultado' => 'pendiente',
+        ]);
 
         $service = app(TicketsService::class);
         $operationId = $service->ensureOperationForCompletedVista1(1);
+        $partialOperationId = $service->ensureOperationForCompletedVista1(3);
 
         $this->assertNotNull($operationId);
         $this->assertSame($operationId, $service->ensureOperationForCompletedVista1(1));
+        $this->assertNotNull($partialOperationId);
+        $this->assertSame($partialOperationId, $service->ensureOperationForCompletedVista1(3));
         $this->assertNull($service->ensureOperationForCompletedVista1(2));
-        $this->assertDatabaseCount('operacion', 1);
+        $this->assertDatabaseCount('operacion', 2);
         $this->assertDatabaseHas('operacion', [
             'idoperacion' => $operationId,
             'ticket_idticket' => 1,
@@ -630,6 +644,14 @@ class ProgramacionesOperacionesCrudTest extends TestCase
     {
         $operationId = $this->seedAttendanceOperation();
         $tempData = json_decode((string) DB::table('ticket')->where('idticket', 1)->value('temp_data'), true);
+        DB::table('vehiculo')->where('placa', 'ABC-123')->delete();
+        $tempData['vehiculos'] = [
+            [
+                'placa' => 'ABC-123',
+                'marca' => 'Toyota',
+                'modelo' => 'Corolla',
+            ],
+        ];
         $tempData['referencia_cliente'] = [
             'fecha_inicio' => '2026-12-03T08:30',
             'fecha_fin' => '2026-12-03T10:30',
@@ -686,6 +708,226 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             ->assertJsonPath('devices.0.vehicle', 'ABC-123')
             ->assertJsonPath('devices.1.identifier', 'SENSOR-TEST-1')
             ->assertJsonPath('devices.1.vehicle', 'ABC-123');
+    }
+
+    public function test_new_pending_unit_reopens_finalized_operation_without_unlocking_registered_services(): void
+    {
+        $operationId = $this->seedAttendanceOperation();
+        $tempData = json_decode((string) DB::table('ticket')->where('idticket', 1)->value('temp_data'), true);
+        $tempData['placas']['402'][1] = 'XYZ-789';
+        $tempData['planes']['402'][1] = ['401_1', '403_1'];
+        $tempData['imeis']['402'][1] = 'IMEI-SECOND';
+        DB::table('ticket')->where('idticket', 1)->update([
+            'temp_data' => json_encode($tempData),
+        ]);
+        DB::table('detallecotizacion')->where('iddetalleCotizacion', 402)->update(['cantidad' => 2]);
+        DB::table('operacion')->where('idoperacion', $operationId)->update(['estado' => '2']);
+        DB::table('detalleOperacion')->insert([
+            [
+                'operacion_idoperacion' => $operationId,
+                'detalleCotizacion_iddetalleCotizacion' => 401,
+                'vehiculo_placa' => 'ABC-123',
+                'estado' => '2',
+            ],
+            [
+                'operacion_idoperacion' => $operationId,
+                'detalleCotizacion_iddetalleCotizacion' => 403,
+                'vehiculo_placa' => 'ABC-123',
+                'estado' => '2',
+            ],
+        ]);
+
+        $service = app(OperacionesProgramacionService::class);
+        $service->refreshPendingAssignmentStatus(1);
+
+        $this->assertDatabaseHas('operacion', [
+            'idoperacion' => $operationId,
+            'estado' => '0',
+        ]);
+        $this->assertSame(
+            ['2', '2'],
+            DB::table('detalleOperacion')
+                ->where('operacion_idoperacion', $operationId)
+                ->orderBy('iddetalleOperacion')
+                ->pluck('estado')
+                ->all()
+        );
+        $assignments = collect($service->attendanceData($operationId)['assignments'])
+            ->keyBy(fn (array $assignment): string => $assignment['service_id'] . '|' . $assignment['plate']);
+        $this->assertTrue($assignments->get('401|ABC-123')['registered']);
+        $this->assertFalse($assignments->get('401|XYZ-789')['registered']);
+
+        $tempData['persisted_units'] = [
+            '402:0' => '2026-12-10 10:00:00',
+            '402:1' => '2026-12-10 11:00:00',
+        ];
+        DB::table('ticket')->where('idticket', 1)->update([
+            'temp_data' => json_encode($tempData),
+        ]);
+        DB::table('detalleOperacion')->insert([
+            [
+                'operacion_idoperacion' => $operationId,
+                'detalleCotizacion_iddetalleCotizacion' => 401,
+                'vehiculo_placa' => 'XYZ-789',
+                'estado' => '2',
+            ],
+            [
+                'operacion_idoperacion' => $operationId,
+                'detalleCotizacion_iddetalleCotizacion' => 403,
+                'vehiculo_placa' => 'XYZ-789',
+                'estado' => '2',
+            ],
+        ]);
+        $service->refreshPendingAssignmentStatus(1);
+
+        $this->assertDatabaseHas('operacion', [
+            'idoperacion' => $operationId,
+            'estado' => '2',
+        ]);
+    }
+
+    public function test_vista_one_selection_reopens_operation_before_pending_unit_has_a_plate(): void
+    {
+        $operationId = $this->seedAttendanceOperation();
+        $tempData = json_decode((string) DB::table('ticket')->where('idticket', 1)->value('temp_data'), true);
+        $tempData['row_completion_saved'][1] = true;
+        $tempData['row_completion'][1] = ['402:0', '402:1'];
+        $tempData['persisted_units'] = ['402:0' => '2026-12-10 10:00:00'];
+        DB::table('ticket')->where('idticket', 1)->update([
+            'temp_data' => json_encode($tempData),
+        ]);
+        DB::table('detallecotizacion')->where('iddetalleCotizacion', 402)->update(['cantidad' => 2]);
+        DB::table('operacion')->where('idoperacion', $operationId)->update(['estado' => '2']);
+        DB::table('detalleOperacion')->insert([
+            [
+                'operacion_idoperacion' => $operationId,
+                'detalleCotizacion_iddetalleCotizacion' => 401,
+                'vehiculo_placa' => 'ABC-123',
+                'estado' => '2',
+            ],
+            [
+                'operacion_idoperacion' => $operationId,
+                'detalleCotizacion_iddetalleCotizacion' => 403,
+                'vehiculo_placa' => 'ABC-123',
+                'estado' => '2',
+            ],
+        ]);
+
+        $this->get(route('modules.programaciones.operaciones.index'))
+            ->assertOk()
+            ->assertSee('data-operation-status="0"', false)
+            ->assertSee('data-operation-attend="' . $operationId . '"', false)
+            ->assertSee('Sin programar');
+        $this->assertDatabaseHas('operacion', [
+            'idoperacion' => $operationId,
+            'estado' => '0',
+        ]);
+        $this->assertSame(
+            ['2', '2'],
+            DB::table('detalleOperacion')
+                ->where('operacion_idoperacion', $operationId)
+                ->orderBy('iddetalleOperacion')
+                ->pluck('estado')
+                ->all()
+        );
+    }
+
+    public function test_registered_services_for_unpersisted_unit_set_operation_to_programmed(): void
+    {
+        $operationId = $this->seedAttendanceOperation();
+        $tempData = json_decode((string) DB::table('ticket')->where('idticket', 1)->value('temp_data'), true);
+        $tempData['placas']['402'][1] = 'XYZ-789';
+        $tempData['planes']['402'][1] = ['401_1', '403_1'];
+        $tempData['row_completion_saved'][1] = true;
+        $tempData['row_completion'][1] = ['402:0', '402:1'];
+        $tempData['persisted_units'] = ['402:0' => '2026-12-10 10:00:00'];
+        DB::table('ticket')->where('idticket', 1)->update([
+            'temp_data' => json_encode($tempData),
+        ]);
+        DB::table('detallecotizacion')->where('iddetalleCotizacion', 402)->update(['cantidad' => 2]);
+        DB::table('operacion')->where('idoperacion', $operationId)->update(['estado' => '0']);
+        DB::table('detalleOperacion')->insert([
+            [
+                'operacion_idoperacion' => $operationId,
+                'detalleCotizacion_iddetalleCotizacion' => 401,
+                'vehiculo_placa' => 'ABC-123',
+                'estado' => '2',
+            ],
+            [
+                'operacion_idoperacion' => $operationId,
+                'detalleCotizacion_iddetalleCotizacion' => 403,
+                'vehiculo_placa' => 'ABC-123',
+                'estado' => '2',
+            ],
+            [
+                'operacion_idoperacion' => $operationId,
+                'detalleCotizacion_iddetalleCotizacion' => 401,
+                'vehiculo_placa' => 'XYZ-789',
+                'estado' => '1',
+            ],
+            [
+                'operacion_idoperacion' => $operationId,
+                'detalleCotizacion_iddetalleCotizacion' => 403,
+                'vehiculo_placa' => 'XYZ-789',
+                'estado' => '1',
+            ],
+        ]);
+        $this->withSession([
+            'erp_auth' => [
+                'usuario' => 'coordinador.programaciones',
+                'roles' => ['coordinador'],
+                'modules' => ['programaciones.operaciones'],
+                'permissions' => ['programaciones.operaciones' => ['ver', 'editar']],
+            ],
+        ]);
+
+        $this->get(route('modules.programaciones.operaciones.index'))
+            ->assertOk()
+            ->assertSee('data-operation-status="1"', false)
+            ->assertSee('Programado');
+        $this->assertDatabaseHas('operacion', [
+            'idoperacion' => $operationId,
+            'estado' => '1',
+        ]);
+
+        $statusRoute = route('modules.programaciones.operaciones.service-status.update', $operationId);
+        $this->postJson($statusRoute, [
+            'service_id' => 401,
+            'plate' => 'XYZ-789',
+            'status' => '2',
+        ])->assertOk()->assertJsonPath('operation_status', '1');
+        $this->postJson($statusRoute, [
+            'service_id' => 403,
+            'plate' => 'XYZ-789',
+            'status' => '2',
+        ])->assertOk()->assertJsonPath('operation_status', '2');
+
+        $this->get(route('modules.programaciones.operaciones.index'))
+            ->assertOk()
+            ->assertSee('data-operation-status="2"', false)
+            ->assertSee('Finalizado')
+            ->assertSee('data-operation-view="' . $operationId . '"', false);
+    }
+
+    public function test_persisted_units_are_not_editable_from_registered_service_list(): void
+    {
+        $operationId = $this->seedAttendanceOperation();
+        $tempData = json_decode((string) DB::table('ticket')->where('idticket', 1)->value('temp_data'), true);
+        $tempData['persisted_units'] = ['402:0' => '2026-12-10 10:00:00'];
+        DB::table('ticket')->where('idticket', 1)->update([
+            'temp_data' => json_encode($tempData),
+        ]);
+        DB::table('detalleOperacion')->insert([
+            'operacion_idoperacion' => $operationId,
+            'detalleCotizacion_iddetalleCotizacion' => 401,
+            'vehiculo_placa' => 'ABC-123',
+            'estado' => '2',
+        ]);
+
+        $this->getJson(route('modules.programaciones.operaciones.attendance.show', $operationId))
+            ->assertOk()
+            ->assertJsonPath('registered.0.status', 'Finalizado')
+            ->assertJsonPath('registered.0.editable', false);
     }
 
     public function test_technician_availability_blocks_overlapping_assignments_regardless_of_plate(): void
@@ -1281,6 +1523,7 @@ class ProgramacionesOperacionesCrudTest extends TestCase
         ])
             ->assertOk()
             ->assertJsonPath('completed', true)
+            ->assertJsonPath('operation_status', '1')
             ->assertJsonPath('assignments.0.registered', true)
             ->assertJsonPath('registered.0.plate', 'ABC-123')
             ->assertJsonCount(2, 'registered')

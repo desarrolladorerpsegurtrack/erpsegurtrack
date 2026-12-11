@@ -82,7 +82,15 @@ class AlmacenDespachoController extends Controller
             });
         }
 
-        $query->whereIn(DB::raw('LOWER(vista1.resultado)'), ['completado', 'finalizado']);
+        $query->where(function ($visibilityQuery): void {
+            $visibilityQuery
+                ->whereIn(DB::raw('LOWER(vista1.resultado)'), ['completado', 'finalizado'])
+                ->orWhere(function ($partialQuery): void {
+                    $partialQuery
+                        ->whereRaw("LOWER(TRIM(COALESCE(vista1.resultado, ''))) = 'pendiente'")
+                        ->where('vista1.detalle', 'like', 'Avance parcial:%');
+                });
+        });
 
         $totalDispatches = (clone $query)
             ->whereIn(DB::raw('LOWER(dispatch.resultado)'), ['completado', 'finalizado'])

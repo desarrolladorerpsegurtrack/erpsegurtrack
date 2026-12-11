@@ -79,6 +79,170 @@ class CxcPaymentDetailsTest extends TestCase
         $this->assertSame('F001-000001', $data['docReferencia']);
     }
 
+    public function test_service_cxc_details_show_matching_quotation_payment_without_creating_a_second_payment(): void
+    {
+        $this->createSchema();
+        $this->createPaymentFixture();
+        Storage::fake('public');
+        Schema::create('cotizacion', function (Blueprint $table): void {
+            $table->string('nroCotizacion')->primary();
+            $table->string('docReferencia')->nullable();
+            $table->string('archivoPago')->nullable();
+            $table->date('fechaPago')->nullable();
+        });
+
+        $receiptPath = 'cotizaciones/recibo-CT-001.pdf';
+        $withholdingReceiptPath = 'cotizaciones/retencion-CT-001.pdf';
+        Storage::disk('public')->put($receiptPath, 'recibo');
+        Storage::disk('public')->put($withholdingReceiptPath, 'constancia');
+        DB::table('cotizacion')->insert([
+            [
+                'nroCotizacion' => 'CT-001',
+                'docReferencia' => 'F001-000002',
+                'archivoPago' => $receiptPath,
+                'fechaPago' => '2026-12-10',
+            ],
+            [
+                'nroCotizacion' => 'CT-002',
+                'docReferencia' => 'F001-000002',
+                'archivoPago' => null,
+                'fechaPago' => '2026-12-09',
+            ],
+        ]);
+        DB::table('cuentasporcobrar')->insert([
+            [
+                'idcuentasPorCobrar' => 3,
+                'cliente_idcliente' => 'CLI-1',
+                'tipoCobro_idtipoCobros' => 5,
+                'docReferencia' => 'F001-000002',
+                'montoOriginal' => 42,
+                'montoActual' => 0,
+                'fechaCancelacion' => '2026-12-10',
+                'estado' => '3',
+                'descripcion' => 'Servicio 1',
+                'moneda_idmoneda' => 1,
+            ],
+            [
+                'idcuentasPorCobrar' => 4,
+                'cliente_idcliente' => 'CLI-1',
+                'tipoCobro_idtipoCobros' => 5,
+                'docReferencia' => 'F001-000002',
+                'montoOriginal' => 42,
+                'montoActual' => 0,
+                'fechaCancelacion' => '2026-12-10',
+                'estado' => '3',
+                'descripcion' => 'Servicio 2',
+                'moneda_idmoneda' => 1,
+            ],
+            [
+                'idcuentasPorCobrar' => 5,
+                'cliente_idcliente' => 'CLI-1',
+                'tipoCobro_idtipoCobros' => 5,
+                'docReferencia' => 'F001-000002',
+                'montoOriginal' => 84,
+                'montoActual' => 0,
+                'fechaCancelacion' => '2026-12-10',
+                'estado' => '3',
+                'descripcion' => 'COTIZACION:CT-001',
+                'moneda_idmoneda' => 1,
+            ],
+            [
+                'idcuentasPorCobrar' => 6,
+                'cliente_idcliente' => 'CLI-1',
+                'tipoCobro_idtipoCobros' => 5,
+                'docReferencia' => 'F001-000002',
+                'montoOriginal' => 240,
+                'montoActual' => 0,
+                'fechaCancelacion' => '2026-12-09',
+                'estado' => '3',
+                'descripcion' => 'COTIZACION:CT-002',
+                'moneda_idmoneda' => 1,
+            ],
+        ]);
+        DB::table('bancos')->insert([
+            [
+                'idbancos' => 3,
+                'entidadBancaria_identidadBancaria' => 2,
+                'fechaRegistro' => '2026-12-10 14:30:00',
+                'informacion' => 'Pago de cotización CT-001',
+                'tipoMov' => 'I',
+                'monto' => 84,
+            ],
+            [
+                'idbancos' => 4,
+                'entidadBancaria_identidadBancaria' => 2,
+                'fechaRegistro' => '2026-12-11 09:00:00',
+                'informacion' => 'Retención aplicada CT-001',
+                'tipoMov' => 'T',
+                'monto' => 5,
+            ],
+            [
+                'idbancos' => 5,
+                'entidadBancaria_identidadBancaria' => 1,
+                'fechaRegistro' => '2026-12-09 09:00:00',
+                'informacion' => 'Pago de cotización CT-002',
+                'tipoMov' => 'I',
+                'monto' => 240,
+            ],
+        ]);
+        DB::table('detallecxc')->insert([
+            [
+                'iddetalleCXC' => 3,
+                'formaPago_idformaPago' => 2,
+                'cuentasPorCobrar_idcuentasPorCobrar' => 5,
+                'moneda_idmoneda' => 1,
+                'fechaPago' => '2026-12-10 14:30:00',
+                'bancos_idbancos' => 3,
+                'estado' => '1',
+                'descripcion' => 'Pago de cotización CT-001',
+            ],
+            [
+                'iddetalleCXC' => 4,
+                'formaPago_idformaPago' => 2,
+                'cuentasPorCobrar_idcuentasPorCobrar' => 5,
+                'moneda_idmoneda' => 1,
+                'fechaPago' => '2026-12-11 09:00:00',
+                'bancos_idbancos' => 4,
+                'estado' => '1',
+                'descripcion' => 'Retención aplicada CT-001',
+            ],
+            [
+                'iddetalleCXC' => 5,
+                'formaPago_idformaPago' => 1,
+                'cuentasPorCobrar_idcuentasPorCobrar' => 6,
+                'moneda_idmoneda' => 1,
+                'fechaPago' => '2026-12-09 09:00:00',
+                'bancos_idbancos' => 5,
+                'estado' => '1',
+                'descripcion' => 'Pago de cotización CT-002',
+            ],
+        ]);
+        DB::table('evidenciapago')->insert([
+            'fechaCarga' => '2026-12-11 09:00:00',
+            'archivo' => $withholdingReceiptPath,
+            'bancos_idbancos' => 4,
+        ]);
+        app()->instance('request', Request::create('/?cxc_ids=3,4'));
+
+        $data = $this->controller()->getPaymentDetails('3')->getData(true)['data'];
+
+        $this->assertSame('2026-12-10 14:30:00', $data['fechaPago']);
+        $this->assertSame('F001-000002', $data['docReferencia']);
+        $this->assertSame(2, (int) $data['formaPago_idformaPago']);
+        $this->assertSame(2, (int) $data['entidadBancaria_identidadBancaria']);
+        $this->assertSame('', $data['detalle_descripcion']);
+        $this->assertSame(Storage::disk('public')->url($receiptPath), $data['comprobante_url']);
+        $this->assertTrue($data['withholding_applies']);
+        $this->assertSame('retención', $data['withholding_type']);
+        $this->assertSame('11/12/2026', $data['withholding_fecha']);
+        $this->assertSame(5.0, (float) $data['withholding_monto']);
+        $this->assertSame(
+            Storage::disk('public')->url($withholdingReceiptPath),
+            $data['withholding_comprobante_url']
+        );
+        $this->assertSame(5, DB::table('detallecxc')->count());
+    }
+
     public function test_payment_details_show_received_amount_and_currency_for_foreign_currency_payment(): void
     {
         $this->createSchema();

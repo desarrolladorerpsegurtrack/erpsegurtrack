@@ -33,6 +33,7 @@ class AlmacenDespachoEstadoTest extends TestCase
             $table->increments('idhistorialflujo');
             $table->unsignedInteger('ticket_idticket');
             $table->unsignedInteger('vista_idvista');
+            $table->string('detalle')->nullable();
             $table->string('resultado')->nullable();
             $table->string('usuario_usuario')->nullable();
             $table->dateTime('fechaejecucion')->nullable();
@@ -73,37 +74,53 @@ class AlmacenDespachoEstadoTest extends TestCase
             'pedidoReferencia' => 'ORD-3',
             'estado' => 'En proceso',
         ]);
+        $partialTicketId = DB::table('ticket')->insertGetId([
+            'pedidoReferencia' => 'ORD-4',
+            'estado' => 'En proceso',
+        ]);
 
         DB::table('historialflujo')->insert([
             [
                 'ticket_idticket' => $inProgressTicketId,
                 'vista_idvista' => 1,
+                'detalle' => null,
                 'resultado' => 'completado',
             ],
             [
                 'ticket_idticket' => $dispatchedTicketId,
                 'vista_idvista' => 1,
+                'detalle' => null,
                 'resultado' => 'finalizado',
             ],
             [
                 'ticket_idticket' => $dispatchedTicketId,
                 'vista_idvista' => 2,
+                'detalle' => null,
                 'resultado' => 'completado',
             ],
             [
                 'ticket_idticket' => $completedTicketId,
                 'vista_idvista' => 1,
+                'detalle' => null,
                 'resultado' => 'completado',
             ],
             [
                 'ticket_idticket' => $completedTicketId,
                 'vista_idvista' => 2,
+                'detalle' => null,
                 'resultado' => 'finalizado',
             ],
             [
                 'ticket_idticket' => $completedTicketId,
                 'vista_idvista' => 3,
+                'detalle' => null,
                 'resultado' => 'completado',
+            ],
+            [
+                'ticket_idticket' => $partialTicketId,
+                'vista_idvista' => 1,
+                'detalle' => 'Avance parcial: 1 de 2 filas completadas',
+                'resultado' => 'pendiente',
             ],
         ]);
 
@@ -113,11 +130,12 @@ class AlmacenDespachoEstadoTest extends TestCase
                 $inProgressTicketId => 'En proceso',
                 $dispatchedTicketId => 'Despachado',
                 $completedTicketId => 'Despachado',
+                $partialTicketId => 'En proceso',
             ],
             $allItems->mapWithKeys(fn ($item) => [(int) $item->idticket => strip_tags($item->estado_badge)])->sortKeys()->all(),
         );
         $itemsById = $allItems->keyBy('idticket');
-        foreach ([$inProgressTicketId, $dispatchedTicketId] as $ticketId) {
+        foreach ([$inProgressTicketId, $dispatchedTicketId, $partialTicketId] as $ticketId) {
             $this->assertStringContainsString('Atender', $itemsById[$ticketId]->action_link);
             $this->assertStringContainsString(
                 route('modules.tickets.show.vista', [
@@ -146,7 +164,10 @@ class AlmacenDespachoEstadoTest extends TestCase
         );
 
         $inProgressItems = $this->dispatchItems(['estado' => 'En proceso']);
-        $this->assertSame([$inProgressTicketId], $inProgressItems->pluck('idticket')->map(fn ($id) => (int) $id)->all());
+        $this->assertSame(
+            [$inProgressTicketId, $partialTicketId],
+            $inProgressItems->pluck('idticket')->map(fn ($id) => (int) $id)->sort()->values()->all(),
+        );
     }
 
     private function dispatchItems(array $query = []): Collection

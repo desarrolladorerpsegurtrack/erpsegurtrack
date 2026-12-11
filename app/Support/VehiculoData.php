@@ -23,9 +23,7 @@ class VehiculoData
             'FH16', 'R-SERIES', 'ACTROS', 'CASDIA', 'W900', 'MODEL 389',
             'LONESTAR', 'NPR', '500 SERIES', 'CANTER', 'TGX', 'XF',
             'EUROCARGO', 'ANTHEM', 'MIGHTY', 'AUMAN', 'VNL', 'FUSO',
-            'UD', 'TATA', 'JAC', 'SINOTRUK', 'CAMC', 'TOYOTA', 'NISSAN',
-            'FORD', 'CHEVROLET', 'MAZDA', 'KIA', 'SUZUKI', 'HONDA', 
-            'RENAULT', 'PEUGEOT', 'CITROEN', 'FIAT',
+            'UD', 
         ];
     }
 

@@ -209,17 +209,22 @@
                                                         ->unique()
                                                         ->values();
                                                 @endphp
-                                                <tr class="border-t border-slate-300 bg-white">
-                                                    @php
-                                                        $rowCompletionKey = (string) $item->iddetalleCotizacion . ':' . $i;
-                                                        $isPersistedUnit = isset($persistedUnitLookup[$rowCompletionKey]);
-                                                    @endphp
+                                                @php
+                                                    $rowCompletionKey = (string) $item->iddetalleCotizacion . ':' . $i;
+                                                    $isPersistedUnit = isset($persistedUnitLookup[$rowCompletionKey]);
+                                                    $isConfirmedRow = in_array($rowCompletionKey, $rowCompletionSelected ?? [], true);
+                                                @endphp
+                                                @continue(isset($activeEquipmentUnitKeys) && !in_array($rowCompletionKey, $activeEquipmentUnitKeys, true) && empty($showCompletedViewHistory))
+                                                <tr data-persisted-unit="{{ $isPersistedUnit ? 'true' : 'false' }}" class="border-t border-slate-300 bg-white">
                                                     <td class="px-2 py-4 text-center">
+                                                        @if(($partialMode ?? false) && $isConfirmedRow)
+                                                            <input type="hidden" form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $rowCompletionKey }}">
+                                                        @endif
                                                         <input type="checkbox" data-row-completion-item form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $rowCompletionKey }}"
                                                             class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
                                                             aria-label="Marcar fila {{ $i + 1 }} como completada"
                                                             @checked($isPersistedUnit || in_array($rowCompletionKey, $rowCompletionSelected ?? [], true))
-                                                            @disabled($isPersistedUnit)>
+                                                            @disabled($isPersistedUnit || (($partialMode ?? false) && $isConfirmedRow))>
                                                     </td>
                                                     <td class="px-4 py-4 text-slate-900">
                                                         <div class="font-semibold">{{ $item->producto }}</div>
@@ -296,8 +301,9 @@
                             No hay equipamiento para confirmar.
                         </div>
                     @endif
+                    @include('vistas._partial_assignment_editor')
                     @include('vistas._previous_comments')
-                    <form id="ticket-flow-form" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista" class="mt-6">
+                    <form id="ticket-flow-form" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista" data-allow-empty-row-selection="true" class="mt-6">
                         @csrf
                         <div class="mt-6">
                             <label for="comentario" class="mb-2 inline-block font-medium text-slate-600">Comentario / Observaciones *</label>
@@ -305,7 +311,8 @@
                                 id="comentario"
                                 name="comentario"
                                 rows="3"
-                                required
+                                @if(($partialMode ?? false) && trim((string) data_get($tempData, 'comentario_vista4', data_get($tempData, 'comentarios.2', ''))) !== '' && empty($canEditPartialCurrentData)) disabled @endif
+                                @unless($partialMode ?? false) required @endunless
                                 maxlength="100"
                                 class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
                                 placeholder="Añade un comentario sobre este pedido...">{{ old('comentario', data_get($tempData, 'comentario_vista4', data_get($tempData, 'comentarios.2', ''))) }}</textarea>
@@ -347,25 +354,65 @@
                 const actionUrl = submitter ? submitter.getAttribute('formaction') : '';
                 const isReturn = Boolean(submitter && submitter.hasAttribute('data-ticket-return'));
                 actionInput.value = isReturn ? 'back_to_2' : @json($actionValue ?? 'complete');
+                const commentField = form.querySelector('#comentario');
+                const willReturnRows = isReturn || Array.from(
+                    form.querySelectorAll('input[data-row-completion-item]:not(:disabled)')
+                ).some((checkbox) => !checkbox.checked);
+                if (commentField) commentField.setCustomValidity('');
+                if (willReturnRows && commentField && commentField.value.trim() === '') {
+                    commentField.setCustomValidity('Escribe el motivo de devolución antes de continuar.');
+                    commentField.reportValidity();
+                    event.preventDefault();
+                    return;
+                }
+
+                if (isReturn) {
+                    form.querySelectorAll('[data-return-row-input]').forEach((input) => input.remove());
+                    const selectedRows = Array.from(
+                        form.querySelectorAll('input[data-row-completion-item]:checked:not(:disabled)')
+                    );
+                    if (selectedRows.length === 0) {
+                        const selectableRows = Array.from(
+                            form.querySelectorAll('input[data-row-completion-item]:not(:disabled)')
+                        );
+                        if (selectableRows[0]) {
+                            selectableRows[0].setCustomValidity('Marca las filas que deseas devolver.');
+                            selectableRows[0].reportValidity();
+                        }
+                        event.preventDefault();
+                        return;
+                    }
+                    selectedRows.forEach((checkbox) => {
+                        const input = document.createElement('input');
+                        input.type = 'hidden';
+                        input.name = 'return_rows[]';
+                        input.value = checkbox.value;
+                        input.dataset.returnRowInput = 'true';
+                        form.appendChild(input);
+                    });
+                }
 
                 showConfirmModal(
-                    'Confirmación',
+                    isReturn ? 'Confirmar devolución' : 'Confirmación',
                     isReturn
-                        ? '¿Estás seguro que deseas devolver la gestión a la Vista 2?'
-                        : '¿Estás seguro que deseas guardar y continuar con el proceso?',
-                    isReturn ? 'Devolver' : (submitter ? submitter.textContent.trim() : 'Confirmar'),
+                        ? '¿Estás seguro que deseas devolver los equipos seleccionados a Despacho?'
+                        : '¿Deseas confirmar las filas marcadas? Las filas no marcadas se devolverán a Despacho.',
+                    isReturn ? 'Sí, devolver' : (submitter ? submitter.textContent.trim() : 'Confirmar'),
                     () => {
                         form.dataset.confirmed = 'true';
                         if (actionUrl) form.action = actionUrl;
                         form.submit();
-                    }
+                    },
+                    isReturn ? 'No' : 'Cancelar'
                 );
             });
         });
 
         // Función utilitaria para crear el modal dinámico
-        function showConfirmModal(title, text, confirmText, onConfirm) {
-            const isWarning = title.toLowerCase().includes('advertencia') || title.toLowerCase().includes('incompleto');
+        function showConfirmModal(title, text, confirmText, onConfirm, cancelText = 'Cancelar') {
+            const isWarning = title.toLowerCase().includes('advertencia')
+                || title.toLowerCase().includes('incompleto')
+                || title.toLowerCase().includes('devolución');
             const iconColor = isWarning ? '#f59e0b' : '#3b82f6';
             const iconBg = isWarning ? '#fffbeb' : '#eff6ff';
             const iconSvg = isWarning
@@ -385,7 +432,7 @@
                             <h2 style="font-size:22px;font-weight:600;margin:0;color:#111827;">${title}</h2>
                             <p style="margin-top:12px;color:#6b7280;font-size:15px;line-height:1.6;">${text}</p>
                             <div style="margin-top:32px;display:flex;gap:12px;justify-content:center;flex-wrap:wrap;align-items:center;">
-                                <button type="button" id="btn-cancel-modal" style="min-width:120px;padding:10px 18px;border-radius:10px;border:1px solid #000000;background:#ffffff;color:#374151;font-weight:600;cursor:pointer;">Cancelar</button>
+                                <button type="button" id="btn-cancel-modal" style="min-width:120px;padding:10px 18px;border-radius:10px;border:1px solid #000000;background:#ffffff;color:#374151;font-weight:600;cursor:pointer;">${cancelText}</button>
                                 <button type="button" id="btn-confirm-modal" style="min-width:120px;padding:10px 18px;border-radius:10px;background:#c71010;color:#ffffff;font-weight:600;border:none;cursor:pointer;">${confirmText}</button>
                             </div>
                         </div>

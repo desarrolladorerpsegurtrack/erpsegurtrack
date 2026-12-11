@@ -11,6 +11,119 @@ use Illuminate\Validation\ValidationException;
 
 class OperacionesProgramacionService
 {
+    public function refreshPendingAssignmentStatus(int $ticketId): void
+    {
+        if (! Schema::hasTable('operacion') || ! Schema::hasTable('detalleOperacion')) {
+            return;
+        }
+
+        DB::transaction(function () use ($ticketId): void {
+            $operation = DB::table('operacion')
+                ->where('ticket_idticket', $ticketId)
+                ->lockForUpdate()
+                ->first(['idoperacion', 'estado']);
+
+            if (! $operation) {
+                return;
+            }
+
+            $ticket = DB::table('ticket')
+                ->where('idticket', $ticketId)
+                ->first(['pedidoReferencia', 'temp_data']);
+
+            if (! $ticket) {
+                throw new \RuntimeException('No se encontró el ticket asociado a la operación.');
+            }
+
+            $assignments = collect($this->serviceAssignmentsForTicket(
+                $ticket,
+                $this->quoteNumbers((string) ($ticket->pedidoReferencia ?? ''))
+            ));
+            $hasUnassignedSelectedUnits = $this->hasSelectedUnpersistedUnitWithoutPlate($ticket);
+            if ($assignments->isEmpty()) {
+                if ($hasUnassignedSelectedUnits && (string) $operation->estado !== '0') {
+                    DB::table('operacion')
+                        ->where('idoperacion', $operation->idoperacion)
+                        ->update(['estado' => '0']);
+                }
+
+                return;
+            }
+
+            $registered = collect($this->registeredServiceRows((int) $operation->idoperacion))
+                ->keyBy(fn (array $service): string => $this->serviceAssignmentKey(
+                    $service['service_id'],
+                    $service['plate']
+                ));
+            $hasPendingAssignments = $assignments->contains(
+                fn (array $assignment): bool => ! $registered->has(
+                    $this->serviceAssignmentKey($assignment['service_id'], $assignment['plate'])
+                )
+            );
+            $allAssignmentsFinalized = !$hasPendingAssignments
+                && $assignments->every(fn (array $assignment): bool => (
+                    $registered->get($this->serviceAssignmentKey(
+                        $assignment['service_id'],
+                        $assignment['plate']
+                    ))['status'] ?? ''
+                ) === 'Finalizado');
+            $targetStatus = ($hasPendingAssignments || $hasUnassignedSelectedUnits)
+                ? '0'
+                : ($allAssignmentsFinalized ? '2' : '1');
+
+            if ((string) $operation->estado !== $targetStatus) {
+                DB::table('operacion')
+                    ->where('idoperacion', $operation->idoperacion)
+                    ->update(['estado' => $targetStatus]);
+            }
+        });
+    }
+
+    private function hasSelectedUnpersistedUnitWithoutPlate(object $ticket): bool
+    {
+        $tempData = json_decode((string) ($ticket->temp_data ?? ''), true);
+        if (!is_array($tempData)) {
+            return false;
+        }
+
+        foreach ($this->selectedUnpersistedEquipmentUnitKeys($ticket) as $unitKey) {
+            [$equipmentId, $unitIndex] = array_pad(explode(':', $unitKey, 2), 2, '');
+            if ($equipmentId === '' || !ctype_digit($unitIndex)
+                || trim((string) ($tempData['placas'][$equipmentId][$unitIndex] ?? '')) === '') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function selectedUnpersistedEquipmentUnitKeys(object $ticket): array
+    {
+        $tempData = json_decode((string) ($ticket->temp_data ?? ''), true);
+        if (!is_array($tempData) || empty($tempData['row_completion_saved'][1])) {
+            return [];
+        }
+
+        $selectedUnits = $tempData['row_completion'][1] ?? [];
+        if (!is_array($selectedUnits)) {
+            return [];
+        }
+
+        $persistedUnits = array_fill_keys(
+            array_map('strval', array_keys((array) ($tempData['persisted_units'] ?? []))),
+            true
+        );
+
+        return array_values(array_filter(
+            $selectedUnits,
+            fn ($unitKey): bool => is_scalar($unitKey)
+                && !isset($persistedUnits[(string) $unitKey])
+        ));
+    }
+
     public function attendanceData(int $operationId): array
     {
         $operation = DB::table('operacion as o')
@@ -41,6 +154,12 @@ class OperacionesProgramacionService
         $assignments = $this->serviceAssignmentsForTicket($operation, $quoteNumbers);
         $devices = $this->devicesForTicket($operation, $quoteNumbers);
         $registered = $this->registeredServiceRows($operationId);
+        $persistedPlates = $this->persistedPlateLookup((string) ($operation->temp_data ?? ''));
+        $registered = array_map(function (array $service) use ($persistedPlates): array {
+            $service['editable'] = !isset($persistedPlates[mb_strtoupper(trim((string) $service['plate']))]);
+
+            return $service;
+        }, $registered);
 
         $clientName = $quoteNumbers->isEmpty()
             ? ''
@@ -158,7 +277,7 @@ class OperacionesProgramacionService
 
     /**
      * @param  array<string, mixed>  $request
-     * @return array<string, mixed>
+     * @return array{message: string, completed: bool, operation_status: string, assignments: array<int, array<string, mixed>>, registered: array<int, array<string, mixed>>}
      */
     public function registerServices(int $operationId, array $request, string $username): array
     {
@@ -298,6 +417,7 @@ class OperacionesProgramacionService
                     break;
                 }
             }
+            $allRegistered = $allRegistered && !$this->hasSelectedUnpersistedUnitWithoutPlate($ticket);
 
             DB::table('operacion')
                 ->where('idoperacion', $operationId)
@@ -313,6 +433,7 @@ class OperacionesProgramacionService
                     ? 'Se registraron los servicios. La gestión quedó programada.'
                     : 'Se registraron los servicios seleccionados.',
                 'completed' => $allRegistered,
+                'operation_status' => $allRegistered ? '1' : '0',
                 'assignments' => $this->publicServiceAssignments(
                     $this->serviceAssignmentsForTicket($ticket, $quoteNumbers),
                     $this->registeredServiceRows($operationId)
@@ -652,9 +773,12 @@ class OperacionesProgramacionService
             );
             $allRegistered = $expectedKeys->isNotEmpty()
                 && $expectedKeys->every(fn (string $key): bool => $registeredByKey->has($key));
+            $hasUnassignedSelectedUnits = $this->hasSelectedUnpersistedUnitWithoutPlate($ticket);
             $allFinalized = $allRegistered
                 && collect($registered)->every(fn (array $row): bool => $row['status'] === 'Finalizado');
-            $operationStatus = $allFinalized ? '2' : ($allRegistered ? '1' : '0');
+            $operationStatus = $hasUnassignedSelectedUnits
+                ? '0'
+                : ($allFinalized ? '2' : ($allRegistered ? '1' : '0'));
 
             DB::table('operacion')
                 ->where('idoperacion', $operationId)
@@ -983,10 +1107,23 @@ class OperacionesProgramacionService
         $vehicleDetails = $this->vehicleDetailsForPlates(
             array_values(array_unique(array_column($result, 'plate')))
         );
+        $temporaryVehicles = collect(is_array($tempData['vehiculos'] ?? null) ? $tempData['vehiculos'] : [])
+            ->mapWithKeys(function (array $vehicle): array {
+                $plate = mb_strtoupper(trim((string) ($vehicle['placa'] ?? '')));
+
+                return $plate !== '' ? [$plate => [
+                    'brand' => trim((string) ($vehicle['marca'] ?? '')),
+                    'model' => trim((string) ($vehicle['modelo'] ?? '')),
+                ]] : [];
+            });
         foreach ($result as &$assignment) {
-            $vehicle = $vehicleDetails[mb_strtoupper($assignment['plate'])] ?? [];
-            $assignment['vehicle_brand'] = $vehicle['brand'] ?? '';
-            $assignment['vehicle_model'] = $vehicle['model'] ?? '';
+            $plate = mb_strtoupper(trim((string) $assignment['plate']));
+            $temporaryVehicle = $temporaryVehicles->get($plate, []);
+            $persistedVehicle = $vehicleDetails[$plate] ?? [];
+            $assignment['vehicle_brand'] = trim((string) ($temporaryVehicle['brand'] ?? ''))
+                ?: trim((string) ($persistedVehicle['brand'] ?? ''));
+            $assignment['vehicle_model'] = trim((string) ($temporaryVehicle['model'] ?? ''))
+                ?: trim((string) ($persistedVehicle['model'] ?? ''));
         }
         unset($assignment);
 

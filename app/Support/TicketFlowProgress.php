@@ -19,10 +19,16 @@ final class TicketFlowProgress
 
     public static function canEditCompletedRule(object $rule, Collection $rules, array $progress): bool
     {
+        return self::isComplete($rule, $progress)
+            && self::isWithinEditWindow($rule, $rules, $progress);
+    }
+
+    public static function isWithinEditWindow(object $rule, Collection $rules, array $progress): bool
+    {
         $index = $rules->search(
             fn ($candidate) => (int) $candidate->idflujoregla === (int) $rule->idflujoregla
         );
-        if ($index === false || !self::isComplete($rule, $progress)) {
+        if ($index === false) {
             return false;
         }
 

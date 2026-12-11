@@ -280,6 +280,7 @@ const renderRegisteredTable = (records) => {
         const nextStatus = record.status_code === '2'
             ? record.reopen_status_code
             : (record.status_code === '0' ? '1' : '2');
+        const canEditStatus = config.canEditServiceStatus && record.editable !== false;
 
         return `
         <tr>
@@ -290,14 +291,14 @@ const renderRegisteredTable = (records) => {
             <td>${escapeHtml(record.start || '-')}</td>
             <td>${escapeHtml(record.end || '-')}</td>
             <td><span class="attendance-status ${statusClass}">${escapeHtml(record.status)}</span></td>
-            ${config.canEditServiceStatus ? `<td><button type="button" class="attendance-button attendance-button--status" data-service-status
+            ${config.canEditServiceStatus ? `<td>${canEditStatus ? `<button type="button" class="attendance-button attendance-button--status" data-service-status
                 data-operation-id="${Number(record.operation_id || 0)}"
                 data-service-id="${Number(record.service_id || 0)}"
                 data-plate="${escapeHtml(record.plate)}"
                 data-current-status="${record.status_code}"
                 data-status="${nextStatus}">
                 Editar
-            </button></td>` : ''}
+            </button>` : ''}</td>` : ''}
             <td>${escapeHtml(record.location || '-')}</td>
             <td>${escapeHtml(record.observation || '-')}</td>
         </tr>`;
@@ -1213,6 +1214,7 @@ const submitAttendance = async (panel, button) => {
                 const operationData = panel.__operationsData.get(payload.operation_id);
                 operationData.assignments = result.assignments;
                 operationData.registered = result.registered;
+                updateOperationListRow(payload.operation_id, result.operation_status);
                 payload.services.forEach((service) => {
                     delete panel.__technicianAssignments[assignmentKey(service, payload.operation_id)];
                 });

@@ -1001,10 +1001,10 @@ class TicketsController extends Controller
             return $ctx['isAdmin'] || in_array((int) $rule->vista_idvista, $ctx['allowedVistaIds'], true);
         });
         $returnQuery = $this->ticketWorkflowReturnQuery($request);
-        $vistas = $allowedRules->map(function ($rule) use ($ticketId, $ctx, $progress, $reglas, $isTerminalTicket, $returnQuery) {
+        $vistas = $allowedRules->map(function ($rule) use ($ticket, $ticketId, $ctx, $progress, $reglas, $isTerminalTicket, $returnQuery) {
             $vistaId = (int) $rule->vista_idvista;
             $isComplete = TicketFlowProgress::isComplete($rule, $progress);
-            $isEligible = TicketFlowProgress::isEligible($rule, $reglas, $progress);
+            $isEligible = $this->isViewEligibleForTicket($rule, $reglas, $progress, $ticket, $ticketId);
             $lockId = $this->viewLockId($ticketId, $vistaId);
             $lock = ResourceLock::status('ticket.vista', $lockId);
             $lockedByOther = $lock && ($lock['usuario'] ?? '') !== $ctx['currentUser'];
@@ -1064,8 +1064,11 @@ class TicketsController extends Controller
             ->map(fn ($history) => (string) $history->resultado)
             ->all();
         $rowCompletion = $this->rowCompletionSnapshots($ticket, $ticketId, $reglas);
-        $progress = $this->applyRowCompletionProgress($progress, $reglas, $rowCompletion);
         $legacyMissingRows = $this->pendingPartialEquipmentMissingCount($ticket);
+        $fallbackPendingVistaId = $reglas
+            ->filter(fn ($rule): bool => in_array((int) $rule->vista_idvista, [1, 2, 3, 4, 5, 6], true))
+            ->max('vista_idvista');
+        $progress = $this->applyRowCompletionProgress($progress, $reglas, $rowCompletion, $legacyMissingRows);
         $hasPendingPartialEquipment = $legacyMissingRows > 0;
         $tempData = $this->decodeTicketTempData($ticket);
         $vistas = $reglas->map(function ($rule) use (
@@ -1073,6 +1076,7 @@ class TicketsController extends Controller
             $latestHistories,
             $hasPendingPartialEquipment,
             $legacyMissingRows,
+            $fallbackPendingVistaId,
             $rowCompletion,
             $tempData
         ): array {
@@ -1082,6 +1086,13 @@ class TicketsController extends Controller
             $history = $latestHistories->get((int) $rule->idflujoregla);
             $hasPartialProgress = false;
             $missingRows = 0;
+            if ($vistaId === (int) $fallbackPendingVistaId
+                && $rowState === null
+                && $legacyMissingRows > 0) {
+                $isComplete = false;
+                $hasPartialProgress = true;
+                $missingRows = $legacyMissingRows;
+            }
             if ($rowState
                 && $rowState['total'] > 0
                 && ($rowState['saved'] || ($rowState['completed'] > 0 && $rowState['missing'] > 0))) {
@@ -1091,7 +1102,7 @@ class TicketsController extends Controller
                     $isComplete = false;
                 }
             }
-            if ($hasPendingPartialEquipment && (int) $rule->orden >= 3 && (int) $rule->orden <= 6) {
+            if ($vistaId === 7 && $hasPendingPartialEquipment) {
                 $isComplete = false;
                 $hasPartialProgress = true;
                 if ($missingRows === 0) {
@@ -1131,11 +1142,6 @@ class TicketsController extends Controller
         ]);
     }
 
-    private function hasPendingPartialEquipmentUnits(object $ticket): bool
-    {
-        return $this->pendingPartialEquipmentMissingCount($ticket) > 0;
-    }
-
     private function pendingPartialEquipmentMissingCount(object $ticket): int
     {
         $tempData = json_decode((string) ($ticket->temp_data ?? ''), true);
@@ -1152,16 +1158,26 @@ class TicketsController extends Controller
             ->exists()
             ? DB::table('cotizacion')->where('batch_id', $reference)->pluck('nroCotizacion')
             : collect([$reference]);
-
         $expectedUnits = DB::table('detallecotizacion as d')
             ->join('cotizacion as c', 'c.nroCotizacion', '=', 'd.cotizacion_nroCotizacion')
             ->join('almacen as a', 'a.idalmacen', '=', 'd.almacen_idalmacen')
             ->join('tipoelemento as te', 'te.idtipoElemento', '=', 'a.tipoElemento_idtipoElemento')
             ->whereIn('d.cotizacion_nroCotizacion', $quoteNumbers)
-            ->whereRaw('LOWER(TRIM(te.nombre)) LIKE ?', ['equipo%'])
-            ->sum('d.cantidad');
+            ->whereIn(DB::raw("LOWER(TRIM(COALESCE(a.usaRedMovil, '')))"), ['s', 'si', 'sí', '1', 'y', 'yes'])
+            ->whereRaw('LOWER(TRIM(te.nombre)) NOT LIKE ?', ['%plan%'])
+            ->whereRaw('LOWER(TRIM(te.nombre)) NOT LIKE ?', ['%servicio%'])
+            ->get(['d.iddetalleCotizacion', 'd.cantidad']);
+        $persistedLookup = array_fill_keys(array_map('strval', $persistedUnits), true);
+        $missingUnits = 0;
+        foreach ($expectedUnits as $item) {
+            for ($unitIndex = 0; $unitIndex < (int) $item->cantidad; $unitIndex++) {
+                if (!isset($persistedLookup[$item->iddetalleCotizacion . ':' . $unitIndex])) {
+                    $missingUnits++;
+                }
+            }
+        }
 
-        return max(0, (int) $expectedUnits - count($persistedUnits));
+        return $missingUnits;
     }
 
     public function showVista(Request $request, int $ticketId, int $vistaId): View|RedirectResponse
@@ -1225,7 +1241,8 @@ class TicketsController extends Controller
 
             $editingCompletedView = true;
             $readerMode = false;
-        } elseif (!$isComplete && ($isTerminalTicket || !TicketFlowProgress::isEligible($currentRule, $reglas, $progress))) {
+        } elseif (!$isComplete && ($isTerminalTicket
+            || !$this->isViewEligibleForTicket($currentRule, $reglas, $progress, $ticket, $ticketId))) {
             return redirect()->route('modules.tickets.show', ['ticketId' => $ticketId] + $returnQuery)
                 ->with('error', $isTerminalTicket
                     ? 'Esta gestión ya está finalizada.'
@@ -1254,23 +1271,48 @@ class TicketsController extends Controller
         $extraData['rowCompletionSelected'] = $currentRowCompletion['selected'] ?? [];
         $extraData['rowCompletionTotal'] = $currentRowCompletion['total'] ?? 0;
         $extraData['canSaveRowProgress'] = ($currentRowCompletion['total'] ?? 0) > 0;
+        if ($currentRowCompletion !== null && in_array($vistaId, [1, 2, 3, 4, 5], true)) {
+            $extraData['activeEquipmentUnitKeys'] = $currentRowCompletion['keys'];
+        } elseif ($vistaId === 6) {
+            $extraData['activeProgrammedAssignmentKeys'] = $this->activeProgrammedAssignmentKeys(
+                $currentRowCompletion,
+                (array) ($extraData['persistedProgrammedAssignmentKeys'] ?? [])
+            );
+        }
+        $extraData['returnedEquipmentUnits'] = (array) data_get(
+            $extraData,
+            'tempData.returned_equipment_units',
+            []
+        );
         $hasSavedPartialRowProgress = $currentRowCompletion
             && $currentRowCompletion['saved']
             && $currentRowCompletion['completed'] > 0
             && $currentRowCompletion['missing'] > 0;
+        $isPartialRowsProgress = in_array($vistaId, [1, 2, 3, 4, 5], true)
+            && !$isComplete
+            && $hasSavedPartialRowProgress;
         $extraData['previousViewComments'] = $this->ticketsService->previousViewComments(
             (array) ($extraData['tempData'] ?? []),
             $reglas->take($stepIndex === false ? 0 : $stepIndex)
         );
         $persistedUnitKeys = array_fill_keys((array) ($extraData['persistedUnits'] ?? []), true);
-        $canAddPartial = in_array($vistaId, [1, 2], true)
-            && $isComplete
+        $canAddPartial = in_array($vistaId, [1, 2, 3, 4, 5], true)
+            && ($isComplete || $isPartialRowsProgress)
             && !$isTerminalTicket
-            && $this->hasIncompleteUnpersistedEquipmentUnits($extraData, $persistedUnitKeys, $vistaId);
+            && ($isPartialRowsProgress
+                || $this->hasIncompleteUnpersistedEquipmentUnits($extraData, $persistedUnitKeys, $vistaId));
         $partialMode = $request->boolean('partial') && $canAddPartial;
         if ($partialMode) {
             $readerMode = false;
+        } elseif ($isPartialRowsProgress) {
+            $readerMode = true;
         }
+        $showCompletedViewHistory = $isComplete && $readerMode && !$partialMode;
+        $partialEditableFields = $canAddPartial
+            ? $this->partialEditableFieldsForVista($vistaId, $reglas, $progress)
+            : [];
+        $canEditPartialCurrentData = $canAddPartial
+            && TicketFlowProgress::isWithinEditWindow($currentRule, $reglas, $progress);
 
         $readyUnitKeys = [];
         $canFinalizeTicket = false;
@@ -1375,6 +1417,16 @@ class TicketsController extends Controller
             'ticketId' => $ticketId,
             'vistaId' => $vistaId,
         ] + $returnQuery + ['edit' => '1']);
+        $actionLabel = 'Confirmar';
+        if (!$returnToDispatch && !$editingCompletedView) {
+            if ($partialMode) {
+                $actionLabel = $nextRule ? 'Continuar' : 'Confirmar datos pendientes';
+            } elseif ($vistaId !== 4) {
+                $actionLabel = $isFinalRule
+                    ? 'Finalizar gestión'
+                    : ($nextRule ? 'Continuar' : 'Confirmar');
+            }
+        }
 
         return view($viewName, array_merge([
             'ticket' => $ticket,
@@ -1384,9 +1436,15 @@ class TicketsController extends Controller
             'tipoOperacion' => $tipoOperacion,
             'user' => $authData,
             'readerMode' => $readerMode,
+            'showCompletedViewHistory' => $showCompletedViewHistory,
             'canEditCompletedView' => $canEditCompletedView,
             'canAddPartial' => $canAddPartial,
             'partialMode' => $partialMode,
+            'canEditPartialCurrentData' => $canEditPartialCurrentData,
+            'canCorrectVista1Assignments' => in_array('placas', $partialEditableFields, true),
+            'canCorrectVista2Assignments' => in_array('imeis', $partialEditableFields, true),
+            'canUpdateContactInPartial' => empty($ticket->contacto_idcontacto)
+                || in_array('contacto_idcontacto', $partialEditableFields, true),
             'partialUrl' => route('modules.tickets.show.vista', [
                 'ticketId' => $ticketId,
                 'vistaId' => $vistaId,
@@ -1394,17 +1452,10 @@ class TicketsController extends Controller
             'ticketUrl' => $returnToDispatch
                 ? route('modules.almacen.despacho.index')
                 : route('modules.tickets.show', ['ticketId' => $ticketId] + $returnQuery),
+            'returnToDispatch' => $returnToDispatch,
             'editingCompletedView' => $editingCompletedView,
             'editUrl' => $editUrl,
-            'actionLabel' => $editingCompletedView
-                ? 'Guardar cambios'
-                : ($partialMode
-                    ? 'Guardar datos pendientes'
-                : ($returnToDispatch
-                    ? 'Guardar'
-                : ($vistaId === 4
-                    ? 'Confirmar'
-                    : ($isFinalRule ? 'Finalizar gestión' : ($nextRule ? 'Continuar' : 'Confirmar'))))),
+            'actionLabel' => $actionLabel,
             'actionValue' => $editingCompletedView
                 ? 'edit_save'
                 : ($partialMode
@@ -1658,35 +1709,85 @@ class TicketsController extends Controller
 
         $storedTempData = $this->decodeTicketTempData($ticket);
         $persistedUnitKeys = array_fill_keys(array_keys((array) ($storedTempData['persisted_units'] ?? [])), true);
-        $partialAllowed = $isComplete
-            && in_array($vistaId, [1, 2], true)
+        $rowSnapshot = $vistaId === 7
+            ? null
+            : ($this->rowCompletionSnapshots($ticket, $ticketId, $reglas, true)[$vistaId] ?? null);
+        $hasUnpersistedEquipmentUnits = false;
+        if (in_array($vistaId, [1, 2, 3, 4, 5], true)) {
+            $allEquipmentData = $this->ticketsService->buildShowExtraData($ticket, 1, $ticketId);
+            $allEquipmentKeys = $this->expectedEquipmentUnitKeys($allEquipmentData);
+            $hasUnpersistedEquipmentUnits = count(array_diff(
+                $allEquipmentKeys,
+                array_keys($persistedUnitKeys)
+            )) > 0;
+        }
+        $hasSavedPartialRowProgress = in_array($vistaId, [1, 2, 3, 4, 5], true)
+            && $rowSnapshot
+            && $rowSnapshot['saved']
+            && $rowSnapshot['completed'] > 0
+            && $rowSnapshot['missing'] > 0;
+        $partialAllowed = ($isComplete || $hasSavedPartialRowProgress)
+            && in_array($vistaId, [1, 2, 3, 4, 5], true)
             && !$this->isTerminalTicket($ticket)
-            && $this->hasIncompleteUnpersistedEquipmentUnits(
-                $this->ticketsService->buildShowExtraData($ticket, $vistaId, $ticketId),
-                $persistedUnitKeys,
-                $vistaId
-            );
+            && ($hasSavedPartialRowProgress
+                || $this->hasIncompleteUnpersistedEquipmentUnits(
+                    $this->ticketsService->buildShowExtraData($ticket, $vistaId, $ticketId),
+                    $persistedUnitKeys,
+                    $vistaId
+                )
+                || $hasUnpersistedEquipmentUnits);
+        $partialEditableFields = $isPartialSave && $partialAllowed
+            ? $this->partialEditableFieldsForVista($vistaId, $reglas, $progress)
+            : [];
+        $canEditPartialCurrentData = $isPartialSave
+            && $partialAllowed
+            && TicketFlowProgress::isWithinEditWindow($currentRule, $reglas, $progress);
+        if ($vistaId === 5 && $canEditPartialCurrentData) {
+            $partialEditableFields[] = 'credenciales';
+        }
+        $canReturnRows = $action === 'back_to_2'
+            && $partialAllowed
+            && TicketFlowProgress::isWithinEditWindow($currentRule, $reglas, $progress);
         $allowedCompletedAction = ($isEditSave && $canEditCompletedView)
-            || ($isPartialSave && $partialAllowed);
+            || ($isPartialSave && $partialAllowed)
+            || $canReturnRows;
         if ($isComplete && !$allowedCompletedAction) {
             return redirect()->route('modules.tickets.show.vista', [
                 'ticketId' => $ticketId,
                 'vistaId' => $vistaId,
             ] + $returnQuery)->with('error', 'Esta vista ya está completada y solo puedes verla o agregar datos pendientes.');
         }
-        if (!$isComplete && ($isEditSave || $isPartialSave)) {
+        if (!$isComplete && ($isEditSave || ($isPartialSave && !$partialAllowed))) {
             return redirect()->route('modules.tickets.show', ['ticketId' => $ticketId] + $returnQuery)
                 ->with('error', 'Solo puedes editar o completar datos de una vista previamente confirmada.');
         }
-        if (!$isComplete && !TicketFlowProgress::isEligible($currentRule, $reglas, $progress)) {
+        if (!$isComplete && !$this->isViewEligibleForTicket($currentRule, $reglas, $progress, $ticket, $ticketId)) {
             return redirect()->route('modules.tickets.show', ['ticketId' => $ticketId] + $returnQuery)
                 ->with('error', 'Completa las vistas anteriores antes de atender esta vista única.');
+        }
+        if ($isPartialSave && $this->hasPartialEditsOutsideEditWindow(
+            $request,
+            $storedTempData,
+            $partialEditableFields,
+            $canEditPartialCurrentData,
+            $ticket->contacto_idcontacto ?? null
+        )) {
+            return redirect()->back()
+                ->withInput()
+                ->with('error', 'Los datos ya confirmados solo se pueden corregir dentro de la regla de edición.');
         }
         if ($isEditSave && $this->hasLaterViewLockByOther($ticketId, $currentRule, $reglas, $currentUser)) {
             return redirect()->route('modules.tickets.show.vista', [
                 'ticketId' => $ticketId,
                 'vistaId' => $vistaId,
             ] + $returnQuery)->with('error', 'No se puede guardar mientras otra persona está atendiendo una vista posterior.');
+        }
+        if ($isPartialSave && $partialEditableFields !== []
+            && $this->hasLaterViewLockByOther($ticketId, $currentRule, $reglas, $currentUser)) {
+            return redirect()->route('modules.tickets.show.vista', [
+                'ticketId' => $ticketId,
+                'vistaId' => $vistaId,
+            ] + $returnQuery)->with('error', 'No se puede corregir mientras otra persona está atendiendo una vista posterior.');
         }
 
         $lockResource = 'ticket.vista';
@@ -1697,92 +1798,153 @@ class TicketsController extends Controller
                 ->with('error', 'Esta vista está siendo atendida por ' . ($lockResult['lock']['usuario'] ?? 'otro usuario') . '.');
         }
 
-        if (!in_array($action, ['complete', 'confirm', 'next', 'save', 'finish', 'edit_save', 'partial_save', 'back_to_1', 'back_to_2'], true)) {
+        if (!in_array($action, ['complete', 'confirm', 'next', 'save', 'finish', 'edit_save', 'partial_save', 'back_to_2'], true)) {
             $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
             return redirect()->route('modules.tickets.show', ['ticketId' => $ticketId] + $returnQuery)
                 ->with('error', 'Acción no válida para esta vista.');
         }
 
-        if (in_array($action, ['back_to_1', 'back_to_2'], true)) {
-            if ($vistaId !== 4 || $action !== 'back_to_2') {
-                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
-                return redirect()->route('modules.tickets.show', ['ticketId' => $ticketId] + $returnQuery)
-                    ->with('error', 'Solo la Vista 4 puede devolver la gestión a la Vista 2.');
-            }
-
-            $targetRule = match ($action) {
-                'back_to_1' => $reglas->firstWhere('vista_idvista', 1),
-                'back_to_2' => $reglas->firstWhere('vista_idvista', 2),
-            };
-            if (!$targetRule) {
-                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
-                return redirect()->route('modules.tickets.show', ['ticketId' => $ticketId] + $returnQuery)
-                    ->with('info', 'No existe una vista anterior válida para regresar.');
-            }
-            $targetIndex = $reglas->search(fn ($rule) => (int) $rule->idflujoregla === (int) $targetRule->idflujoregla);
-            foreach ($reglas->slice($targetIndex)->values() as $ruleToReset) {
-                $ruleVistaId = (int) $ruleToReset->vista_idvista;
-                $ruleLockId = $this->viewLockId($ticketId, $ruleVistaId);
-                $activeLock = ResourceLock::status($lockResource, $ruleLockId);
-                if ($activeLock && ($activeLock['usuario'] ?? '') !== $currentUser) {
-                    $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
-                    return redirect()->route('modules.tickets.show', ['ticketId' => $ticketId] + $returnQuery)
-                        ->with('error', 'No se puede regresar mientras una vista posterior está siendo atendida por otro usuario.');
+        if (in_array($vistaId, [1, 2, 3, 4, 5], true)
+            && $rowSnapshot
+            && $request->exists('row_completion_present')
+            && in_array($action, ['complete', 'confirm', 'next', 'save', 'finish', 'partial_save', 'save_progress'], true)) {
+            $selectedRows = $request->input("row_completion.{$vistaId}", []);
+            if (is_array($selectedRows)
+                && !collect($selectedRows)->contains(fn ($key): bool => !is_scalar($key))) {
+                $selectedRows = array_values(array_unique(array_map('strval', $selectedRows)));
+                if (array_diff($selectedRows, $rowSnapshot['keys']) === []) {
+                    $incompleteSelectedRows = $this->incompleteSelectedEquipmentRows(
+                        $ticket,
+                        $ticketId,
+                        $vistaId,
+                        $request,
+                        $selectedRows
+                    );
+                    if ($incompleteSelectedRows !== []) {
+                        $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                        return redirect()->back()
+                            ->withInput()
+                            ->with('error', 'Completa los datos obligatorios de las filas marcadas antes de confirmar.');
+                    }
                 }
             }
-
-            if ($vistaId === 4) {
-                $request->merge([
-                    'comentario_devolucion' => $request->input('comentario', ''),
-                ]);
-                $this->ticketsService->persistTempSession(
-                    $request,
-                    $vistaId,
-                    'ticket_temp_' . $ticketId,
-                    $ticketId,
-                    $currentUser
-                );
-            }
-
-            foreach ($reglas->slice($targetIndex)->values() as $ruleToReset) {
-                $ruleVistaId = (int) $ruleToReset->vista_idvista;
-                DB::table('historialflujo')->insert([
-                    'flujoregla_idflujoregla' => (int) $ruleToReset->idflujoregla,
-                    'ticket_idticket' => $ticketId,
-                    'usuario_usuario' => $currentUser,
-                    'vista_idvista' => $ruleVistaId,
-                    'detalle' => 'Etapa pendiente por devolución',
-                    'resultado' => self::HISTORIAL_RESULT_PENDIENTE,
-                    'fechaejecucion' => now()->format('Y-m-d H:i:s'),
-                ]);
-                if ($ruleVistaId !== $vistaId) {
-                    $this->releaseTicketViewLock($ticketId, $ruleVistaId, $currentUser);
-                }
-            }
-
-            $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
-            DB::table('ticket')->where('idticket', $ticketId)->update(['estado' => 'En proceso']);
-            $this->publishResourceEvent('ticket', (string) $ticketId, 'updated', ['action' => 'back']);
-            $destination = $request->query('return_to') === 'dispatch'
-                ? route('modules.almacen.despacho.index')
-                : route('modules.tickets', $returnQuery);
-
-            $canAttendTarget = $ctx['isAdmin']
-                || in_array((int) $targetRule->vista_idvista, $ctx['allowedVistaIds'], true);
-            if ($vistaId === 4 && $canAttendTarget) {
-                return redirect()->route('modules.tickets.show.vista', [
-                    'ticketId' => $ticketId,
-                    'vistaId' => (int) $targetRule->vista_idvista,
-                ] + $returnQuery)->with('success', 'Gestión devuelta correctamente. Puedes completar la Vista ' . (int) $targetRule->vista_idvista . '.');
-            }
-
-            return redirect($destination)
-                ->with('success', 'Gestión devuelta correctamente. La Vista ' . (int) $targetRule->vista_idvista . ' quedó pendiente para el usuario autorizado.');
         }
 
-        $rowSnapshot = $vistaId === 7
-            ? null
-            : ($this->rowCompletionSnapshots($ticket, $ticketId, $reglas, true)[$vistaId] ?? null);
+        if ($action === 'back_to_2') {
+            if ($vistaId !== 4 || !$rowSnapshot || $rowSnapshot['total'] === 0) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                return redirect()->route('modules.tickets.show', ['ticketId' => $ticketId] + $returnQuery)
+                    ->with('error', 'Solo la Vista 4 puede devolver filas a la Vista 2.');
+            }
+
+            $returnRows = $request->input('return_rows', []);
+            if (!is_array($returnRows) || collect($returnRows)->contains(fn ($key): bool => !is_scalar($key))) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                return redirect()->back()->withInput()->with('error', 'Selecciona al menos una fila para devolver.');
+            }
+            $returnRows = array_values(array_unique(array_map('strval', $returnRows)));
+            if ($returnRows === [] || array_diff($returnRows, $rowSnapshot['keys']) !== []) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                return redirect()->back()->withInput()->with('error', 'La selección de filas para devolver no es válida.');
+            }
+            $selectedRows = $request->input('row_completion.4', []);
+            if (!is_array($selectedRows)
+                || collect($selectedRows)->contains(fn ($key): bool => !is_scalar($key))) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                return redirect()->back()->withInput()->with('error', 'La selección de filas no es válida.');
+            }
+            $selectedRows = array_values(array_unique(array_map('strval', $selectedRows)));
+            if (array_diff($selectedRows, $rowSnapshot['keys']) !== []) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                return redirect()->back()->withInput()->with('error', 'La selección de filas no es válida.');
+            }
+            $passedRows = array_values(array_diff($selectedRows, $returnRows));
+            $incompletePassedRows = $this->incompleteVista4Rows($ticket, $ticketId, $request, $passedRows);
+            if ($incompletePassedRows !== []) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                return redirect()->back()->withInput()->with('error', 'Solo puedes aprobar filas con todos sus datos completos.');
+            }
+            $commentInput = $request->input('comentario');
+            $comment = is_string($commentInput) ? trim($commentInput) : '';
+            if ($comment === '' || mb_strlen($comment) > 100) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                return redirect()->back()->withInput()->with('error', 'Escribe un comentario de hasta 100 caracteres para devolver las filas.');
+            }
+
+            return $this->returnVista4Rows(
+                $request,
+                $ticketId,
+                $currentUser,
+                $reglas,
+                $rowSnapshot,
+                $returnRows,
+                $selectedRows,
+                $returnQuery,
+                $ctx,
+                $lockResource
+            );
+        }
+
+        if ($vistaId === 4
+            && !$isEditSave
+            && in_array($action, ['complete', 'partial_save'], true)
+            && $rowSnapshot
+            && $rowSnapshot['total'] > 0) {
+            $selectedRows = $request->input('row_completion.4', []);
+            if (!is_array($selectedRows)
+                || collect($selectedRows)->contains(fn ($key): bool => !is_scalar($key))) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                return redirect()->back()->withInput()->with('error', 'La selección de filas no es válida.');
+            }
+            $selectedRows = array_values(array_unique(array_map('strval', $selectedRows)));
+            if (array_diff($selectedRows, $rowSnapshot['keys']) !== []) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                return redirect()->back()->withInput()->with('error', 'La selección de filas no es válida.');
+            }
+            $incompletePassedRows = $this->incompleteVista4Rows($ticket, $ticketId, $request, $selectedRows);
+            if ($incompletePassedRows !== []) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                return redirect()->back()->withInput()->with('error', 'Solo puedes aprobar filas con todos sus datos completos.');
+            }
+            if ($isPartialSave && !$this->hasPartialSaveChanges(
+                $request,
+                $storedTempData,
+                $partialEditableFields,
+                $ticket->contacto_idcontacto ?? null,
+                $canEditPartialCurrentData
+            )) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                return redirect()->back()
+                    ->withInput()
+                    ->with('error', 'Completa un dato pendiente o modifica el comentario o la referencia antes de confirmar.');
+            }
+
+            $returnedRows = array_values(array_diff($rowSnapshot['keys'], $selectedRows));
+            if ($returnedRows !== []) {
+                $commentInput = $request->input('comentario');
+                $comment = is_string($commentInput) ? trim($commentInput) : '';
+                if ($comment === '' || mb_strlen($comment) > 100) {
+                    $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                    return redirect()->back()->withInput()->with('error', 'Escribe un comentario de hasta 100 caracteres para devolver las filas no marcadas.');
+                }
+
+                $request->merge(['row_completion_present' => '1']);
+                return $this->returnVista4Rows(
+                    $request,
+                    $ticketId,
+                    $currentUser,
+                    $reglas,
+                    $rowSnapshot,
+                    $returnedRows,
+                    $selectedRows,
+                    $returnQuery,
+                    $ctx,
+                    $lockResource
+                );
+            }
+        }
+
+        $isPartialVista6Save = false;
         if (!$isPartialSave && !$isEditSave && $rowSnapshot && $rowSnapshot['total'] > 0) {
             $selectedRows = $request->input("row_completion.{$vistaId}", []);
             $hasInvalidRowSelection = !is_array($selectedRows)
@@ -1804,12 +1966,21 @@ class TicketsController extends Controller
                     ->withInput()
                     ->with('error', 'Marca al menos una fila antes de continuar.');
             }
-            if (count($selectedRows) < $rowSnapshot['total']) {
+            if (count($selectedRows) < $rowSnapshot['total'] && $vistaId !== 6) {
                 $request->merge([
                     'action' => 'save_progress',
                     'row_completion_present' => '1',
                 ]);
-                DB::transaction(function () use ($request, $vistaId, $ticketId, $currentUser, $currentRule, $selectedRows, $rowSnapshot): void {
+                DB::transaction(function () use (
+                    $request,
+                    $vistaId,
+                    $ticketId,
+                    $currentUser,
+                    $currentRule,
+                    $selectedRows,
+                    $rowSnapshot,
+                    $programacionService
+                ): void {
                     $this->ticketsService->persistTempSession(
                         $request,
                         $vistaId,
@@ -1829,6 +2000,10 @@ class TicketsController extends Controller
                     DB::table('ticket')
                         ->where('idticket', $ticketId)
                         ->update(['estado' => 'En proceso']);
+                    if ($vistaId === 1) {
+                        $this->ticketsService->ensureOperationForCompletedVista1($ticketId);
+                    }
+                    $programacionService->refreshPendingAssignmentStatus($ticketId);
                 });
                 $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
                 $this->publishResourceEvent('ticket', (string) $ticketId, 'updated', [
@@ -1861,6 +2036,23 @@ class TicketsController extends Controller
                     'vistaId' => $vistaId,
                 ] + $returnQuery);
             }
+            $isPartialVista6Save = $vistaId === 6 && count($selectedRows) < $rowSnapshot['total'];
+        }
+
+        $completesPartialRows = false;
+        if ($isPartialSave && $hasSavedPartialRowProgress && $rowSnapshot) {
+            $selectedRows = $request->input("row_completion.{$vistaId}", []);
+            if (!is_array($selectedRows)
+                || collect($selectedRows)->contains(fn ($key): bool => !is_scalar($key))) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                return redirect()->back()->withInput()->with('error', 'La selección de filas no es válida.');
+            }
+            $selectedRows = array_values(array_unique(array_map('strval', $selectedRows)));
+            if (array_diff($selectedRows, $rowSnapshot['keys']) !== []) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                return redirect()->back()->withInput()->with('error', 'La selección de filas no es válida.');
+            }
+            $completesPartialRows = count($selectedRows) >= $rowSnapshot['total'];
         }
 
         $progress = $this->getRuleProgress($ticketId, $reglas, $ticket);
@@ -1883,15 +2075,27 @@ class TicketsController extends Controller
         }
 
         $viewData = $this->ticketsService->buildShowExtraData($ticket, $vistaId, $ticketId);
-        if ($isPartialSave && !$this->hasNewPartialAssignments($request, $storedTempData)) {
+        if ($rowSnapshot !== null && in_array($vistaId, [1, 2, 3, 4, 5], true)) {
+            $viewData['activeEquipmentUnitKeys'] = $rowSnapshot['keys'];
+        } elseif ($rowSnapshot !== null && $vistaId === 6) {
+            $viewData['activeProgrammedAssignmentKeys'] = $rowSnapshot['keys'];
+        }
+        if ($isPartialSave && !$this->hasPartialSaveChanges(
+            $request,
+            $storedTempData,
+            $partialEditableFields,
+            $ticket->contacto_idcontacto ?? null,
+            $canEditPartialCurrentData
+        )) {
             $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
             return redirect()->back()
                 ->withInput()
-                ->with('error', 'Agrega al menos un dato pendiente; los datos ya ingresados no se modifican desde este modo.');
+                ->with('error', 'Completa un dato pendiente o modifica el comentario o la referencia antes de confirmar.');
         }
         $submittedOperators = $request->input('operadores', []);
         $submittedOperators = is_array($submittedOperators) ? $submittedOperators : [];
-        if ($vistaId === 2 && $this->ticketsService->hasMultiOperatorAssignment(
+        if (($vistaId === 2 || ($isPartialSave && in_array('operadores', $partialEditableFields, true)))
+            && $this->ticketsService->hasMultiOperatorAssignment(
             $viewData,
             $submittedOperators
         )) {
@@ -1923,9 +2127,13 @@ class TicketsController extends Controller
         }
 
         $selectedContactoId = null;
-        if ($vistaId === 1 && !$isPartialSave) {
+        if ($vistaId === 1) {
+            $contactInput = $request->input('contacto_idcontacto');
+            if ($isPartialSave && !$request->exists('contacto_idcontacto')) {
+                $contactInput = $ticket->contacto_idcontacto ?? null;
+            }
             $contactValidator = Validator::make(
-                ['contacto_idcontacto' => $request->input('contacto_idcontacto')],
+                ['contacto_idcontacto' => $contactInput],
                 ['contacto_idcontacto' => ['nullable', 'integer', 'exists:contacto,idcontacto']]
             );
             if ($contactValidator->fails()) {
@@ -1953,7 +2161,7 @@ class TicketsController extends Controller
             }
         }
 
-        if ($vistaId === 5) {
+        if ($vistaId === 5 && !$isPartialSave) {
             $isNewClient = filter_var(
                 data_get($viewData, 'tempData.cliente_nuevo', false),
                 FILTER_VALIDATE_BOOLEAN
@@ -2047,6 +2255,69 @@ class TicketsController extends Controller
             $request->merge(['credenciales' => $credentialsToSave]);
         }
 
+        if ($vistaId === 5 && $isPartialSave) {
+            $isNewClient = filter_var(
+                data_get($viewData, 'tempData.cliente_nuevo', false),
+                FILTER_VALIDATE_BOOLEAN
+            );
+            $credentialServices = $isNewClient ? ($viewData['credentialServices'] ?? []) : [];
+            $credentialRules = ['credenciales' => ['sometimes', 'array']];
+            foreach ($credentialServices as $credentialService) {
+                $detailId = (string) $credentialService['detailId'];
+                $credentialRules["credenciales.{$detailId}.usuario"] = [
+                    'nullable',
+                    'string',
+                    'min:2',
+                    'max:100',
+                    'regex:' . self::SAFE_TEXT_REGEX,
+                    "required_with:credenciales.{$detailId}.clave",
+                ];
+                $credentialRules["credenciales.{$detailId}.clave"] = [
+                    'nullable',
+                    'string',
+                    'min:8',
+                    'max:100',
+                    "required_with:credenciales.{$detailId}.usuario",
+                ];
+            }
+
+            $credentialValidator = Validator::make(
+                ['credenciales' => $request->input('credenciales', [])],
+                $credentialRules,
+                [
+                    'required_with' => 'Completa el usuario y la clave para guardar las credenciales.',
+                    'min' => 'El usuario debe tener al menos 2 caracteres y la clave al menos 8.',
+                    'max' => 'El usuario o la clave exceden la longitud permitida.',
+                    'regex' => 'El usuario contiene caracteres no permitidos.',
+                ]
+            );
+            if ($credentialValidator->fails()) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                $safeInput = $request->except('credenciales');
+                $safeInput['credenciales'] = [];
+                foreach ($credentialServices as $credentialService) {
+                    $detailId = (string) $credentialService['detailId'];
+                    $safeInput['credenciales'][$detailId]['usuario'] = $request->input("credenciales.{$detailId}.usuario");
+                }
+
+                return redirect()->back()->withErrors($credentialValidator)->withInput($safeInput);
+            }
+
+            $validatedCredentials = $credentialValidator->validated()['credenciales'] ?? [];
+            $credentialsToSave = [];
+            foreach ($credentialServices as $credentialService) {
+                $detailId = (string) $credentialService['detailId'];
+                $credential = $validatedCredentials[$detailId] ?? [];
+                if (trim((string) ($credential['usuario'] ?? '')) === ''
+                    && trim((string) ($credential['clave'] ?? '')) === '') {
+                    continue;
+                }
+
+                $credentialsToSave[$detailId] = $credential;
+            }
+            $request->merge(['credenciales' => $credentialsToSave]);
+        }
+
         if (in_array($vistaId, [1, 4, 6], true) && !$isPartialSave) {
             $commentValidator = Validator::make(
                 ['comentario' => $request->input('comentario')],
@@ -2059,7 +2330,7 @@ class TicketsController extends Controller
             }
         }
 
-        if ($isPartialSave && in_array($vistaId, [1, 2], true) && $request->has('comentario')) {
+        if ($isPartialSave && in_array($vistaId, [1, 2, 3, 4, 5], true) && $request->has('comentario')) {
             $commentValidator = Validator::make(
                 ['comentario' => $request->input('comentario')],
                 ['comentario' => ['nullable', 'string', 'max:100']]
@@ -2116,15 +2387,21 @@ class TicketsController extends Controller
         }
 
         // Vista 7 confirms persisted assignments; their inventory is no longer available stock.
-        if (in_array($vistaId, [1, 2, 3], true)) {
-            $assignmentValues = $this->assignmentValuesForValidation($vistaId, $request, $storedTempData);
+        if (in_array($vistaId, [1, 2, 3], true)
+            || ($isPartialSave && $partialEditableFields !== [])) {
+            $assignmentValues = $this->assignmentValuesForValidation(
+                $vistaId,
+                $request,
+                $storedTempData,
+                $partialEditableFields
+            );
             $assignmentErrors = $this->validateVista3Assignments(
                 $viewData,
                 $assignmentValues['imeis'],
                 $assignmentValues['placas'],
                 $assignmentValues['numeros'],
-                in_array($vistaId, [3, 7], true),
-                in_array($vistaId, [3, 7], true),
+                !$isPartialSave && in_array($vistaId, [3, 7], true),
+                !$isPartialSave && in_array($vistaId, [3, 7], true),
                 $assignmentValues['component_imeis'],
                 $assignmentValues['operadores']
             );
@@ -2150,6 +2427,10 @@ class TicketsController extends Controller
                 $action,
                 $isEditSave,
                 $isPartialSave,
+                $partialEditableFields,
+                $completesPartialRows,
+                $isPartialVista6Save,
+                $rowSnapshot,
                 $viewData,
                 $currentRuleIndex,
                 $reglas,
@@ -2158,13 +2439,51 @@ class TicketsController extends Controller
             ) {
                 $data = $vistaId === 7
                     ? $this->decodeTicketTempData($ticket)
-                    : $this->ticketsService->persistTempSession($request, $vistaId, $sessionKey, $ticketId, $currentUser);
+                    : $this->ticketsService->persistTempSession(
+                        $request,
+                        $vistaId,
+                        $sessionKey,
+                        $ticketId,
+                        $currentUser,
+                        $partialEditableFields
+                    );
+                    if ($vistaId === 4 && in_array($action, ['complete', 'partial_save'], true)) {
+                        $selectedVista4Rows = $request->input('row_completion.4', []);
+                        $selectedVista4Rows = is_array($selectedVista4Rows)
+                            ? array_values(array_unique(array_map('strval', array_filter($selectedVista4Rows, 'is_scalar'))))
+                            : [];
+                        $returnedUnits = is_array($data['returned_equipment_units'] ?? null)
+                            ? $data['returned_equipment_units']
+                            : [];
+                        $approvedAt = now()->format('Y-m-d H:i:s');
+                        $changedReturnState = false;
+                        foreach ($selectedVista4Rows as $unitKey) {
+                            if (($returnedUnits[$unitKey]['status'] ?? '') !== 'reingresado') {
+                                continue;
+                            }
+                            $returnedUnits[$unitKey]['status'] = 'aprobado';
+                            $returnedUnits[$unitKey]['approved_at'] = $approvedAt;
+                            $changedReturnState = true;
+                        }
+                        if ($changedReturnState) {
+                            $data['returned_equipment_units'] = $returnedUnits;
+                            DB::table('ticket')
+                                ->where('idticket', $ticketId)
+                                ->update(['temp_data' => json_encode($data, JSON_UNESCAPED_UNICODE)]);
+                        }
+                    }
                     if ($vistaId === 6 && !$isEditSave && !$isPartialSave) {
                         $readyPlates = $programacionService->finalizedAssignmentPlates($ticketId);
+                        $selectedRows = $request->input('row_completion.6', []);
+                        $selectedPlates = $this->selectedProgrammedAssignmentPlates(
+                            $viewData,
+                            is_array($selectedRows) ? $selectedRows : []
+                        );
                         $readyKeys = $this->readyUnpersistedEquipmentUnitKeys(
                             $viewData,
                             array_fill_keys(array_keys((array) ($data['persisted_units'] ?? [])), true),
-                            $readyPlates
+                            $readyPlates,
+                            $selectedPlates
                         );
                         if ($readyKeys === []) {
                             throw ValidationException::withMessages([
@@ -2194,19 +2513,23 @@ class TicketsController extends Controller
                             'temp_data' => json_encode($data, JSON_UNESCAPED_UNICODE),
                         ]);
                     }
-                if ($vistaId === 1 && !$isPartialSave) {
+                if ($vistaId === 1) {
                     DB::table('ticket')
                         ->where('idticket', $ticketId)
                         ->update(['contacto_idcontacto' => $selectedContactoId]);
                 }
-                if (!$isPartialSave) {
+                if (!$isPartialSave || $completesPartialRows) {
                     DB::table('historialflujo')->insert([
                         'flujoregla_idflujoregla' => (int) $currentRule->idflujoregla,
                         'ticket_idticket' => $ticketId,
                         'usuario_usuario' => $currentUser,
                         'vista_idvista' => $vistaId,
-                        'detalle' => 'Orden ' . $currentRule->orden,
-                        'resultado' => $action === 'finish' ? self::HISTORIAL_RESULT_FINALIZADO : self::HISTORIAL_RESULT_COMPLETADO,
+                        'detalle' => $isPartialVista6Save
+                            ? 'Avance parcial: ' . count((array) $request->input('row_completion.6', [])) . ' de ' . ($rowSnapshot['total'] ?? 0) . ' filas completadas'
+                            : 'Orden ' . $currentRule->orden,
+                        'resultado' => $isPartialVista6Save
+                            ? self::HISTORIAL_RESULT_PENDIENTE
+                            : ($action === 'finish' ? self::HISTORIAL_RESULT_FINALIZADO : self::HISTORIAL_RESULT_COMPLETADO),
                         'fechaejecucion' => now()->format('Y-m-d H:i:s'),
                     ]);
                 }
@@ -2238,16 +2561,12 @@ class TicketsController extends Controller
                     ]);
                 } else {
                     DB::table('ticket')->where('idticket', $ticketId)->update(['estado' => 'En proceso']);
-                    if ($isPartialSave) {
-                        DB::table('operacion')
-                            ->where('ticket_idticket', $ticketId)
-                            ->update(['estado' => '0']);
-                    }
                 }
 
-                if ($vistaId === 1 && !$isEditSave && !$isPartialSave) {
+                if ($vistaId === 1 && !$isEditSave) {
                     $this->ticketsService->ensureOperationForCompletedVista1($ticketId);
                 }
+                $programacionService->refreshPendingAssignmentStatus($ticketId);
             });
         } catch (ValidationException $exception) {
             $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
@@ -2264,6 +2583,11 @@ class TicketsController extends Controller
                 'action' => 'edit',
                 'vistaId' => $vistaId,
             ]);
+            if ($returnToDispatch) {
+                return redirect()->route('modules.almacen.despacho.index')
+                    ->with('success', 'Cambios guardados. Las vistas posteriores quedaron pendientes de revisión.');
+            }
+
             return redirect()->route('modules.tickets.show.vista', [
                 'ticketId' => $ticketId,
                 'vistaId' => $vistaId,
@@ -2275,10 +2599,48 @@ class TicketsController extends Controller
                 'action' => 'partial_save',
                 'vistaId' => $vistaId,
             ]);
+            if ($returnToDispatch) {
+                return redirect()->route('modules.almacen.despacho.index')
+                    ->with('success', 'Datos pendientes confirmados.');
+            }
+
+            $updatedTicket = DB::table('ticket')->where('idticket', $ticketId)->first();
+            $updatedProgress = $updatedTicket
+                ? $this->getRuleProgress($ticketId, $reglas, $updatedTicket)
+                : [];
+            $nextRule = $this->resolveNextAvailableRule(
+                $currentRule,
+                $reglas,
+                $updatedProgress,
+                $ctx['allowedVistaIds'],
+                $ctx['isAdmin'],
+                $ticketId,
+                $currentUser
+            );
+            if ($nextRule) {
+                $successMessage = $vistaId === 4 && $completesPartialRows
+                    ? 'Todas las filas quedaron confirmadas en Vista 4.'
+                    : 'Datos pendientes confirmados. Continúa con la siguiente vista.';
+                return redirect()->route('modules.tickets.show.vista', [
+                    'ticketId' => $ticketId,
+                    'vistaId' => (int) $nextRule->vista_idvista,
+                ] + $returnQuery)->with('success', $successMessage);
+            }
+            return redirect()->route('modules.tickets', $returnQuery)
+                ->with('success', 'Datos pendientes confirmados. Se guardaron los datos de esta vista.');
+        }
+
+        if ($isPartialVista6Save) {
+            $this->publishResourceEvent('almacen', '*', 'updated');
+            $this->publishResourceEvent('ticket', (string) $ticketId, 'updated', [
+            'action' => 'partial_progress',
+            'vistaId' => $vistaId,
+            ]);
+
             return redirect()->route('modules.tickets.show.vista', [
-                'ticketId' => $ticketId,
-                'vistaId' => $vistaId,
-            ] + $returnQuery)->with('success', 'Datos pendientes guardados. Los datos ya confirmados se conservaron y las vistas posteriores quedaron pendientes.');
+            'ticketId' => $ticketId,
+            'vistaId' => $vistaId,
+            ] + $returnQuery)->with('success', 'Se guardaron los servicios seleccionados. Los demás permanecen pendientes.');
         }
 
         if ($action === 'finish') {
@@ -2402,7 +2764,13 @@ class TicketsController extends Controller
             $this->ticketsService->completeEquipmentUnitKeys($viewData),
             true
         );
+        $activeUnitKeys = isset($viewData['activeEquipmentUnitKeys'])
+            ? array_fill_keys(array_map('strval', $viewData['activeEquipmentUnitKeys']), true)
+            : null;
         foreach ($this->expectedEquipmentUnitKeys($viewData) as $unitKey) {
+            if ($activeUnitKeys !== null && !isset($activeUnitKeys[$unitKey])) {
+                continue;
+            }
             if (!isset($persistedUnitKeys[$unitKey]) && !isset($completeUnitKeys[$unitKey])) {
                 return true;
             }
@@ -2414,10 +2782,17 @@ class TicketsController extends Controller
     private function readyUnpersistedEquipmentUnitKeys(
         array $viewData,
         array $persistedUnitKeys,
-        array $readyPlates
+        array $readyPlates,
+        ?array $selectedPlates = null
     ): array {
         $completeKeys = $this->ticketsService->completeEquipmentUnitKeys($viewData);
         $readyNormalizedPlates = array_fill_keys(array_keys($readyPlates), true);
+        $selectedPlateLookup = $selectedPlates === null
+            ? null
+            : array_fill_keys(array_map(
+                fn (string $plate): string => mb_strtoupper(trim($plate)),
+                $selectedPlates
+            ), true);
         $readyKeys = [];
         foreach ($viewData['equipamiento'] ?? [] as $item) {
             $detailId = (string) ($item->iddetalleCotizacion ?? '');
@@ -2429,13 +2804,291 @@ class TicketsController extends Controller
                 }
 
                 $plate = mb_strtoupper(trim((string) ($item->placas_seleccionadas[$unitIndex] ?? '')));
-                if ($plate !== '' && isset($readyNormalizedPlates[$plate])) {
+                if ($plate !== ''
+                    && isset($readyNormalizedPlates[$plate])
+                    && ($selectedPlateLookup === null || isset($selectedPlateLookup[$plate]))) {
                     $readyKeys[] = $unitKey;
                 }
             }
         }
 
         return $readyKeys;
+    }
+
+    private function selectedProgrammedAssignmentPlates(array $viewData, array $selectedRows): array
+    {
+        $selectedLookup = array_fill_keys(array_map('strval', $selectedRows), true);
+        $plates = [];
+        foreach ($viewData['programmedAssignments'] ?? [] as $assignment) {
+            $completionKey = (string) ($assignment['completion_key'] ?? '');
+            $plate = mb_strtoupper(trim((string) ($assignment['plate'] ?? '')));
+            if ($completionKey !== '' && $plate !== '' && isset($selectedLookup[$completionKey])) {
+                $plates[$plate] = $plate;
+            }
+        }
+
+        return array_values($plates);
+    }
+
+    private function activeProgrammedAssignmentKeys(?array $rowCompletion, array $persistedKeys): array
+    {
+        $persistedLookup = array_fill_keys(array_map('strval', $persistedKeys), true);
+
+        return array_values(array_unique(array_filter(
+            array_map('strval', (array) ($rowCompletion['keys'] ?? [])),
+            fn (string $key): bool => $key !== '' && !isset($persistedLookup[$key])
+        )));
+    }
+
+    private function incompleteVista4Rows(
+        object $ticket,
+        int $ticketId,
+        Request $request,
+        array $selectedRows
+    ): array {
+        if ($selectedRows === []) {
+            return [];
+        }
+
+        $viewData = $this->ticketsService->buildShowExtraData($ticket, 4, $ticketId);
+        $viewData['activeEquipmentUnitKeys'] = $selectedRows;
+        $completeRows = array_fill_keys(
+            $this->ticketsService->completeEquipmentUnitKeys($viewData, $request->all()),
+            true
+        );
+
+        return array_values(array_filter(
+            $selectedRows,
+            fn (string $unitKey): bool => !isset($completeRows[$unitKey])
+        ));
+    }
+
+    private function incompleteSelectedEquipmentRows(
+        object $ticket,
+        int $ticketId,
+        int $vistaId,
+        Request $request,
+        array $selectedRows
+    ): array {
+        if ($selectedRows === []) {
+            return [];
+        }
+
+        $viewData = $this->ticketsService->buildShowExtraData($ticket, $vistaId, $ticketId);
+        $viewData['activeEquipmentUnitKeys'] = $selectedRows;
+        if ($vistaId === 1) {
+            $tempData = is_array($viewData['tempData'] ?? null) ? $viewData['tempData'] : [];
+            $incomplete = [];
+            foreach ($viewData['equipamiento'] ?? [] as $item) {
+                $detailId = (string) $item->iddetalleCotizacion;
+                for ($unitIndex = 0; $unitIndex < (int) $item->cantidad; $unitIndex++) {
+                    $unitKey = $detailId . ':' . $unitIndex;
+                    if (!in_array($unitKey, $selectedRows, true)) {
+                        continue;
+                    }
+                    $plate = $request->input("placas.{$detailId}.{$unitIndex}",
+                        $tempData['placas'][$detailId][$unitIndex] ?? $item->placas_seleccionadas[$unitIndex] ?? '');
+                    $operator = $request->input("operadores.{$detailId}.{$unitIndex}",
+                        $tempData['operadores'][$detailId][$unitIndex] ?? $item->operadores_seleccionados[$unitIndex] ?? '');
+                    if (trim((string) $plate) === '' || trim((string) $operator) === '') {
+                        $incomplete[] = $unitKey;
+                    }
+                }
+            }
+
+            return $incomplete;
+        }
+
+        $completeRows = array_fill_keys(
+            $this->ticketsService->completeEquipmentUnitKeys($viewData, $request->all()),
+            true
+        );
+        $incomplete = array_values(array_filter(
+            $selectedRows,
+            fn (string $unitKey): bool => !isset($completeRows[$unitKey])
+        ));
+        if ($vistaId !== 2 || $incomplete === []) {
+            return $incomplete;
+        }
+
+        foreach ($viewData['equipamiento'] ?? [] as $item) {
+            $detailId = (string) $item->iddetalleCotizacion;
+            $operators = $request->input(
+                'operadores.' . $detailId,
+                $viewData['tempData']['operadores'][$detailId] ?? $item->operadores_seleccionados ?? []
+            );
+            $operators = is_array($operators) ? $operators : [];
+            foreach ($selectedRows as $unitKey) {
+                [$selectedDetailId, $unitIndex] = array_pad(explode(':', $unitKey, 2), 2, '');
+                if ($selectedDetailId === $detailId
+                    && trim((string) ($operators[$unitIndex] ?? '')) === ''
+                    && !in_array($unitKey, $incomplete, true)) {
+                    $incomplete[] = $unitKey;
+                }
+            }
+        }
+
+        return $incomplete;
+    }
+
+    private function returnVista4Rows(
+        Request $request,
+        int $ticketId,
+        string $currentUser,
+        Collection $reglas,
+        array $rowSnapshot,
+        array $returnedRows,
+        array $selectedRows,
+        array $returnQuery,
+        array $ctx,
+        string $lockResource
+    ): RedirectResponse {
+        $allowedRows = array_fill_keys(array_map('strval', $rowSnapshot['keys'] ?? []), true);
+        $returnedRows = array_values(array_unique(array_map('strval', $returnedRows)));
+        if ($returnedRows === [] || array_diff($returnedRows, array_keys($allowedRows)) !== []) {
+            $this->releaseTicketViewLock($ticketId, 4, $currentUser);
+            return redirect()->back()->withInput()->with('error', 'La selección de filas para devolver no es válida.');
+        }
+
+        $targetRule = $reglas->firstWhere('vista_idvista', 2);
+        $targetIndex = $targetRule
+            ? $reglas->search(fn ($rule) => (int) $rule->idflujoregla === (int) $targetRule->idflujoregla)
+            : false;
+        if (!$targetRule || $targetIndex === false) {
+            $this->releaseTicketViewLock($ticketId, 4, $currentUser);
+            return redirect()->back()->withInput()->with('error', 'No existe una Vista 2 válida para recibir las filas devueltas.');
+        }
+
+        foreach ($reglas->slice($targetIndex)->values() as $ruleToReset) {
+            $ruleVistaId = (int) $ruleToReset->vista_idvista;
+            $activeLock = ResourceLock::status($lockResource, $this->viewLockId($ticketId, $ruleVistaId));
+            if ($activeLock && ($activeLock['usuario'] ?? '') !== $currentUser) {
+                $this->releaseTicketViewLock($ticketId, 4, $currentUser);
+                return redirect()->route('modules.tickets.show', ['ticketId' => $ticketId] + $returnQuery)
+                    ->with('error', 'No se pueden devolver las filas mientras otra persona atiende una vista posterior.');
+            }
+        }
+
+        $commentInput = $request->input('comentario');
+        $comment = is_string($commentInput) ? trim($commentInput) : '';
+        $request->merge([
+            'action' => 'back_to_2',
+            'comentario_devolucion' => $comment,
+        ]);
+        $selectedRows = array_values(array_unique(array_map('strval', $selectedRows)));
+
+        DB::transaction(function () use (
+            $request,
+            $ticketId,
+            $currentUser,
+            $reglas,
+            $targetIndex,
+            $returnedRows,
+            $selectedRows,
+            $comment
+        ): void {
+            $data = $this->ticketsService->persistTempSession(
+                $request,
+                4,
+                'ticket_temp_' . $ticketId,
+                $ticketId,
+                $currentUser
+            );
+            $data['row_completion'] = is_array($data['row_completion'] ?? null)
+                ? $data['row_completion']
+                : [];
+            $data['row_completion_saved'] = is_array($data['row_completion_saved'] ?? null)
+                ? $data['row_completion_saved']
+                : [];
+            $data['row_completion_users'] = is_array($data['row_completion_users'] ?? null)
+                ? $data['row_completion_users']
+                : [];
+            $selectedLookup = array_fill_keys($selectedRows, true);
+
+            foreach ([2, 3, 4] as $vistaId) {
+                $completedRows = array_values(array_unique(array_map(
+                    'strval',
+                    array_filter((array) ($data['row_completion'][$vistaId] ?? []), 'is_scalar')
+                )));
+                if ($vistaId === 4) {
+                    $completedRows = array_values(array_unique(array_merge(
+                        $completedRows,
+                        array_keys($selectedLookup)
+                    )));
+                }
+                $data['row_completion'][$vistaId] = array_values(array_diff($completedRows, $returnedRows));
+                $data['row_completion_saved'][$vistaId] = true;
+                $data['row_completion_users'][$vistaId] = $currentUser;
+            }
+
+            $data['returned_equipment_units'] = is_array($data['returned_equipment_units'] ?? null)
+                ? $data['returned_equipment_units']
+                : [];
+            $data['comentario_devolucion'] = $comment;
+            $returnedAt = now()->format('Y-m-d H:i:s');
+            foreach ($returnedRows as $unitKey) {
+                $data['returned_equipment_units'][$unitKey] = [
+                    'status' => 'returned',
+                    'comment' => $comment,
+                    'returned_at' => $returnedAt,
+                    'returned_by' => $currentUser,
+                    'from_view' => 4,
+                ];
+            }
+            foreach (array_keys($selectedLookup) as $unitKey) {
+                if (($data['returned_equipment_units'][$unitKey]['status'] ?? '') === 'reingresado') {
+                    $data['returned_equipment_units'][$unitKey]['status'] = 'aprobado';
+                    $data['returned_equipment_units'][$unitKey]['approved_at'] = $returnedAt;
+                }
+            }
+
+            DB::table('ticket')
+                ->where('idticket', $ticketId)
+                ->update(['temp_data' => json_encode($data, JSON_UNESCAPED_UNICODE)]);
+
+            foreach ($reglas->slice($targetIndex)->values() as $ruleToReset) {
+                $ruleVistaId = (int) $ruleToReset->vista_idvista;
+                DB::table('historialflujo')->insert([
+                    'flujoregla_idflujoregla' => (int) $ruleToReset->idflujoregla,
+                    'ticket_idticket' => $ticketId,
+                    'usuario_usuario' => $currentUser,
+                    'vista_idvista' => $ruleVistaId,
+                    'detalle' => $ruleVistaId === 2
+                        ? 'Filas devueltas desde Vista 4: ' . count($returnedRows)
+                        : 'Etapa pendiente por devolución de filas',
+                    'resultado' => self::HISTORIAL_RESULT_PENDIENTE,
+                    'fechaejecucion' => now()->format('Y-m-d H:i:s'),
+                ]);
+            }
+
+            DB::table('ticket')->where('idticket', $ticketId)->update(['estado' => 'En proceso']);
+        });
+
+        foreach ($reglas->slice($targetIndex)->values() as $ruleToReset) {
+            $ruleVistaId = (int) $ruleToReset->vista_idvista;
+            if ($ruleVistaId !== 4) {
+                $this->releaseTicketViewLock($ticketId, $ruleVistaId, $currentUser);
+            }
+        }
+        $this->releaseTicketViewLock($ticketId, 4, $currentUser);
+        $this->publishResourceEvent('ticket', (string) $ticketId, 'updated', [
+            'action' => 'return_rows',
+            'vistaId' => 4,
+            'rows' => $returnedRows,
+        ]);
+
+        $canAttendTarget = $ctx['isAdmin']
+            || in_array(2, $ctx['allowedVistaIds'], true);
+        if ($canAttendTarget) {
+            return redirect()->route('modules.tickets.show.vista', [
+                'ticketId' => $ticketId,
+                'vistaId' => 2,
+            ] + $returnQuery + ['partial' => '1'])
+                ->with('success', count($returnedRows) . ' fila(s) devuelta(s) a Despacho para su corrección.');
+        }
+
+        return redirect()->route('modules.tickets', $returnQuery)
+            ->with('success', count($returnedRows) . ' fila(s) devuelta(s) a Vista 2; quedaron pendientes para el usuario autorizado.');
     }
 
     private function canFinalizeTicket(
@@ -2472,7 +3125,50 @@ class TicketsController extends Controller
         return true;
     }
 
-    private function hasNewPartialAssignments(Request $request, array $storedTempData): bool
+    private function partialEditableAssignmentFields(Collection $reglas, array $progress): array
+    {
+        $fields = [];
+        $vista1Rule = $reglas->firstWhere('vista_idvista', 1);
+        if ($vista1Rule && TicketFlowProgress::isWithinEditWindow($vista1Rule, $reglas, $progress)) {
+            $fields = array_merge($fields, [
+                'placas',
+                'operadores',
+                'planes',
+                'contacto_idcontacto',
+            ]);
+        }
+
+        $vista2Rule = $reglas->firstWhere('vista_idvista', 2);
+        if ($vista2Rule && TicketFlowProgress::isWithinEditWindow($vista2Rule, $reglas, $progress)) {
+            $fields = array_merge($fields, [
+                'imeis',
+                'component_imeis',
+                'numeros',
+                'operadores',
+            ]);
+        }
+
+        return array_values(array_unique($fields));
+    }
+
+    private function partialEditableFieldsForVista(int $vistaId, Collection $reglas, array $progress): array
+    {
+        $fields = $this->partialEditableAssignmentFields($reglas, $progress);
+
+        if ($vistaId === 2) {
+            $fields = array_values(array_diff($fields, ['placas']));
+        }
+
+        return $fields;
+    }
+
+    private function hasPartialSaveChanges(
+        Request $request,
+        array $storedTempData,
+        array $editablePartialFields = [],
+        mixed $storedContactId = null,
+        bool $canEditCurrentData = false
+    ): bool
     {
         $hasNewValue = function ($submitted, $stored) use (&$hasNewValue): bool {
             if (is_array($submitted)) {
@@ -2490,8 +3186,109 @@ class TicketsController extends Controller
                 && (!is_scalar($stored) || trim((string) $stored) === '');
         };
 
+        $hasChangedValue = function ($submitted, $stored) use (&$hasChangedValue): bool {
+            if (is_array($submitted)) {
+                foreach ($submitted as $key => $value) {
+                    if ($hasChangedValue($value, is_array($stored) ? ($stored[$key] ?? null) : null)) {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            return is_scalar($submitted)
+                && trim((string) $submitted) !== ''
+                && (!is_scalar($stored) || trim((string) $submitted) !== trim((string) $stored));
+        };
+
+        $hasAllowedChange = function ($submitted, $stored, bool $allowOverwrite) use (
+            &$hasAllowedChange,
+            $hasNewValue,
+            $hasChangedValue
+        ): bool {
+            if ($hasNewValue($submitted, $stored)) {
+                return true;
+            }
+
+            if (!$allowOverwrite) {
+                return false;
+            }
+
+            if (is_array($submitted)) {
+                foreach ($submitted as $key => $value) {
+                    if ($hasAllowedChange($value, is_array($stored) ? ($stored[$key] ?? null) : null, true)) {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            return $hasChangedValue($submitted, $stored);
+        };
+
         foreach (['imeis', 'component_imeis', 'placas', 'numeros', 'operadores', 'planes'] as $field) {
-            if ($hasNewValue($request->input($field, []), $storedTempData[$field] ?? [])) {
+            if ($hasAllowedChange(
+                $request->input($field, []),
+                $storedTempData[$field] ?? [],
+                in_array($field, $editablePartialFields, true)
+            )) {
+                return true;
+            }
+        }
+
+        $vistaId = (int) $request->input('current_vista_id', 0);
+        $storedComment = match ($vistaId) {
+            1 => $storedTempData['comentario_vista1'] ?? '',
+            2 => $storedTempData['comentarios'][1] ?? $storedTempData['comentario'] ?? '',
+            3 => $storedTempData['comentario_vista3'] ?? '',
+            4 => $storedTempData['comentario_vista4'] ?? '',
+            5 => $storedTempData['comentarios'][2] ?? '',
+            6 => $storedTempData['comentarios'][3] ?? '',
+            default => '',
+        };
+        if ($hasAllowedChange($request->input('comentario'), $storedComment, $canEditCurrentData)) {
+            return true;
+        }
+
+        if ($vistaId === 1
+            && $hasAllowedChange(
+                $request->input('referencia_cliente', []),
+                $storedTempData['referencia_cliente'] ?? [],
+                $canEditCurrentData
+            )) {
+            return true;
+        }
+
+        if ($vistaId === 1 && $request->exists('contacto_idcontacto')) {
+            $submittedContactId = trim((string) $request->input('contacto_idcontacto', ''));
+            $existingContactId = trim((string) ($storedContactId ?? ''));
+            if ($submittedContactId !== $existingContactId
+                && ($existingContactId === ''
+                    || in_array('contacto_idcontacto', $editablePartialFields, true))) {
+                return true;
+            }
+        }
+
+        if ($vistaId === 5
+            && $hasAllowedChange(
+                $request->input('credenciales', []),
+                $storedTempData['credenciales'] ?? [],
+                $canEditCurrentData
+            )) {
+            return true;
+        }
+
+        foreach ($request->input('row_completion', []) as $vistaId => $selectedRows) {
+            if (!is_array($selectedRows) || empty($storedTempData['row_completion_saved'][$vistaId])) {
+                continue;
+            }
+            $savedRows = (array) ($storedTempData['row_completion'][$vistaId] ?? []);
+            if (array_diff(
+                array_map('strval', array_filter($selectedRows, 'is_scalar')),
+                array_map('strval', array_filter($savedRows, 'is_scalar'))
+            ) !== []) {
                 return true;
             }
         }
@@ -2499,12 +3296,100 @@ class TicketsController extends Controller
         return false;
     }
 
-    private function assignmentValuesForValidation(int $vistaId, Request $request, array $storedTempData): array
+    private function hasPartialEditsOutsideEditWindow(
+        Request $request,
+        array $storedTempData,
+        array $editablePartialFields,
+        bool $canEditCurrentData,
+        mixed $storedContactId
+    ): bool {
+        $hasExistingChangedValue = function ($submitted, $stored) use (&$hasExistingChangedValue): bool {
+            if (is_array($submitted)) {
+                foreach ($submitted as $key => $value) {
+                    if ($hasExistingChangedValue($value, is_array($stored) ? ($stored[$key] ?? null) : null)) {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            return is_scalar($submitted)
+                && is_scalar($stored)
+                && trim((string) $submitted) !== ''
+                && trim((string) $stored) !== ''
+                && trim((string) $submitted) !== trim((string) $stored);
+        };
+
+        $vistaId = (int) $request->input('current_vista_id', 0);
+        if ($vistaId === 2 && $request->exists('placas')) {
+            return true;
+        }
+
+        foreach (['imeis', 'component_imeis', 'placas', 'numeros', 'operadores', 'planes'] as $field) {
+            if (!in_array($field, $editablePartialFields, true)
+                && $hasExistingChangedValue($request->input($field, []), $storedTempData[$field] ?? [])) {
+                return true;
+            }
+        }
+
+        $storedComment = match ($vistaId) {
+            1 => $storedTempData['comentario_vista1'] ?? '',
+            2 => $storedTempData['comentarios'][1] ?? $storedTempData['comentario'] ?? '',
+            3 => $storedTempData['comentario_vista3'] ?? '',
+            4 => $storedTempData['comentario_vista4'] ?? '',
+            5 => $storedTempData['comentarios'][2] ?? '',
+            default => '',
+        };
+        if (!$canEditCurrentData
+            && $hasExistingChangedValue($request->input('comentario'), $storedComment)) {
+            return true;
+        }
+
+        if ($vistaId === 1
+            && !$canEditCurrentData
+            && $hasExistingChangedValue(
+                $request->input('referencia_cliente', []),
+                $storedTempData['referencia_cliente'] ?? []
+            )) {
+            return true;
+        }
+
+        if ($vistaId === 1 && $request->exists('contacto_idcontacto')) {
+            $submittedContactId = trim((string) $request->input('contacto_idcontacto', ''));
+            $existingContactId = trim((string) ($storedContactId ?? ''));
+            if ($submittedContactId !== $existingContactId
+                && !in_array('contacto_idcontacto', $editablePartialFields, true)) {
+                return true;
+            }
+        }
+
+        if ($vistaId === 5
+            && !$canEditCurrentData
+            && $hasExistingChangedValue(
+                $request->input('credenciales', []),
+                $storedTempData['credenciales'] ?? []
+            )) {
+            return true;
+        }
+
+        return false;
+    }
+
+    private function assignmentValuesForValidation(
+        int $vistaId,
+        Request $request,
+        array $storedTempData,
+        array $editablePartialFields = []
+    ): array
     {
-        $submittedOperators = $request->input('operadores', []);
-        $submittedOperators = is_array($submittedOperators) ? $submittedOperators : [];
         $isPartialSave = $request->input('action') === 'partial_save';
-        $submittedAssignments = function (string $field) use ($request, $storedTempData, $isPartialSave): array {
+        $submittedAssignments = function (string $field) use (
+            $request,
+            $storedTempData,
+            $isPartialSave,
+            $editablePartialFields
+        ): array {
             $incoming = $request->input($field, []);
             $incoming = is_array($incoming) ? $incoming : [];
             if (!$isPartialSave) {
@@ -2513,46 +3398,52 @@ class TicketsController extends Controller
 
             return $this->mergePartialValidationValues(
                 is_array($storedTempData[$field] ?? null) ? $storedTempData[$field] : [],
-                $incoming
+                $incoming,
+                in_array($field, $editablePartialFields, true)
             );
         };
 
         return [
             'imeis' => $vistaId === 1
                 ? []
-                : ($vistaId === 2 ? $submittedAssignments('imeis') : ($storedTempData['imeis'] ?? [])),
+                : ($vistaId === 2 || in_array('imeis', $editablePartialFields, true)
+                    ? $submittedAssignments('imeis')
+                    : ($storedTempData['imeis'] ?? [])),
             'component_imeis' => $vistaId === 1
                 ? []
-                : ($vistaId === 2 ? $submittedAssignments('component_imeis') : ($storedTempData['component_imeis'] ?? [])),
-            'placas' => $vistaId === 1
+                : ($vistaId === 2 || in_array('component_imeis', $editablePartialFields, true)
+                    ? $submittedAssignments('component_imeis')
+                    : ($storedTempData['component_imeis'] ?? [])),
+            'placas' => $vistaId === 1 || in_array('placas', $editablePartialFields, true)
                 ? $submittedAssignments('placas')
                 : ($storedTempData['placas'] ?? []),
             'numeros' => $vistaId === 1
                 ? []
-                : ($vistaId === 2 ? $submittedAssignments('numeros') : ($storedTempData['numeros'] ?? [])),
-            'operadores' => $vistaId === 1
-                ? $submittedOperators
-                : ($vistaId === 2
-                    ? ($request->has('operadores')
-                        ? $submittedAssignments('operadores')
-                        : ($storedTempData['operadores'] ?? []))
-                    : ($storedTempData['operadores'] ?? [])),
+                : ($vistaId === 2 || in_array('numeros', $editablePartialFields, true)
+                    ? $submittedAssignments('numeros')
+                    : ($storedTempData['numeros'] ?? [])),
+            'operadores' => $vistaId === 1 || $vistaId === 2 || in_array('operadores', $editablePartialFields, true)
+                ? $submittedAssignments('operadores')
+                : ($storedTempData['operadores'] ?? []),
         ];
     }
 
-    private function mergePartialValidationValues(array $stored, array $incoming): array
+    private function mergePartialValidationValues(array $stored, array $incoming, bool $allowOverwrite = false): array
     {
         foreach ($incoming as $key => $value) {
             $previous = $stored[$key] ?? null;
             if (is_array($value)) {
                 $stored[$key] = $this->mergePartialValidationValues(
                     is_array($previous) ? $previous : [],
-                    $value
+                    $value,
+                    $allowOverwrite
                 );
                 continue;
             }
 
-            if (is_scalar($previous) && trim((string) $previous) !== '') {
+            if (is_scalar($previous)
+                && trim((string) $previous) !== ''
+                && (!$allowOverwrite || !is_scalar($value) || trim((string) $value) === '')) {
                 continue;
             }
 
@@ -2647,6 +3538,7 @@ class TicketsController extends Controller
         ));
         $programmedKeys = [];
         $completeProgrammedKeys = [];
+        $programmedAssignmentsByKey = [];
         if (in_array(6, $viewIds, true)) {
             $programmedData = $this->ticketsService->buildShowExtraData($ticket, 6, $ticketId);
             foreach ($programmedData['programmedAssignments'] ?? [] as $assignment) {
@@ -2655,6 +3547,7 @@ class TicketsController extends Controller
                     continue;
                 }
                 $programmedKeys[] = $key;
+                $programmedAssignmentsByKey[$key] = $assignment;
                 if ((string) ($assignment['status'] ?? '') === 'Finalizado') {
                     $completeProgrammedKeys[] = $key;
                 }
@@ -2674,13 +3567,20 @@ class TicketsController extends Controller
         }
 
         $snapshots = [];
+        $selectedEquipmentKeysByVista = [];
+        $previousEquipmentVistaId = null;
         foreach (array_unique($viewIds) as $vistaId) {
             if ($vistaId === 6) {
                 $expected = $programmedKeys;
                 $defaultSelected = $completeProgrammedKeys;
             } elseif (in_array($vistaId, [1, 2, 3, 4, 5], true)) {
-                $expected = $equipmentKeys;
-                $defaultSelected = $completeEquipmentKeys;
+                $expected = $previousEquipmentVistaId === null
+                    ? $equipmentKeys
+                    : array_values(array_intersect(
+                        $equipmentKeys,
+                        $selectedEquipmentKeysByVista[$previousEquipmentVistaId] ?? []
+                    ));
+                $defaultSelected = array_values(array_intersect($expected, $completeEquipmentKeys));
             } else {
                 continue;
             }
@@ -2694,6 +3594,10 @@ class TicketsController extends Controller
                 array_map('strval', array_filter($selected, 'is_scalar')),
                 fn (string $key): bool => isset($expectedLookup[$key])
             )));
+            if (in_array($vistaId, [1, 2, 3, 4, 5], true)) {
+                $selectedEquipmentKeysByVista[$vistaId] = $selected;
+                $previousEquipmentVistaId = $vistaId;
+            }
             $completed = count($selected);
             $total = count($expected);
             $snapshots[$vistaId] = [
@@ -2707,18 +3611,94 @@ class TicketsController extends Controller
             ];
         }
 
+        if (isset($snapshots[6])) {
+            $sourceVistaId = null;
+            foreach ($viewIds as $candidateVistaId) {
+                if ((int) $candidateVistaId === 6) {
+                    break;
+                }
+                if (in_array((int) $candidateVistaId, [1, 2, 3, 4, 5], true)) {
+                    $sourceVistaId = (int) $candidateVistaId;
+                }
+            }
+
+            if ($sourceVistaId !== null) {
+                $eligibleProgrammedKeys = [];
+                foreach ($selectedEquipmentKeysByVista[$sourceVistaId] ?? [] as $unitKey) {
+                    [$detailId, $unitIndex] = array_pad(explode(':', (string) $unitKey, 2), 2, '');
+                    $plate = mb_strtoupper(trim((string) ($tempData['placas'][$detailId][$unitIndex] ?? '')));
+                    if ($plate === '') {
+                        continue;
+                    }
+                    $plans = $tempData['planes'][$detailId][$unitIndex] ?? [];
+                    foreach (is_array($plans) ? $plans : [$plans] as $plan) {
+                        [$serviceId] = array_pad(explode('_', (string) $plan, 2), 2, '');
+                        $key = $serviceId . '|' . $plate;
+                        if ($serviceId !== '' && isset($programmedAssignmentsByKey[$key])) {
+                            $eligibleProgrammedKeys[$key] = true;
+                        }
+                    }
+                }
+
+                $snapshot = $snapshots[6];
+                $snapshot['keys'] = array_values(array_filter(
+                    $snapshot['keys'],
+                    fn (string $key): bool => isset($eligibleProgrammedKeys[$key])
+                ));
+                $snapshot['completedKeys'] = array_values(array_filter(
+                    $snapshot['completedKeys'],
+                    fn (string $key): bool => isset($eligibleProgrammedKeys[$key])
+                ));
+                $eligibleLookup = array_fill_keys($snapshot['keys'], true);
+                $snapshot['selected'] = array_values(array_filter(
+                    $snapshot['selected'],
+                    fn (string $key): bool => isset($eligibleLookup[$key])
+                ));
+                $snapshot['completed'] = count($snapshot['selected']);
+                $snapshot['total'] = count($snapshot['keys']);
+                $snapshot['missing'] = max(0, $snapshot['total'] - $snapshot['completed']);
+                $snapshots[6] = $snapshot;
+            }
+        }
+
         return $snapshots;
     }
 
-    private function applyRowCompletionProgress(array $progress, Collection $reglas, array $snapshots): array
+    private function applyRowCompletionProgress(
+        array $progress,
+        Collection $reglas,
+        array $snapshots,
+        int $pendingUnitCount = 0
+    ): array
     {
+        $lastEquipmentVistaId = $reglas
+            ->filter(fn ($rule): bool => in_array((int) $rule->vista_idvista, [1, 2, 3, 4, 5, 6], true))
+            ->max('vista_idvista');
+
         foreach ($reglas as $rule) {
             $vistaId = (int) $rule->vista_idvista;
             $snapshot = $snapshots[$vistaId] ?? null;
-            if ($snapshot
-                && $snapshot['total'] > 0
-                && $snapshot['missing'] > 0
-                && ($snapshot['saved'] || $snapshot['completed'] > 0)) {
+            if (!$snapshot) {
+                if ($pendingUnitCount > 0 && $vistaId === (int) $lastEquipmentVistaId) {
+                    $progress[(int) $rule->idflujoregla] = self::HISTORIAL_RESULT_PENDIENTE;
+                }
+                continue;
+            }
+            if ($snapshot['total'] === 0) {
+                if ($pendingUnitCount > 0 && $vistaId >= 2 && $vistaId <= 6) {
+                    $progress[(int) $rule->idflujoregla] = self::HISTORIAL_RESULT_PENDIENTE;
+                }
+                continue;
+            }
+            if (!$snapshot['saved']) {
+                if ($pendingUnitCount > 0 && $vistaId >= 2 && $vistaId <= 6) {
+                    $progress[(int) $rule->idflujoregla] = self::HISTORIAL_RESULT_PENDIENTE;
+                }
+                continue;
+            }
+            if ($snapshot['saved'] && $snapshot['completed'] === $snapshot['total']) {
+                $progress[(int) $rule->idflujoregla] = self::HISTORIAL_RESULT_COMPLETADO;
+            } elseif ($snapshot['missing'] > 0 && ($snapshot['saved'] || $snapshot['completed'] > 0)) {
                 $progress[(int) $rule->idflujoregla] = $snapshot['saved'] && $snapshot['completed'] > 0
                     ? 'parcial'
                     : self::HISTORIAL_RESULT_PENDIENTE;
@@ -2748,15 +3728,9 @@ class TicketsController extends Controller
             $progress = $this->applyRowCompletionProgress(
                 $progress,
                 $reglas,
-                $this->rowCompletionSnapshots($ticket, $ticketId, $reglas)
+                $this->rowCompletionSnapshots($ticket, $ticketId, $reglas),
+                $this->pendingPartialEquipmentMissingCount($ticket)
             );
-            if ($this->hasPendingPartialEquipmentUnits($ticket)) {
-                foreach ($reglas as $rule) {
-                    if ((int) $rule->orden >= 3 && (int) $rule->orden <= 6) {
-                        $progress[(int) $rule->idflujoregla] = self::HISTORIAL_RESULT_PENDIENTE;
-                    }
-                }
-            }
         }
 
         return $progress;
@@ -2859,9 +3833,19 @@ class TicketsController extends Controller
         $progress[(int) $currentRule->idflujoregla] = self::HISTORIAL_RESULT_COMPLETADO;
         $nextVistaId = (int) $nextRule->vista_idvista;
         if ((!$isAdmin && !in_array($nextVistaId, $allowedVistaIds, true))
-            || TicketFlowProgress::isComplete($nextRule, $progress)
-            || !TicketFlowProgress::isEligible($nextRule, $reglas, $progress)) {
+            || TicketFlowProgress::isComplete($nextRule, $progress)) {
             return null;
+        }
+        if (!TicketFlowProgress::isEligible($nextRule, $reglas, $progress)) {
+            if (!in_array($nextVistaId, [6, 7], true)) {
+                return null;
+            }
+
+            $ticket = DB::table('ticket')->where('idticket', $ticketId)->first();
+            if (!$ticket
+                || !$this->isViewEligibleForTicket($nextRule, $reglas, $progress, $ticket, $ticketId)) {
+                return null;
+            }
         }
 
         $lock = ResourceLock::status('ticket.vista', $this->viewLockId($ticketId, $nextVistaId));
@@ -2870,6 +3854,49 @@ class TicketsController extends Controller
         }
 
         return $nextRule;
+    }
+
+    private function isViewEligibleForTicket(
+        object $rule,
+        Collection $reglas,
+        array $progress,
+        object $ticket,
+        int $ticketId
+    ): bool {
+        if (TicketFlowProgress::isEligible($rule, $reglas, $progress)) {
+            return true;
+        }
+
+        $vistaId = (int) $rule->vista_idvista;
+        $tempData = $this->decodeTicketTempData($ticket);
+        if ($vistaId === 6) {
+            $vista5Rule = $reglas->firstWhere('vista_idvista', 5);
+            if ($vista5Rule && TicketFlowProgress::isComplete($vista5Rule, $progress)) {
+                return true;
+            }
+
+            if (empty($tempData['row_completion_saved'][5])) {
+                return false;
+            }
+
+            $persistedUnitKeys = array_fill_keys(
+                array_keys((array) ($tempData['persisted_units'] ?? [])),
+                true
+            );
+            foreach ((array) ($tempData['row_completion'][5] ?? []) as $unitKey) {
+                if (is_scalar($unitKey) && !isset($persistedUnitKeys[(string) $unitKey])) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if ($vistaId === 7) {
+            return !empty($tempData['persisted_units']);
+        }
+
+        return false;
     }
 
     /**
@@ -2911,6 +3938,10 @@ class TicketsController extends Controller
         $seenPlacas = [];
         $seenNumeros = [];
         $normalize = static fn($value): string => mb_strtoupper(trim((string) $value));
+        $storedTempData = is_array($extraData['tempData'] ?? null) ? $extraData['tempData'] : [];
+        $activeUnitKeys = isset($extraData['activeEquipmentUnitKeys'])
+            ? array_fill_keys(array_map('strval', $extraData['activeEquipmentUnitKeys']), true)
+            : null;
 
         foreach ($submittedImeis as $imeiList) {
             foreach (is_array($imeiList) ? $imeiList : [$imeiList] as $imei) {
@@ -2977,16 +4008,55 @@ class TicketsController extends Controller
             $itemPlacas = $submittedPlacas[$detailId] ?? [];
             $itemNumeros = $submittedNumeros[$detailId] ?? [];
             $availableImeis = is_array($item->availableImeis) ? $item->availableImeis : [];
+            $storedItemImeis = is_array($storedTempData['imeis'][$detailId] ?? null)
+                ? $storedTempData['imeis'][$detailId]
+                : [];
+            $storedItemNumeros = is_array($storedTempData['numeros'][$detailId] ?? null)
+                ? $storedTempData['numeros'][$detailId]
+                : [];
+            $storedItemOperators = is_array($storedTempData['operadores'][$detailId] ?? null)
+                ? $storedTempData['operadores'][$detailId]
+                : [];
+            $unitCount = (int) ($item->cantidad ?? 0);
+            if ($unitCount === 0) {
+                $knownUnitIndices = array_merge(
+                    array_keys(is_array($itemImeis) ? $itemImeis : []),
+                    array_keys(is_array($itemPlacas) ? $itemPlacas : []),
+                    array_keys(is_array($itemNumeros) ? $itemNumeros : []),
+                    array_keys($storedItemImeis),
+                    array_keys($storedItemNumeros),
+                    array_keys($storedItemOperators)
+                );
+                $knownUnitIndices = array_values(array_filter(
+                    $knownUnitIndices,
+                    fn ($index): bool => is_numeric($index) && (int) $index >= 0
+                ));
+                if ($knownUnitIndices !== []) {
+                    $unitCount = max(array_map('intval', $knownUnitIndices)) + 1;
+                }
+            }
+            $activeUnitIndices = [];
+            for ($unitIndex = 0; $unitIndex < $unitCount; $unitIndex++) {
+                if ($activeUnitKeys === null || isset($activeUnitKeys[$detailId . ':' . $unitIndex])) {
+                    $activeUnitIndices[] = $unitIndex;
+                }
+            }
+            if ($activeUnitIndices === []) {
+                continue;
+            }
             $validItemImeis = array_values(array_filter(
-                is_array($itemImeis) ? $itemImeis : [],
+                array_map(
+                    fn (int $unitIndex) => $itemImeis[$unitIndex] ?? '',
+                    $activeUnitIndices
+                ),
                 static fn ($imei) => trim((string) $imei) !== ''
             ));
 
-            if ($requireAllImeis && count($validItemImeis) < (int) $item->cantidad) {
+            if ($requireAllImeis && count($validItemImeis) < count($activeUnitIndices)) {
                 $missingImeis[] = (string) $item->producto;
             }
             if ($requireVista1Assignments) {
-                for ($index = 0; $index < (int) $item->cantidad; $index++) {
+                foreach ($activeUnitIndices as $index) {
                     if (trim((string) ($itemPlacas[$index] ?? '')) === '') {
                         $missingPlacas[] = (string) $item->producto;
                     }
@@ -2996,13 +4066,15 @@ class TicketsController extends Controller
                 }
             }
 
-            foreach (is_array($itemImeis) ? $itemImeis : [] as $imei) {
+            foreach (is_array($itemImeis) ? $itemImeis : [] as $unitIndex => $imei) {
                 $imei = trim((string) $imei);
                 if ($imei === '') {
                     continue;
                 }
 
-                if (!in_array($imei, $availableImeis, true)) {
+                $storedImeiValue = $storedItemImeis[$unitIndex] ?? '';
+                $storedImei = is_scalar($storedImeiValue) ? trim((string) $storedImeiValue) : '';
+                if (!in_array($imei, $availableImeis, true) && $imei !== $storedImei) {
                     $invalidImeis[] = $imei;
                 }
 
@@ -3040,7 +4112,13 @@ class TicketsController extends Controller
                 $unitNumbers = is_array($numbersByOperator) && array_key_exists($operatorId, $numbersByOperator)
                     ? collect($numbersByOperator[$operatorId])->map($normalize)->all()
                     : $availableNumeros;
-                if (!in_array($normalizedNumero, $unitNumbers, true)) {
+                $storedNumeroValue = $storedItemNumeros[$unitIndex] ?? '';
+                $storedNumero = is_scalar($storedNumeroValue) ? $normalize($storedNumeroValue) : '';
+                $storedOperatorValue = $storedItemOperators[$unitIndex] ?? '';
+                $storedOperator = is_scalar($storedOperatorValue) ? (string) $storedOperatorValue : '';
+                $isSameStoredAssignment = $normalizedNumero === $storedNumero
+                    && $operatorId === $storedOperator;
+                if (!in_array($normalizedNumero, $unitNumbers, true) && !$isSameStoredAssignment) {
                     $invalidNumeros[] = $numero;
                 }
 
@@ -3056,6 +4134,11 @@ class TicketsController extends Controller
             $extraData['componentAssignments']['sensors'] ?? [],
             $extraData['componentAssignments']['accessories'] ?? []
         ) as $component) {
+            $equipmentUnitKey = (string) ($component['equipmentDetailId'] ?? '')
+                . ':' . (int) ($component['equipmentIndex'] ?? -1);
+            if ($activeUnitKeys !== null && !isset($activeUnitKeys[$equipmentUnitKey])) {
+                continue;
+            }
             $detailId = (string) $component['detailId'];
             $unitIndex = (string) $component['unitIndex'];
             $componentValues = $submittedComponentImeis[$detailId] ?? [];
@@ -3072,7 +4155,13 @@ class TicketsController extends Controller
                 continue;
             }
 
-            if (!in_array($imei, $component['availableImeis'] ?? [], true)) {
+            $storedComponentImeis = is_array($storedTempData['component_imeis'][$detailId] ?? null)
+                ? $storedTempData['component_imeis'][$detailId]
+                : [];
+            $storedComponentImei = $storedComponentImeis[$unitIndex] ?? '';
+            $isSameStoredComponentImei = is_scalar($storedComponentImei)
+                && $imei === trim((string) $storedComponentImei);
+            if (!in_array($imei, $component['availableImeis'] ?? [], true) && !$isSameStoredComponentImei) {
                 $invalidImeis[] = $imei;
             }
         }

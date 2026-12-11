@@ -103,7 +103,11 @@
                             </h2>
                         </div>
 
-                        @if(!empty($readyEquipmentUnitKeys))
+                        @if(!empty($showCompletedViewHistory))
+                            <div class="mb-4 flex items-start gap-2 rounded-lg bg-white px-2 py-2 text-sm text-slate-600" role="status">
+                                <span>Historial de servicios registrados en esta gestión.</span>
+                            </div>
+                        @elseif(!empty($readyEquipmentUnitKeys))
                             <div class="mb-4 flex items-start gap-2 rounded-lg  px-4 py-3 text-sm text-danger" role="status">
                                 <span>Los servicios seleccionados se guardarán al confirmar la gestion. Los demás permanecerán pendientes.</span>
                             </div>
@@ -113,7 +117,7 @@
                             </div>
                         @endif
 
-                        @if(count($programmedAssignments ?? []) > 0)
+                        @if((!empty($showCompletedViewHistory) || !empty($readyEquipmentUnitKeys)) && count($programmedAssignments ?? []) > 0)
                             @php
                                 $hasSensorColumn = false;
                                 $hasAccessoryColumn = false;
@@ -200,6 +204,9 @@
                                                     $durationMinutes = $startAt && $endAt ? $startAt->diffInMinutes($endAt) : null;
                                                     $isAssignmentFinished = ($assignment['status'] ?? '') === 'Finalizado';
                                                 @endphp
+                                                @continue(isset($activeProgrammedAssignmentKeys)
+                                                    && !in_array((string) $assignment['completion_key'], $activeProgrammedAssignmentKeys, true)
+                                                    && empty($showCompletedViewHistory))
                                                 <tr class="align-top even:bg-slate-50/70">
                                                     <td class="px-3 py-3 text-center">
                                                         <input type="checkbox" data-row-completion-item form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $assignment['completion_key'] }}"
@@ -293,9 +300,13 @@
                                     </table>
                                 </div>
                             </div>
-                        @else
+                        @elseif(!empty($readyEquipmentUnitKeys))
                             <div class="mb-6 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-5 text-sm text-slate-600">
                                 Esta gestión todavía no tiene servicios programados para mostrar.
+                            </div>
+                        @elseif(!empty($showCompletedViewHistory))
+                            <div class="mb-6 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-5 text-sm text-slate-600">
+                                No hay servicios programados registrados para mostrar.
                             </div>
                         @endif
                     </section>

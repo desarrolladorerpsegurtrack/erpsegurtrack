@@ -210,17 +210,22 @@
                                                         ->unique()
                                                         ->values();
                                                 @endphp
-                                                <tr class="border-t border-slate-300 bg-white">
-                                                    @php
-                                                        $rowCompletionKey = (string) $item->iddetalleCotizacion . ':' . $i;
-                                                        $isPersistedUnit = isset($persistedUnitLookup[$rowCompletionKey]);
-                                                    @endphp
+                                                @php
+                                                    $rowCompletionKey = (string) $item->iddetalleCotizacion . ':' . $i;
+                                                    $isPersistedUnit = isset($persistedUnitLookup[$rowCompletionKey]);
+                                                    $isConfirmedRow = in_array($rowCompletionKey, $rowCompletionSelected ?? [], true);
+                                                @endphp
+                                                @continue(isset($activeEquipmentUnitKeys) && !in_array($rowCompletionKey, $activeEquipmentUnitKeys, true) && empty($showCompletedViewHistory))
+                                                <tr data-persisted-unit="{{ $isPersistedUnit ? 'true' : 'false' }}" class="border-t border-slate-300 bg-white">
                                                     <td class="px-2 py-4 text-center">
+                                                        @if(($partialMode ?? false) && $isConfirmedRow)
+                                                            <input type="hidden" form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $rowCompletionKey }}">
+                                                        @endif
                                                         <input type="checkbox" data-row-completion-item form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $rowCompletionKey }}"
                                                             class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
                                                             aria-label="Marcar fila {{ $i + 1 }} como completada"
                                                             @checked($isPersistedUnit || in_array($rowCompletionKey, $rowCompletionSelected ?? [], true))
-                                                            @disabled($isPersistedUnit)>
+                                                            @disabled($isPersistedUnit || (($partialMode ?? false) && $isConfirmedRow))>
                                                     </td>
                                                     <td class="px-4 py-4 text-slate-900">
                                                         <div class="font-semibold">{{ $item->producto }}</div>
@@ -298,6 +303,7 @@
                         </div>
                     @endif
             @endif
+            @include('vistas._partial_assignment_editor')
             @include('vistas._previous_comments')
             <form id="ticket-flow-form" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista">
                     @csrf
@@ -329,7 +335,8 @@
                                                 maxlength="100"
                                                 autocomplete="username"
                                                 value="{{ old("credenciales.{$credentialDetailId}.usuario", $storedCredential['usuario'] ?? '') }}"
-                                                @if(!empty($isGestionesWorkflow) && !empty($clienteNuevo)) required @endif
+                                                @if(!($partialMode ?? false) && !empty($isGestionesWorkflow) && !empty($clienteNuevo)) required @endif
+                                                @if(($partialMode ?? false) && trim((string) old("credenciales.{$credentialDetailId}.usuario", $storedCredential['usuario'] ?? '')) !== '' && empty($canEditPartialCurrentData)) readonly @endif
                                                 class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary">
                                             @if($errors->has("credenciales.{$credentialDetailId}.usuario"))
                                                 <p class="mt-1 text-xs text-danger">{{ $errors->first("credenciales.{$credentialDetailId}.usuario") }}</p>
@@ -346,7 +353,8 @@
                                                     maxlength="100"
                                                     autocomplete="new-password"
                                                     value="{{ $storedCredential['clave'] ?? '' }}"
-                                                    @if(!empty($isGestionesWorkflow) && !empty($clienteNuevo)) required @endif
+                                                    @if(!($partialMode ?? false) && !empty($isGestionesWorkflow) && !empty($clienteNuevo)) required @endif
+                                                    @if(($partialMode ?? false) && trim((string) ($storedCredential['clave'] ?? '')) !== '' && empty($canEditPartialCurrentData)) readonly @endif
                                                     class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 pr-10 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary">
                                                 <button
                                                     type="button"
@@ -385,7 +393,8 @@
                             id="comentario"
                             name="comentario"
                             rows="3"
-                            required
+                            @if(($partialMode ?? false) && trim((string) data_get($tempData, 'comentarios.2', '')) !== '' && empty($canEditPartialCurrentData)) disabled @endif
+                            @unless($partialMode ?? false) required @endunless
                             maxlength="100"
                             class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
                             placeholder="Añade un comentario sobre este pedido...">{{ old('comentario', data_get($tempData, 'comentarios.2', '')) }}</textarea>

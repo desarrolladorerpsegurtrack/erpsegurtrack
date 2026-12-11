@@ -18,8 +18,16 @@ class OperacionesController extends Controller
 
     private const PRIMARY_KEY = 'idoperacion';
 
-    public function index(Request $request): View
+    public function index(Request $request, OperacionesProgramacionService $programacionService): View
     {
+        DB::table(self::TABLE)
+            ->whereIn('estado', ['0', '1', '2'])
+            ->whereNotNull('ticket_idticket')
+            ->orderBy('ticket_idticket')
+            ->pluck('ticket_idticket')
+            ->unique()
+            ->each(fn ($ticketId) => $programacionService->refreshPendingAssignmentStatus((int) $ticketId));
+
         $scheduleQuery = DB::table('detalleOperacion')
             ->select('operacion_idoperacion')
             ->selectRaw('MIN(fechaHoraInicio) as detailFechaHoraInicio')

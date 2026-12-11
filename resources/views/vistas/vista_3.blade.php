@@ -220,17 +220,22 @@
                                                         ->unique()
                                                         ->values();
                                                 @endphp
-                                                <tr class="border-t border-slate-300 bg-white">
-                                                    @php
-                                                        $rowCompletionKey = (string) $item->iddetalleCotizacion . ':' . $i;
-                                                        $isPersistedUnit = isset($persistedUnitLookup[$rowCompletionKey]);
-                                                    @endphp
+                                                @php
+                                                    $rowCompletionKey = (string) $item->iddetalleCotizacion . ':' . $i;
+                                                    $isPersistedUnit = isset($persistedUnitLookup[$rowCompletionKey]);
+                                                    $isConfirmedRow = in_array($rowCompletionKey, $rowCompletionSelected ?? [], true);
+                                                @endphp
+                                                @continue(isset($activeEquipmentUnitKeys) && !in_array($rowCompletionKey, $activeEquipmentUnitKeys, true) && empty($showCompletedViewHistory))
+                                                <tr data-persisted-unit="{{ $isPersistedUnit ? 'true' : 'false' }}" class="border-t border-slate-300 bg-white">
                                                     <td class="px-2 py-4 text-center">
+                                                        @if(($partialMode ?? false) && $isConfirmedRow)
+                                                            <input type="hidden" form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $rowCompletionKey }}">
+                                                        @endif
                                                         <input type="checkbox" data-row-completion-item form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $rowCompletionKey }}"
                                                             class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
                                                             aria-label="Marcar fila {{ $i + 1 }} como completada"
                                                             @checked($isPersistedUnit || in_array($rowCompletionKey, $rowCompletionSelected ?? [], true))
-                                                            @disabled($isPersistedUnit)>
+                                                            @disabled($isPersistedUnit || (($partialMode ?? false) && $isConfirmedRow))>
                                                     </td>
                                                     <td class="px-2 py-2 text-slate-900">
                                                         <div class="font-semibold">{{ $item->producto }}</div>
@@ -308,6 +313,7 @@
                         </div>
                     @endif
             @endif
+            @include('vistas._partial_assignment_editor')
             @include('vistas._previous_comments')
             <form id="ticket-flow-form" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista">
                     @csrf
@@ -317,7 +323,7 @@
 
                     <div class="mt-6">
                         <label for="comentario" class="inline-block mb-2 text-slate-600 font-medium">Comentario / Observaciones</label>
-                        <textarea id="comentario" name="comentario" rows="3"
+                        <textarea id="comentario" name="comentario" rows="3" @if(($partialMode ?? false) && trim((string) data_get($tempData, 'comentario_vista3', '')) !== '' && empty($canEditPartialCurrentData)) disabled @endif
                             class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
                             placeholder="Añade una observación sobre los datos revisados...">{{ old('comentario', $tempData['comentario_devolucion'] ?? $tempData['comentario_vista3'] ?? '') }}</textarea>
                     </div>

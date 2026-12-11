@@ -6,6 +6,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 
 class TicketsService
 {
@@ -155,7 +156,7 @@ class TicketsService
     public function canAdvanceView(int $vistaId, array $viewData, array $submitted = []): bool
     {
         return match ($vistaId) {
-            1, 2 => collect($viewData['equipamiento'] ?? [])->isNotEmpty(),
+            1, 2 => $this->hasActiveEquipmentUnits($viewData),
             3, 4 => $this->completeEquipmentUnitKeys($viewData, $submitted) !== [],
             5 => (!filter_var(
                 data_get($viewData, 'tempData.cliente_nuevo', false),
@@ -176,10 +177,17 @@ class TicketsService
     {
         $equipment = collect($viewData['equipamiento'] ?? []);
         $completeKeys = [];
+        $activeUnitKeys = isset($viewData['activeEquipmentUnitKeys'])
+            ? array_fill_keys(array_map('strval', $viewData['activeEquipmentUnitKeys']), true)
+            : null;
 
         foreach ($equipment as $item) {
             $detailId = (string) $item->iddetalleCotizacion;
             for ($unitIndex = 0; $unitIndex < (int) $item->cantidad; $unitIndex++) {
+                $unitKey = $detailId . ':' . $unitIndex;
+                if ($activeUnitKeys !== null && !isset($activeUnitKeys[$unitKey])) {
+                    continue;
+                }
                 $isComplete = true;
                 foreach (['imeis', 'placas', 'numeros'] as $field) {
                     $posted = $submitted[$field][$detailId][$unitIndex] ?? null;
@@ -300,6 +308,10 @@ class TicketsService
         if ($equipment->isEmpty()) {
             return false;
         }
+        $activeUnitKeys = isset($viewData['activeEquipmentUnitKeys'])
+            ? array_fill_keys(array_map('strval', $viewData['activeEquipmentUnitKeys']), true)
+            : null;
+        $hasActiveUnit = false;
 
         foreach ($equipment as $item) {
             $detailId = (string) $item->iddetalleCotizacion;
@@ -309,6 +321,11 @@ class TicketsService
             }
 
             for ($unitIndex = 0; $unitIndex < $quantity; $unitIndex++) {
+                $unitKey = $detailId . ':' . $unitIndex;
+                if ($activeUnitKeys !== null && !isset($activeUnitKeys[$unitKey])) {
+                    continue;
+                }
+                $hasActiveUnit = true;
                 foreach ($requiredFields as $field) {
                     $submittedField = $submitted[$field] ?? null;
                     $submittedValues = is_array($submittedField)
@@ -332,7 +349,16 @@ class TicketsService
             }
         }
 
-        return true;
+        return $hasActiveUnit;
+    }
+
+    private function hasActiveEquipmentUnits(array $viewData): bool
+    {
+        if (array_key_exists('activeEquipmentUnitKeys', $viewData)) {
+            return $viewData['activeEquipmentUnitKeys'] !== [];
+        }
+
+        return collect($viewData['equipamiento'] ?? [])->isNotEmpty();
     }
 
     public function hasMultiOperatorAssignment(array $viewData, array $submittedOperators = []): bool
@@ -347,6 +373,10 @@ class TicketsService
             $postedOperators = $submittedOperators[$detailId] ?? null;
             $selectedOperators = is_array($postedOperators) ? $postedOperators : $storedOperators;
             for ($unitIndex = 0; $unitIndex < (int) ($item->cantidad ?? 0); $unitIndex++) {
+                if (isset($viewData['activeEquipmentUnitKeys'])
+                    && !in_array($detailId . ':' . $unitIndex, $viewData['activeEquipmentUnitKeys'], true)) {
+                    continue;
+                }
                 $operator = $catalog->get((string) ($selectedOperators[$unitIndex] ?? ''));
                 if (mb_strtoupper(trim((string) ($operator->nombre ?? '')), 'UTF-8') === 'MULTIOPERADOR') {
                     return true;
@@ -359,11 +389,19 @@ class TicketsService
 
     private function hasCompleteComponentAssignments(array $viewData, array $submitted): bool
     {
+        $activeUnitKeys = isset($viewData['activeEquipmentUnitKeys'])
+            ? array_fill_keys(array_map('strval', $viewData['activeEquipmentUnitKeys']), true)
+            : null;
         foreach (array_merge(
             $viewData['componentAssignments']['products'] ?? [],
             $viewData['componentAssignments']['sensors'] ?? [],
             $viewData['componentAssignments']['accessories'] ?? []
         ) as $component) {
+            $equipmentUnitKey = (string) ($component['equipmentDetailId'] ?? '')
+                . ':' . (int) ($component['equipmentIndex'] ?? -1);
+            if ($activeUnitKeys !== null && !isset($activeUnitKeys[$equipmentUnitKey])) {
+                continue;
+            }
             $detailId = (string) $component['detailId'];
             $unitIndex = (string) $component['unitIndex'];
             $submittedComponents = $submitted['component_imeis'] ?? null;
@@ -798,6 +836,301 @@ class TicketsService
         }
 
         return $extraData;
+    }
+
+    public function quotationPaymentDetails(array $quoteIds): Collection
+    {
+        $quoteIds = collect($quoteIds)
+            ->map(fn($quoteId): string => trim((string) $quoteId))
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        if (
+            $quoteIds === []
+            || !Schema::hasTable('cuentasporcobrar')
+            || !Schema::hasTable('detallecxc')
+            || !Schema::hasTable('bancos')
+        ) {
+            return collect();
+        }
+
+        $cxcRowsQuery = DB::table('cuentasporcobrar')
+            ->where(function ($query) use ($quoteIds): void {
+                $query->whereIn('descripcion', array_map(
+                    static fn(string $quoteId): string => 'COTIZACION:' . $quoteId,
+                    $quoteIds
+                ));
+                foreach ($quoteIds as $quoteId) {
+                    $query->orWhere('descripcion', 'like', '%' . $quoteId);
+                }
+            })
+            ->orderByDesc('idcuentasPorCobrar');
+        $cxcSelect = ['idcuentasPorCobrar', 'descripcion'];
+        if (Schema::hasColumn('cuentasporcobrar', 'docReferencia')) {
+            $cxcSelect[] = 'docReferencia';
+        }
+        if (Schema::hasColumn('cuentasporcobrar', 'fechaCancelacion')) {
+            $cxcSelect[] = 'fechaCancelacion';
+        }
+        $cxcRows = $cxcRowsQuery->get($cxcSelect);
+
+        $quoteIdsByLength = $quoteIds;
+        usort($quoteIdsByLength, static fn(string $left, string $right): int => strlen($right) <=> strlen($left));
+        $exactCxcByQuoteId = [];
+        $fallbackCxcByQuoteId = [];
+        foreach ($cxcRows as $cxc) {
+            $description = (string) $cxc->descripcion;
+            $isExactMarker = str_starts_with($description, 'COTIZACION:');
+            $matchedQuoteId = $isExactMarker
+                ? substr($description, strlen('COTIZACION:'))
+                : null;
+            if ($isExactMarker && !in_array($matchedQuoteId, $quoteIds, true)) {
+                continue;
+            }
+            if (!$isExactMarker) {
+                foreach ($quoteIdsByLength as $quoteId) {
+                    if (str_ends_with(mb_strtolower($description, 'UTF-8'), mb_strtolower($quoteId, 'UTF-8'))) {
+                        $matchedQuoteId = $quoteId;
+                        break;
+                    }
+                }
+                if ($matchedQuoteId === null) {
+                    continue;
+                }
+            }
+
+            if ($isExactMarker && !isset($exactCxcByQuoteId[$matchedQuoteId])) {
+                $exactCxcByQuoteId[$matchedQuoteId] = $cxc;
+            } elseif (!$isExactMarker && !isset($fallbackCxcByQuoteId[$matchedQuoteId])) {
+                $fallbackCxcByQuoteId[$matchedQuoteId] = $cxc;
+            }
+        }
+        $cxcByQuoteId = $exactCxcByQuoteId + $fallbackCxcByQuoteId;
+        $quoteByCxcId = collect($cxcByQuoteId)->mapWithKeys(static function ($cxc, string $quoteId): array {
+            return [(int) $cxc->idcuentasPorCobrar => $quoteId];
+        });
+        $cxcIds = $quoteByCxcId->keys()->all();
+        $quoteMetadata = collect();
+        if (Schema::hasTable('cotizacion')) {
+            $quoteSelect = ['nroCotizacion'];
+            if (Schema::hasColumn('cotizacion', 'archivoPago')) {
+                $quoteSelect[] = 'archivoPago';
+            }
+            if (Schema::hasColumn('cotizacion', 'docReferencia')) {
+                $quoteSelect[] = 'docReferencia as quote_doc_reference';
+            }
+            if (Schema::hasColumn('cotizacion', 'fechaPago')) {
+                $quoteSelect[] = 'fechaPago as quote_paid_date';
+            } elseif (Schema::hasColumn('cotizacion', 'fecha_pago')) {
+                $quoteSelect[] = 'fecha_pago as quote_paid_date';
+            }
+            $quoteMetadata = DB::table('cotizacion')
+                ->whereIn('nroCotizacion', $quoteIds)
+                ->get($quoteSelect)
+                ->keyBy('nroCotizacion');
+        }
+        $hasEvidenceTable = Schema::hasTable('evidenciapago');
+        $paymentQuery = DB::table('detallecxc as dc')
+            ->join('cuentasporcobrar as c', 'c.idcuentasPorCobrar', '=', 'dc.cuentasPorCobrar_idcuentasPorCobrar')
+            ->join('bancos as b', 'b.idbancos', '=', 'dc.bancos_idbancos')
+            ->leftJoin('formapago as fp', 'fp.idformaPago', '=', 'dc.formaPago_idformaPago')
+            ->leftJoin('entidadbancaria as eb', 'eb.identidadBancaria', '=', 'b.entidadBancaria_identidadBancaria')
+            ->leftJoin('moneda as m', 'm.idmoneda', '=', 'dc.moneda_idmoneda')
+            ->whereIn('dc.cuentasPorCobrar_idcuentasPorCobrar', $cxcIds)
+            ->where('dc.estado', '1')
+            ->where(function ($query): void {
+                $query->where('b.tipoMov', 'I')
+                    ->orWhere(function ($withholdingQuery): void {
+                        $withholdingQuery
+                            ->whereIn('b.tipoMov', ['T', 'S'])
+                            ->where(function ($descriptionQuery): void {
+                                $descriptionQuery
+                                    ->where('dc.descripcion', 'like', 'Detracción aplicada%')
+                                    ->orWhere('dc.descripcion', 'like', 'Autodetracción aplicada%')
+                                    ->orWhere('dc.descripcion', 'like', 'Autoretención aplicada%')
+                                    ->orWhere('dc.descripcion', 'like', 'Retención aplicada%');
+                            });
+                    });
+            });
+
+        if ($hasEvidenceTable) {
+            $latestEvidence = DB::table('evidenciapago')
+                ->selectRaw('bancos_idbancos, MAX(idevidenciaPago) as idevidenciaPago')
+                ->groupBy('bancos_idbancos');
+            $paymentQuery
+                ->leftJoinSub($latestEvidence, 'latest_evidence', function ($join): void {
+                    $join->on('latest_evidence.bancos_idbancos', '=', 'dc.bancos_idbancos');
+                })
+                ->leftJoin('evidenciapago as ep', 'ep.idevidenciaPago', '=', 'latest_evidence.idevidenciaPago');
+        }
+
+        $select = [
+            'dc.cuentasPorCobrar_idcuentasPorCobrar as cxc_id',
+            'c.descripcion as cxc_marker',
+            'dc.iddetalleCXC',
+            'dc.fechaPago',
+            'dc.descripcion as detail_description',
+            'fp.detalle as payment_method',
+            'dc.formaPago_idformaPago as payment_method_id',
+            'b.idbancos',
+            'b.entidadBancaria_identidadBancaria as bank_entity_id',
+            'b.informacion as bank_information',
+            'b.tipoMov as movement_type',
+            'b.monto as amount',
+            'eb.razonSocial as bank_name',
+            'm.simbolo as currency_symbol',
+        ];
+        $paymentQuery->addSelect($select);
+        if ($hasEvidenceTable) {
+            $paymentQuery->addSelect('ep.archivo as receipt_path');
+        } else {
+            $paymentQuery->addSelect(DB::raw('NULL as receipt_path'));
+        }
+
+        $paymentReceiptAssigned = [];
+        $payments = collect();
+        foreach ($paymentQuery
+            ->orderByDesc('dc.fechaPago')
+            ->orderByDesc('dc.iddetalleCXC')
+            ->get() as $payment) {
+            $quoteId = $quoteByCxcId->get((int) $payment->cxc_id);
+            if (!in_array($quoteId, $quoteIds, true)) {
+                continue;
+            }
+
+            $quote = $quoteMetadata->get($quoteId);
+            $cxc = $cxcByQuoteId[$quoteId] ?? null;
+            $isMainPayment = (string) $payment->movement_type === 'I';
+            $receiptPath = trim((string) ($payment->receipt_path ?? ''));
+            if ($isMainPayment && empty($paymentReceiptAssigned[$quoteId])) {
+                $paymentReceiptAssigned[$quoteId] = true;
+                $receiptPath = trim((string) ($quote->archivoPago ?? '')) ?: $receiptPath;
+            }
+            $paidAt = $payment->fechaPago;
+            if ($isMainPayment && !$paidAt) {
+                $paidAt = $quote->quote_paid_date ?? $cxc->fechaCancelacion ?? null;
+            }
+
+            $payments->push((object) [
+                'quote_number' => $quoteId,
+                'movement_label' => $this->quotationPaymentMovementLabel($payment),
+                'paid_at' => $paidAt,
+                'amount' => $payment->amount,
+                'currency_symbol' => trim((string) ($payment->currency_symbol ?? '')),
+                'payment_method' => trim((string) ($payment->payment_method ?? '')),
+                'payment_method_id' => $payment->payment_method_id,
+                'bank_name' => trim((string) ($payment->bank_name ?? '')),
+                'bank_entity_id' => $payment->bank_entity_id,
+                'reference_document' => trim((string) ($cxc->docReferencia ?? $quote->quote_doc_reference ?? '')),
+                'description' => $this->quotationPaymentDescription($payment),
+                'receipt_url' => $receiptPath !== '' ? Storage::disk('public')->url($receiptPath) : null,
+            ]);
+        }
+
+        foreach ($quoteIds as $quoteId) {
+            $hasMainPayment = $payments->contains(
+                fn(object $payment): bool => $payment->quote_number === $quoteId
+                    && $payment->movement_label === 'Pago principal'
+            );
+            if ($hasMainPayment) {
+                continue;
+            }
+
+            $quote = $quoteMetadata->get($quoteId);
+            $cxc = $cxcByQuoteId[$quoteId] ?? null;
+            $paidAt = $quote->quote_paid_date ?? $cxc->fechaCancelacion ?? null;
+            $receiptPath = trim((string) ($quote->archivoPago ?? ''));
+            if (!$paidAt && $receiptPath === '') {
+                continue;
+            }
+
+            $payments->push((object) [
+                'quote_number' => $quoteId,
+                'movement_label' => 'Pago de cotización',
+                'paid_at' => $paidAt,
+                'amount' => null,
+                'currency_symbol' => '',
+                'payment_method' => '',
+                'bank_name' => '',
+                'reference_document' => trim((string) ($cxc->docReferencia ?? $quote->quote_doc_reference ?? '')),
+                'description' => '',
+                'receipt_url' => $receiptPath !== '' ? Storage::disk('public')->url($receiptPath) : null,
+            ]);
+        }
+
+        return $payments->sortBy('paid_at')->values();
+    }
+
+    private function quotationPaymentMovementLabel(object $payment): string
+    {
+        if ((string) $payment->movement_type === 'I') {
+            return 'Pago principal';
+        }
+
+        $description = mb_strtolower(
+            (string) ($payment->detail_description ?? '') . ' ' . (string) ($payment->bank_information ?? ''),
+            'UTF-8'
+        );
+        $description = strtr($description, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u']);
+
+        if (str_contains($description, 'autoretencion')) {
+            return 'Autoretención';
+        }
+        if (str_contains($description, 'autodetraccion')) {
+            return 'Autodetracción';
+        }
+        if (str_contains($description, 'retencion')) {
+            return 'Retención';
+        }
+
+        return 'Detracción';
+    }
+
+    private function quotationPaymentDescription(object $payment): string
+    {
+        $detailDescription = trim((string) ($payment->detail_description ?? ''));
+        if (str_starts_with($detailDescription, 'Obs: ')) {
+            return trim(substr($detailDescription, strlen('Obs: ')));
+        }
+
+        $bankInformation = trim((string) ($payment->bank_information ?? ''));
+        if ((string) $payment->movement_type !== 'I') {
+            if (!str_contains($bankInformation, '|')) {
+                return '';
+            }
+
+            $informationParts = array_map('trim', explode('|', $bankInformation));
+            $lastPart = trim((string) end($informationParts));
+
+            return str_starts_with(mb_strtolower($lastPart, 'UTF-8'), 'se pagó ')
+                ? ''
+                : $lastPart;
+        }
+
+        $description = $detailDescription !== '' ? $detailDescription : $bankInformation;
+        if (preg_match('/^Pago de cotización\s+\S+$/iu', $description) === 1) {
+            return '';
+        }
+        if (preg_match('/^Pago\s+\S+\s+\((.*)\)$/u', $description, $matches) === 1) {
+            return trim((string) $matches[1]);
+        }
+        if (preg_match('/^Pago de CXC #\d+$/u', $description) === 1) {
+            return '';
+        }
+        if (
+            $detailDescription !== ''
+            && str_starts_with($detailDescription, 'Pago ')
+            && preg_match('/\((.*)$/u', $bankInformation, $matches) === 1
+        ) {
+            $description = trim((string) $matches[1]);
+            return str_ends_with($description, ')')
+                ? substr($description, 0, -1)
+                : $description;
+        }
+
+        return $description;
     }
 
     /**
@@ -1741,13 +2074,20 @@ class TicketsService
                 throw new \RuntimeException('No se encontró la gestión para crear su operación.');
             }
 
-            $vista1Completed = DB::table('historialflujo')
+            $vista1HasProgress = DB::table('historialflujo')
                 ->where('ticket_idticket', $ticketId)
                 ->where('vista_idvista', 1)
-                ->whereIn('resultado', ['completado', 'finalizado'])
+                ->where(function ($query): void {
+                    $query->whereIn('resultado', ['completado', 'finalizado'])
+                        ->orWhere(function ($partialQuery): void {
+                            $partialQuery
+                                ->where('resultado', 'pendiente')
+                                ->where('detalle', 'like', 'Avance parcial:%');
+                        });
+                })
                 ->exists();
 
-            if (!$vista1Completed) {
+            if (!$vista1HasProgress) {
                 return null;
             }
 
@@ -1792,9 +2132,16 @@ class TicketsService
         int $vistaId,
         string $sessionKey,
         int $ticketId,
-        string $currentUser
+        string $currentUser,
+        array $editablePartialFields = []
     ): array {
-        return DB::transaction(function () use ($request, $vistaId, $ticketId, $currentUser): array {
+        return DB::transaction(function () use (
+            $request,
+            $vistaId,
+            $ticketId,
+            $currentUser,
+            $editablePartialFields
+        ): array {
             $ticket = DB::table('ticket')
                 ->where('idticket', $ticketId)
                 ->lockForUpdate()
@@ -1813,6 +2160,9 @@ class TicketsService
                 : [];
 
             foreach (['imeis', 'component_imeis', 'placas', 'numeros', 'operadores', 'planes'] as $field) {
+                if ($vistaId === 2 && $field === 'placas') {
+                    continue;
+                }
                 if (!$request->has($field) && !($field === 'planes' && $request->has('planes_present'))) {
                     continue;
                 }
@@ -1828,12 +2178,15 @@ class TicketsService
                     $field,
                     $tempData,
                     $persistedUnitKeys,
-                    $preserveExisting
+                    $preserveExisting,
+                    $preserveExisting && in_array($field, $editablePartialFields, true)
                 );
             }
 
             if ($request->has('comentario')
-                && $request->input('action') !== 'save_progress'
+                && $request->input('action') !== 'back_to_2'
+                && ($request->input('action') !== 'save_progress'
+                    || trim((string) $request->input('comentario')) !== '')
                 && ($request->input('action') !== 'partial_save'
                     || trim((string) $request->input('comentario')) !== '')) {
                 if ($vistaId === 1) {
@@ -1883,7 +2236,9 @@ class TicketsService
                         foreach ($operatorAssignments as $unitIndex => $operatorId) {
                             $previousOperatorId = $previousOperators[$detailId][$unitIndex] ?? '';
                             $unitKey = (string) $detailId . ':' . (string) $unitIndex;
-                            if (!$preserveExisting
+                            $isReturnedUnit = ($tempData['returned_equipment_units'][$unitKey]['status'] ?? '') === 'returned';
+                            if ((!$preserveExisting || $isReturnedUnit
+                                    || in_array('operadores', $editablePartialFields, true))
                                 && !isset($persistedUnitKeys[$unitKey])
                                 && (string) $previousOperatorId !== (string) $operatorId) {
                                 unset($tempData['numeros'][$detailId][$unitIndex]);
@@ -1899,21 +2254,55 @@ class TicketsService
                 }
             }
 
-            if ($vistaId === 5 && $request->has('credenciales') && $request->input('action') !== 'save_progress') {
+            if ($vistaId === 5
+                && $request->has('credenciales')
+                && $request->input('action') !== 'save_progress') {
+                $isPartialSave = $request->input('action') === 'partial_save';
+                $allowCredentialOverwrite = $isPartialSave
+                    && in_array('credenciales', $editablePartialFields, true);
                 $savedAt = now()->format('Y-m-d H:i:s');
-                $tempData['credenciales'] = [];
+                $existingCredentials = is_array($tempData['credenciales'] ?? null)
+                    ? $tempData['credenciales']
+                    : [];
+                $credentials = $isPartialSave ? $existingCredentials : [];
                 foreach ($request->input('credenciales', []) as $detailId => $credential) {
                     if (!is_array($credential)) {
                         continue;
                     }
 
-                    $tempData['credenciales'][(string) $detailId] = [
-                        'usuario' => trim((string) ($credential['usuario'] ?? '')),
-                        'clave' => (string) ($credential['clave'] ?? ''),
-                        'fechaCreacion' => $savedAt,
-                        'usuarioUsuario' => $currentUser,
-                    ];
+                    $detailId = (string) $detailId;
+                    if (!$isPartialSave) {
+                        $credentials[$detailId] = [
+                            'usuario' => trim((string) ($credential['usuario'] ?? '')),
+                            'clave' => (string) ($credential['clave'] ?? ''),
+                            'fechaCreacion' => $savedAt,
+                            'usuarioUsuario' => $currentUser,
+                        ];
+                        continue;
+                    }
+
+                    $previous = is_array($existingCredentials[$detailId] ?? null)
+                        ? $existingCredentials[$detailId]
+                        : [];
+                    $incomingUser = trim((string) ($credential['usuario'] ?? ''));
+                    $incomingPassword = (string) ($credential['clave'] ?? '');
+                    $previousUser = trim((string) ($previous['usuario'] ?? ''));
+                    $previousPassword = (string) ($previous['clave'] ?? '');
+                    $userChanged = $incomingUser !== ''
+                        && ($previousUser === '' || ($allowCredentialOverwrite && $incomingUser !== $previousUser));
+                    $passwordChanged = $incomingPassword !== ''
+                        && ($previousPassword === '' || ($allowCredentialOverwrite && $incomingPassword !== $previousPassword));
+
+                    if ($userChanged || $passwordChanged) {
+                        $credentials[$detailId] = [
+                            'usuario' => $userChanged ? $incomingUser : $previousUser,
+                            'clave' => $passwordChanged ? $incomingPassword : $previousPassword,
+                            'fechaCreacion' => $savedAt,
+                            'usuarioUsuario' => $currentUser,
+                        ];
+                    }
                 }
+                $tempData['credenciales'] = $credentials;
             }
 
             if ($request->has('personalReceptor') && !in_array($request->input('action'), ['partial_save', 'save_progress'], true)) {
@@ -1925,7 +2314,7 @@ class TicketsService
             }
 
             if ($request->has('row_completion_present')
-                && in_array($request->input('action'), ['save_progress', 'complete', 'confirm', 'next', 'save', 'finish'], true)) {
+                && in_array($request->input('action'), ['save_progress', 'complete', 'confirm', 'next', 'save', 'finish', 'partial_save'], true)) {
                 $tempData['row_completion'] = is_array($tempData['row_completion'] ?? null)
                     ? $tempData['row_completion']
                     : [];
@@ -1941,10 +2330,22 @@ class TicketsService
                     : [];
                 $tempData['row_completion_saved'][$vistaId] = true;
                 $tempData['row_completion_users'][$vistaId] = $currentUser;
+
+                if ($vistaId === 2) {
+                    $tempData['returned_equipment_units'] = is_array($tempData['returned_equipment_units'] ?? null)
+                        ? $tempData['returned_equipment_units']
+                        : [];
+                    foreach ($tempData['row_completion'][$vistaId] as $unitKey) {
+                        if (($tempData['returned_equipment_units'][$unitKey]['status'] ?? '') === 'returned') {
+                            $tempData['returned_equipment_units'][$unitKey]['status'] = 'reingresado';
+                            $tempData['returned_equipment_units'][$unitKey]['reentered_at'] = now()->format('Y-m-d H:i:s');
+                        }
+                    }
+                }
             }
 
-            if ($vistaId === 1 && $request->input('action') !== 'save_progress') {
-                if ($request->input('action') !== 'partial_save') {
+            if ($vistaId === 1) {
+                if (!in_array($request->input('action'), ['partial_save', 'save_progress'], true)) {
                     $tempData['cliente_nuevo'] = $request->boolean('cliente_nuevo');
                     if (!$tempData['cliente_nuevo']) {
                         $tempData['credenciales'] = [];
@@ -1953,13 +2354,17 @@ class TicketsService
                 }
                 if ($request->has('referencia_cliente')) {
                     $reference = $request->input('referencia_cliente', []);
-                    $tempData['referencia_cliente'] = [
-                        'fecha_inicio' => trim((string) ($reference['fecha_inicio'] ?? '')),
-                        'fecha_fin' => trim((string) ($reference['fecha_fin'] ?? '')),
-                        'ubicacion' => trim((string) ($reference['ubicacion'] ?? '')),
-                        'latitud' => trim((string) ($reference['latitud'] ?? '')),
-                        'longitud' => trim((string) ($reference['longitud'] ?? '')),
-                    ];
+                    $existingReference = is_array($tempData['referencia_cliente'] ?? null)
+                        ? $tempData['referencia_cliente']
+                        : [];
+                    $preserveExistingReference = in_array($request->input('action'), ['partial_save', 'save_progress'], true);
+                    $tempData['referencia_cliente'] = [];
+                    foreach (['fecha_inicio', 'fecha_fin', 'ubicacion', 'latitud', 'longitud'] as $referenceKey) {
+                        $value = trim((string) ($reference[$referenceKey] ?? ''));
+                        $tempData['referencia_cliente'][$referenceKey] = $preserveExistingReference && $value === ''
+                            ? (string) ($existingReference[$referenceKey] ?? '')
+                            : $value;
+                    }
                 }
             }
 
@@ -2025,7 +2430,8 @@ class TicketsService
         string $field,
         array $tempData,
         array $persistedUnitKeys,
-        bool $preserveExisting
+        bool $preserveExisting,
+        bool $allowOverwriteExisting
     ): array {
         $lockedComponents = [];
         if ($field === 'component_imeis') {
@@ -2072,7 +2478,20 @@ class TicketsService
                 }
 
                 $previous = $existing[$detailId][$unitIndex] ?? null;
-                if ($preserveExisting && $previous !== null && $previous !== '' && $previous !== []) {
+                $isReturnedUnit = ($tempData['returned_equipment_units'][$unitKey]['status'] ?? '') === 'returned';
+                if ($preserveExisting
+                    && !$allowOverwriteExisting
+                    && !$isReturnedUnit
+                    && $previous !== null
+                    && $previous !== ''
+                    && $previous !== []) {
+                    continue;
+                }
+                if ($allowOverwriteExisting
+                    && is_scalar($value)
+                    && trim((string) $value) === ''
+                    && is_scalar($previous)
+                    && trim((string) $previous) !== '') {
                     continue;
                 }
                 $existing[$detailId][$unitIndex] = $value;
@@ -2184,8 +2603,37 @@ class TicketsService
                         $result = $latestRuleProgress->get($rule->idflujoregla)->resultado ?? null;
                         return !in_array($result, ['completado', 'finalizado'], true);
                     });
+                    $latestHistoryRule = $historialRow
+                        ? $reglas->firstWhere('idflujoregla', (int) $historialRow->flujoregla_idflujoregla)
+                        : null;
+                    $latestHistoryDetail = trim((string) ($historialRow->detalle ?? ''));
+                    $latestHistoryIsProgress = in_array(
+                        (string) ($historialRow->resultado ?? ''),
+                        ['completado', 'finalizado'],
+                        true
+                    ) || ((string) ($historialRow->resultado ?? '') === 'pendiente'
+                        && str_starts_with($latestHistoryDetail, 'Avance parcial:'));
+                    $lastActivityIndex = false;
+                    if ($lastActivityRule
+                        && $latestHistoryRule
+                        && (int) $latestHistoryRule->idflujoregla === (int) $lastActivityRule->idflujoregla
+                        && $latestHistoryIsProgress) {
+                        $lastActivityIndex = $reglas->search(
+                            fn ($rule) => (int) $rule->idflujoregla === (int) $lastActivityRule->idflujoregla
+                        );
+                        $nextPendingRule = $lastActivityIndex === false
+                            ? $nextPendingRule
+                            : $reglas->values()->get($lastActivityIndex + 1);
+                    }
 
-                    $faseTexto = 'Avance: ' . $progressedRules->count() . ' de ' . $reglas->count();
+                    $progressedCount = $progressedRules->count();
+                    if ($lastActivityRule
+                        && $latestHistoryRule
+                        && (int) $latestHistoryRule->idflujoregla === (int) $lastActivityRule->idflujoregla
+                        && $latestHistoryIsProgress) {
+                        $progressedCount = $lastActivityIndex + 1;
+                    }
+                    $faseTexto = 'Avance: ' . $progressedCount . ' de ' . $reglas->count();
                     $etapaRealizada = $lastActivityRule
                         ? (trim((string) ($lastActivityRule->vista_nombre ?? '')) ?: 'Vista ' . $lastActivityRule->vista_idvista)
                         : '-';

@@ -73,6 +73,23 @@ class TicketFlowProgressTest extends TestCase
         $this->assertTrue(TicketFlowProgress::canEditCompletedRule($rules[1], $rules, $progress));
     }
 
+    public function test_partial_view_can_correct_confirmed_data_within_its_edit_window(): void
+    {
+        $rules = new Collection([
+            (object) ['idflujoregla' => 1, 'vista_idvista' => 1],
+            (object) ['idflujoregla' => 2, 'vista_idvista' => 2],
+            (object) ['idflujoregla' => 3, 'vista_idvista' => 3],
+            (object) ['idflujoregla' => 4, 'vista_idvista' => 4],
+        ]);
+        $progress = [1 => 'parcial', 2 => 'completado', 3 => 'atendiendo'];
+
+        $this->assertTrue(TicketFlowProgress::isWithinEditWindow($rules[0], $rules, $progress));
+
+        $progress[3] = 'completado';
+        $this->assertFalse(TicketFlowProgress::isWithinEditWindow($rules[0], $rules, $progress));
+        $this->assertTrue(TicketFlowProgress::isWithinEditWindow($rules[1], $rules, $progress));
+    }
+
     public function test_locking_one_view_does_not_block_another_view_of_the_same_ticket(): void
     {
         config(['locks.enabled' => true, 'cache.default' => 'array']);

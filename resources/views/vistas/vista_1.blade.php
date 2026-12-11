@@ -143,16 +143,22 @@
                             </h3>
                             @php
                                 $referenciaCliente = data_get($tempData ?? [], 'referencia_cliente', []);
+                                $partialModeAvailable = ($partialMode ?? false)
+                                    || (($readerMode ?? false) && ($canAddPartial ?? false));
                                 $fechaInicioPorDefecto = \Carbon\Carbon::tomorrow()->setTime(8, 0)->format('Y-m-d\TH:i');
                                 $fechaFinPorDefecto = \Carbon\Carbon::tomorrow()->setTime(23, 59)->format('Y-m-d\TH:i');
+                                $canEditStoredReference = !$partialModeAvailable || !empty($canEditPartialCurrentData);
+                                $storedLocation = trim((string) data_get($referenciaCliente, 'ubicacion', '')) !== ''
+                                    || trim((string) data_get($referenciaCliente, 'latitud', '')) !== ''
+                                    || trim((string) data_get($referenciaCliente, 'longitud', '')) !== '';
                             @endphp
                             <div data-ticket-reference class="space-y-2">
                                 <div class="grid grid-cols-2 gap-2 mb-2">
                                     <label class="block text-xs font-medium text-slate-600">
                                         Fecha y hora de inicio *
                                         <input form="asignacion-form" type="datetime-local" name="referencia_cliente[fecha_inicio]"
-                                            value="{{ old('referencia_cliente.fecha_inicio', data_get($referenciaCliente, 'fecha_inicio', $fechaInicioPorDefecto)) }}"
-                                            required class="form-control mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-xs text-slate-900">
+                                            value="{{ old('referencia_cliente.fecha_inicio', data_get($referenciaCliente, 'fecha_inicio', $partialModeAvailable ? '' : $fechaInicioPorDefecto)) }}"
+                                            required @disabled(!$canEditStoredReference && trim((string) data_get($referenciaCliente, 'fecha_inicio', '')) !== '') class="form-control mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-xs text-slate-900">
                                         @error('referencia_cliente.fecha_inicio')
                                             <span class="mt-1 block text-xs text-danger">{{ $message }}</span>
                                         @enderror
@@ -160,8 +166,8 @@
                                     <label class="block text-xs font-medium text-slate-600">
                                         Fecha y hora de fin *
                                         <input form="asignacion-form" type="datetime-local" name="referencia_cliente[fecha_fin]"
-                                            value="{{ old('referencia_cliente.fecha_fin', data_get($referenciaCliente, 'fecha_fin', $fechaFinPorDefecto)) }}"
-                                            required class="form-control mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-xs text-slate-900">
+                                            value="{{ old('referencia_cliente.fecha_fin', data_get($referenciaCliente, 'fecha_fin', $partialModeAvailable ? '' : $fechaFinPorDefecto)) }}"
+                                            required @disabled(!$canEditStoredReference && trim((string) data_get($referenciaCliente, 'fecha_fin', '')) !== '') class="form-control mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-xs text-slate-900">
                                         @error('referencia_cliente.fecha_fin')
                                             <span class="mt-1 block text-xs text-danger">{{ $message }}</span>
                                         @enderror
@@ -174,16 +180,20 @@
                                             value="{{ old('referencia_cliente.ubicacion', data_get($referenciaCliente, 'ubicacion', '')) }}"
                                             placeholder="Busca una dirección" autocomplete="off" required
                                             data-reference-location-search
+                                            @disabled(!$canEditStoredReference && $storedLocation)
                                             class="form-control min-w-0 flex-1 rounded-lg border border-slate-300 px-2 py-2 text-xs text-slate-900">
                                         <button type="button" data-reference-location-search-button
+                                            @disabled(!$canEditStoredReference && $storedLocation)
                                             class="shrink-0 rounded-lg bg-danger px-3 py-2 text-xs font-semibold text-white">
                                             Buscar
                                         </button>
                                         <input form="asignacion-form" type="hidden" name="referencia_cliente[latitud]"
                                             value="{{ old('referencia_cliente.latitud', data_get($referenciaCliente, 'latitud', '')) }}"
+                                            @disabled(!$canEditStoredReference && $storedLocation)
                                             data-reference-latitude>
                                         <input form="asignacion-form" type="hidden" name="referencia_cliente[longitud]"
                                             value="{{ old('referencia_cliente.longitud', data_get($referenciaCliente, 'longitud', '')) }}"
+                                            @disabled(!$canEditStoredReference && $storedLocation)
                                             data-reference-longitude>
                                     </span>
                                     <span class="ticket-reference-search-results" data-reference-location-results hidden></span>
@@ -200,7 +210,7 @@
                                         <span class="mt-1 block text-xs text-danger">{{ $message }}</span>
                                     @enderror
                                 </label>
-                                <div class="ticket-reference-map" data-reference-map aria-label="Mapa para seleccionar ubicación"></div>
+                                <div class="ticket-reference-map {{ !$canEditStoredReference && $storedLocation ? 'pointer-events-none opacity-60' : '' }}" data-reference-map aria-label="Mapa para seleccionar ubicación"></div>
                             </div>
                         </div>
                     </div>
@@ -224,7 +234,7 @@
                             <div class="flex flex-wrap items-center gap-1">
                                 <button type="button" id="abrir-modal-contacto"
                                     class="inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-semibold text-white transition" style="background-color: #334155;"
-                                    @disabled(empty($clienteId))>
+                                    @disabled(empty($clienteId) || (($partialMode ?? false) && !empty($ticket->contacto_idcontacto) && empty($canUpdateContactInPartial)))>
                                     <i data-lucide="contact" class="mr-1 h-4 w-4"></i>
                                     <span>Contacto</span>
                                 </button>
@@ -319,6 +329,7 @@
                                                 @php
                                                     $unitKey = (string) $item->iddetalleCotizacion . ':' . $i;
                                                     $isPersistedUnit = isset($persistedUnitLookup[$unitKey]);
+                                                    $isConfirmedRow = in_array($unitKey, $rowCompletionSelected ?? [], true);
                                                     $planesGuardados = old('planes_present')
                                                         ? old("planes.{$item->iddetalleCotizacion}.{$i}", [])
                                                         : ($item->planes_seleccionados[$i] ?? []);
@@ -340,13 +351,17 @@
                                                     data-input-name="planes[{{ $item->iddetalleCotizacion }}][{{ $i }}][]"
                                                     data-row-id="{{ $item->iddetalleCotizacion }}_{{ $i }}"
                                                     data-detail-id="{{ $item->iddetalleCotizacion }}"
+                                                    data-persisted-unit="{{ $isPersistedUnit ? 'true' : 'false' }}"
                                                     data-product-key="{{ $item->almacen_idalmacen }}">
                                                     <td class="px-2 py-4 text-center">
+                                                        @if(($partialMode ?? false) && $isConfirmedRow)
+                                                            <input type="hidden" name="row_completion[{{ $vista->idvista }}][]" value="{{ $unitKey }}">
+                                                        @endif
                                                         <input type="checkbox" data-row-completion-item name="row_completion[{{ $vista->idvista }}][]" value="{{ $unitKey }}"
                                                             class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
                                                             aria-label="Marcar fila {{ $i + 1 }} como completada"
                                                             @checked($isPersistedUnit || in_array($unitKey, $rowCompletionSelected ?? [], true))
-                                                            @disabled($isPersistedUnit)>
+                                                            @disabled($isPersistedUnit || (($partialMode ?? false) && $isConfirmedRow))>
                                                     </td>
                                                     <td data-label="Producto" class="px-4 py-4 text-slate-900 vertical-align-middle">
                                                         <div class="w-full">
@@ -363,7 +378,7 @@
                                                         <div class="w-full">
                                                             <select name="placas[{{ $item->iddetalleCotizacion }}][{{ $i }}]"
                                                                 class="tom-select placa-select w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-primary focus:ring-1 focus:ring-primary"
-                                                                data-placeholder="Selecciona placa" @if($isPersistedUnit || (($partialMode ?? false) && trim((string) $selectedPlaca) !== '')) disabled @endif>
+                                                                data-placeholder="Selecciona placa" @if($isPersistedUnit || (($partialMode ?? false) && trim((string) $selectedPlaca) !== '' && empty($canCorrectVista1Assignments))) disabled @endif>
                                                                 <option value="">Selecciona placa</option>
                                                                 @if($selectedPlaca && !collect($vehiculos ?? [])->pluck('placa')->contains($selectedPlaca))
                                                                     <option value="{{ $selectedPlaca }}" selected>{{ $selectedPlaca }}</option>
@@ -382,7 +397,7 @@
                                                         <div class="w-full">
                                                             <select name="operadores[{{ $item->iddetalleCotizacion }}][{{ $i }}]"
                                                                 class="tom-select operator-select w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-primary focus:ring-1 focus:ring-primary"
-                                                                data-placeholder="Selecciona operador" @if($isPersistedUnit || (($partialMode ?? false) && trim((string) $selectedOperator) !== '')) disabled @endif>
+                                                                data-placeholder="Selecciona operador" @if($isPersistedUnit || (($partialMode ?? false) && trim((string) $selectedOperator) !== '' && empty($canCorrectVista1Assignments))) disabled @endif>
                                                                 <option value="">Selecciona operador</option>
                                                                 @foreach($operadores ?? [] as $operador)
                                                                     <option value="{{ $operador->idoperador }}" @selected((string) $selectedOperator === (string) $operador->idoperador)>
@@ -417,7 +432,7 @@
                                                                 <button type="button"
                                                                     class="btn-add-plan inline-flex items-center justify-center rounded-md border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600 shadow-sm transition hover:bg-slate-200"
                                                                     data-category="{{ $categoria }}"
-                                                                    data-category-label="{{ $categoriaLabel }}" @if($isPersistedUnit || (($partialMode ?? false) && !empty($planesGuardados))) disabled @endif>
+                                                                    data-category-label="{{ $categoriaLabel }}" @if($isPersistedUnit || (($partialMode ?? false) && !empty($planesGuardados) && empty($canCorrectVista1Assignments))) disabled @endif>
                                                                     <i data-lucide="plus" class="w-3.5 h-3.5 mr-1 text-slate-500"></i>
                                                                     Agregar
                                                                 </button>
@@ -439,7 +454,7 @@
 
                         <div class="mt-6">
                             <label for="comentario" class="inline-block mb-2 text-slate-600 font-medium">Comentario / Observaciones</label>
-                            <textarea id="comentario" @unless($partialMode ?? false) required @endunless name="comentario" rows="3"
+                            <textarea id="comentario" @unless($partialMode ?? false) required @endunless @if(($partialMode ?? false) && trim((string) ($tempData['comentario_vista1'] ?? '')) !== '' && empty($canEditPartialCurrentData)) disabled @endif name="comentario" rows="3"
                                 class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
                                 placeholder="Añade un comentario sobre esta gestión...">{{ old('comentario', $tempData['comentario_vista1'] ?? '') }}</textarea>
                         </div>
@@ -2124,8 +2139,8 @@
                 const renderSuggestions = (query) => {
                     const normalizedQuery = query.trim().toLowerCase();
                     const filtered = normalizedQuery === ''
-                        ? items.slice(0, 8)
-                        : items.filter(item => item.toLowerCase().includes(normalizedQuery)).slice(0, 8);
+                        ? items
+                        : items.filter(item => item.toLowerCase().includes(normalizedQuery));
 
                     focusedIndex = -1;
 

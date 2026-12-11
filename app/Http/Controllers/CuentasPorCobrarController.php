@@ -2918,7 +2918,108 @@ class CuentasPorCobrarController extends Controller
             ? $publicDisk->url($withholdingEvidence)
             : null;
 
+        if (!$cxc->fechaPago) {
+            $quotationPayment = $this->findMatchingQuotationPayment($cxc, $requestedCxcIds);
+            if ($quotationPayment) {
+                $payment = $quotationPayment->payment;
+                $cxc->fechaPago = $payment->paid_at;
+                $cxc->formaPago_idformaPago = $payment->payment_method_id;
+                $cxc->entidadBancaria_identidadBancaria = $payment->bank_entity_id;
+                $cxc->detalle_descripcion = $payment->description;
+                $cxc->comprobante_url = $payment->receipt_url;
+
+                $quotationWithholdings = $quotationPayment->withholdings;
+                if ($quotationWithholdings->isNotEmpty()) {
+                    $latestWithholding = $quotationWithholdings->sortByDesc('paid_at')->first();
+                    $withholdingAmount = $quotationWithholdings->sum(
+                        static fn ($item): float => (float) ($item->amount ?? 0)
+                    );
+                    $withholdingCurrency = $this->currencySymbol(
+                        $latestWithholding->currency_symbol ?? $payment->currency_symbol ?? $cxc->moneda_simbolo ?? null
+                    );
+                    $withholdingReceipt = $quotationWithholdings
+                        ->first(static fn ($item): bool => !empty($item->receipt_url));
+
+                    $cxc->withholding_applies = true;
+                    $cxc->withholding_type = mb_strtolower((string) $latestWithholding->movement_label, 'UTF-8');
+                    $cxc->withholding_fecha = $latestWithholding->paid_at
+                        ? Carbon::parse($latestWithholding->paid_at)->format('d/m/Y')
+                        : '';
+                    $cxc->withholding_monto = $withholdingAmount;
+                    $cxc->withholding_monto_display = $this->formatCurrencyValue($withholdingAmount, $withholdingCurrency);
+                    $cxc->withholding_comment = $latestWithholding->description;
+                    $cxc->withholding_comprobante_url = $withholdingReceipt->receipt_url ?? null;
+                }
+            }
+        }
+
         return response()->json(['success' => true, 'data' => $cxc]);
+    }
+
+    private function findMatchingQuotationPayment(object $serviceCxc, array $requestedCxcIds): ?object
+    {
+        $documentReference = trim((string) ($serviceCxc->docReferencia ?? ''));
+        if (
+            $documentReference === ''
+            || str_starts_with((string) ($serviceCxc->cxc_descripcion ?? ''), 'COTIZACION:')
+            || empty($requestedCxcIds)
+        ) {
+            return null;
+        }
+
+        $serviceAccounts = DB::table('cuentasporcobrar')
+            ->whereIn('idcuentasPorCobrar', $requestedCxcIds)
+            ->where('cliente_idcliente', $serviceCxc->cliente_idcliente)
+            ->where('docReferencia', $documentReference)
+            ->where('moneda_idmoneda', $serviceCxc->moneda_idmoneda)
+            ->get(['montoOriginal']);
+        $serviceAmount = (float) $serviceAccounts->sum(
+            static fn ($account): float => (float) ($account->montoOriginal ?? 0)
+        );
+        if ($serviceAccounts->isEmpty() || $serviceAmount <= 0) {
+            return null;
+        }
+
+        $quoteIds = DB::table('cuentasporcobrar')
+            ->where('cliente_idcliente', $serviceCxc->cliente_idcliente)
+            ->where('docReferencia', $documentReference)
+            ->where('moneda_idmoneda', $serviceCxc->moneda_idmoneda)
+            ->where('descripcion', 'like', 'COTIZACION:%')
+            ->pluck('descripcion')
+            ->map(static function (string $description): string {
+                return trim(substr($description, strlen('COTIZACION:')));
+            })
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+        if ($quoteIds === []) {
+            return null;
+        }
+
+        $paymentsByQuote = app(\App\Services\TicketsService::class)
+            ->quotationPaymentDetails($quoteIds)
+            ->filter(static fn ($payment): bool => $payment->reference_document === $documentReference)
+            ->groupBy('quote_number');
+
+        foreach ($paymentsByQuote as $payments) {
+            $mainPayment = $payments->first(
+                static fn ($payment): bool => $payment->movement_label === 'Pago principal'
+                    && abs((float) ($payment->amount ?? 0) - $serviceAmount) < 0.01
+            );
+            if (!$mainPayment) {
+                continue;
+            }
+
+            return (object) [
+                'payment' => $mainPayment,
+                'withholdings' => $payments->filter(
+                    static fn ($payment): bool => $payment->movement_label !== 'Pago principal'
+                )->values(),
+            ];
+        }
+
+        return null;
     }
 
     public function updatePaymentDetails(Request $request, string $id): JsonResponse

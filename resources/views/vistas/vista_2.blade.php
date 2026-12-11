@@ -117,7 +117,7 @@
                                 ->map(fn($components) => $components->count())
                                 ->max() ?? 0;
                             $hasComponentColumns = $productSlots + $sensorSlots + $accessorySlots > 0;
-                            $tableMinWidth = 1274 + (550 * ($productSlots + $sensorSlots + $accessorySlots));
+                            $tableMinWidth = 1470 + (550 * ($productSlots + $sensorSlots + $accessorySlots));
                         @endphp
                             <div class="w-full min-w-0 max-w-full overflow-hidden rounded-3xl border border-slate-200 bg-slate-50 shadow-sm">
                             <div class="assignment-table-scroll w-full min-w-0 max-w-full overflow-x-auto overscroll-x-contain">
@@ -133,7 +133,7 @@
                                             <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '150px' : '12%' }};">Vehículo</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '200px' : '16%' }};">Operador</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '200px' : '16%' }};">Número telefónico</th>
-                                            <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '200px' : '16%' }};">IMEI</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: 240px; min-width: 240px;">IMEI</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: {{ $hasComponentColumns ? '160px' : '15%' }};">Plataforma</th>
                                         @for($productSlot = 1; $productSlot <= $productSlots; $productSlot++)
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 270px;">PRODUCTO {{ $productSlot }}</th>
@@ -161,6 +161,8 @@
                                                 @php
                                                     $unitKey = (string) $item->iddetalleCotizacion . ':' . $i;
                                                     $isPersistedUnit = isset($persistedUnitLookup[$unitKey]);
+                                                    $returnInfo = $returnedEquipmentUnits[$unitKey] ?? [];
+                                                    $isReturnedUnit = ($returnInfo['status'] ?? '') === 'returned';
                                                     $equipmentKey = (string) $item->iddetalleCotizacion . '_' . $i;
                                                     $productsForRow = collect($productAssignments)
                                                         ->filter(fn($component) => $component['equipmentDetailId'] . '_' . $component['equipmentIndex'] === $equipmentKey)
@@ -180,13 +182,23 @@
                                                     $operator = collect($operadores ?? [])->firstWhere('idoperador', $operatorId);
                                                     $operatorName = trim((string) ($operator->nombre ?? ''));
                                                     $isMultiOperator = mb_strtoupper($operatorName, 'UTF-8') === 'MULTIOPERADOR';
-                                                        $availableNumeros = collect($operatorOptions[$operatorId] ?? [])
-                                                            ->map(fn ($number) => (object) ['numeroTelefonico' => $number])
-                                                            ->all();
                                                     $currentNumero = old(
                                                         "numeros.{$item->iddetalleCotizacion}.{$i}",
                                                         $tempData['numeros'][$item->iddetalleCotizacion][$i] ?? ''
                                                     );
+                                                    $availableNumeroValues = collect($operatorOptions[$operatorId] ?? [])
+                                                        ->map(fn ($number) => (string) $number)
+                                                        ->values()
+                                                        ->all();
+                                                    $currentNumeroValue = trim((string) $currentNumero);
+                                                    if ($currentNumeroValue !== '' && !in_array($currentNumeroValue, $availableNumeroValues, true)) {
+                                                        $availableNumeroValues[] = $currentNumeroValue;
+                                                    }
+                                                    $operatorOptionsForRow = $operatorOptions;
+                                                    $operatorOptionsForRow[$operatorId] = $availableNumeroValues;
+                                                    $availableNumeros = collect($availableNumeroValues)
+                                                        ->map(fn ($number) => (object) ['numeroTelefonico' => $number])
+                                                        ->all();
                                                     $validNumeroValues = collect($availableNumeros)
                                                         ->pluck('numeroTelefonico')
                                                         ->map(fn ($number) => (string) $number)
@@ -211,15 +223,29 @@
                                                         ->unique()
                                                         ->values();
                                                 @endphp
-                                                <tr class="border-t border-slate-300 {{ $isPersistedUnit ? 'bg-slate-100 opacity-75' : 'bg-white' }}">
+                                                @continue(isset($activeEquipmentUnitKeys) && !in_array($unitKey, $activeEquipmentUnitKeys, true) && empty($showCompletedViewHistory))
+                                                <tr data-returned-row="{{ $isReturnedUnit ? 'true' : 'false' }}"
+                                                    data-persisted-unit="{{ $isPersistedUnit ? 'true' : 'false' }}"
+                                                    class="border-t border-slate-300 {{ $isPersistedUnit ? 'bg-slate-100 opacity-75' : 'bg-white' }}">
                                                     <td class="px-2 py-4 text-center">
+                                                        @if(($partialMode ?? false) && in_array($unitKey, $rowCompletionSelected ?? [], true))
+                                                            <input type="hidden" name="row_completion[{{ $vista->idvista }}][]" value="{{ $unitKey }}">
+                                                        @endif
                                                         <input type="checkbox" data-row-completion-item name="row_completion[{{ $vista->idvista }}][]" value="{{ $unitKey }}"
                                                             class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
                                                             aria-label="Marcar fila {{ $i + 1 }} como completada"
                                                             @checked($isPersistedUnit || in_array($unitKey, $rowCompletionSelected ?? [], true))
-                                                            @disabled($isPersistedUnit)>
+                                                            @disabled($isPersistedUnit || (($partialMode ?? false) && in_array($unitKey, $rowCompletionSelected ?? [], true)))>
                                                     </td>
-                                                    <td class="break-words px-4 py-4 text-slate-900">{{ $item->producto }}</td>
+                                                    <td class="break-words px-4 py-4 text-slate-900">
+                                                        <div>{{ $item->producto }}</div>
+                                                        @if($isReturnedUnit)
+                                                            <span class="mt-1 inline-flex rounded-full bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-800">Devuelto desde Vista 4</span>
+                                                            @if(trim((string) ($returnInfo['comment'] ?? '')) !== '')
+                                                                <p class="mt-1 whitespace-pre-line text-xs text-amber-900">Motivo: {{ $returnInfo['comment'] }}</p>
+                                                            @endif
+                                                        @endif
+                                                    </td>
                                                     <td class="px-4 py-3 text-slate-900">
                                                         @php
                                                             $placaAsignada = old(
@@ -233,8 +259,8 @@
                                                         <select name="operadores[{{ $item->iddetalleCotizacion }}][{{ $i }}]"
                                                             class="operator-select tom-select tom-select--compact form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
                                                             data-placeholder="Selecciona operador"
-                                                            data-phone-options='@json($operatorOptions)'
-                                                            data-operator-label="operator-label-{{ $item->iddetalleCotizacion }}-{{ $i }}" @if($isPersistedUnit || (($partialMode ?? false) && $operatorId !== '')) disabled @endif>
+                                                            data-phone-options='@json($operatorOptionsForRow)'
+                                                            data-operator-label="operator-label-{{ $item->iddetalleCotizacion }}-{{ $i }}" @if($isPersistedUnit || (($partialMode ?? false) && !$isReturnedUnit && $operatorId !== '' && empty($canCorrectVista2Assignments))) disabled @endif>
                                                             <option value="">Selecciona operador</option>
                                                             @foreach($operadores ?? [] as $operador)
                                                                 <option value="{{ $operador->idoperador }}" @selected($operatorId === (string) $operador->idoperador)>
@@ -253,7 +279,7 @@
                                                             data-valid-numeros='@json($validNumeroValues)'
                                                             class="numero-input numero-select tom-select tom-select--compact form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
                                                             data-placeholder="Selecciona número"
-                                                            {{ $isMultiOperator || $operatorName === '' || $isPersistedUnit || (($partialMode ?? false) && trim((string) $currentNumero) !== '') ? 'disabled' : '' }}>
+                                                            {{ $isMultiOperator || $operatorName === '' || $isPersistedUnit || (($partialMode ?? false) && !$isReturnedUnit && trim((string) $currentNumero) !== '' && empty($canCorrectVista2Assignments)) ? 'disabled' : '' }}>
                                                             <option value="">Selecciona número telefónico</option>
                                                             @foreach($availableNumeros as $num)
                                                                 <option value="{{ $num->numeroTelefonico }}" @selected((string) $currentNumero === (string) $num->numeroTelefonico)>
@@ -271,12 +297,16 @@
                                                         @php
                                                             $currentImei = old("imeis.{$item->iddetalleCotizacion}.{$i}", $tempData['imeis'][$item->iddetalleCotizacion][$i] ?? '');
                                                             $isInvalid = in_array($currentImei, session('invalidImeis', [])) && trim($currentImei) !== '';
+                                                            $rowAvailableImeis = $availableImeis;
+                                                            if (trim((string) $currentImei) !== '' && !in_array($currentImei, $rowAvailableImeis, true)) {
+                                                                $rowAvailableImeis[] = $currentImei;
+                                                            }
                                                         @endphp
                                                         <select name="imeis[{{ $item->iddetalleCotizacion }}][{{ $i }}]"
-                                                            data-valid-imeis='@json($availableImeis)'
-                                                            class="imei-input tom-select tom-select--compact form-control w-full rounded-lg border {{ $isInvalid ? 'border-danger  text-danger' : 'border-slate-300' }} px-3 py-2 text-sm text-slate-900 transition duration-200 ease-in-out focus:border-primary focus:ring-1 focus:ring-primary" @if($isPersistedUnit || (($partialMode ?? false) && trim((string) $currentImei) !== '')) disabled @endif>
+                                                            data-valid-imeis='@json($rowAvailableImeis)'
+                                                            class="imei-input tom-select tom-select--compact form-control w-full rounded-lg border {{ $isInvalid ? 'border-danger  text-danger' : 'border-slate-300' }} px-3 py-2 text-sm text-slate-900 transition duration-200 ease-in-out focus:border-primary focus:ring-1 focus:ring-primary" @if($isPersistedUnit || (($partialMode ?? false) && !$isReturnedUnit && trim((string) $currentImei) !== '' && empty($canCorrectVista2Assignments))) disabled @endif>
                                                             <option value="">{{ 'Selecciona IMEI ' . ($i + 1) }}</option>
-                                                            @foreach($availableImeis as $avImei)
+                                                            @foreach($rowAvailableImeis as $avImei)
                                                                 <option value="{{ $avImei }}" {{ $currentImei == $avImei ? 'selected' : '' }}>{{ $avImei }}</option>
                                                             @endforeach
                                                         </select>
@@ -306,15 +336,19 @@
                                                                     $product['selectedImei'] ?? ''
                                                                 );
                                                                 $componentInvalid = in_array($componentImei, session('invalidImeis', [])) && trim((string) $componentImei) !== '';
+                                                                $productImeis = is_array($product['availableImeis'] ?? null) ? $product['availableImeis'] : [];
+                                                                if (trim((string) $componentImei) !== '' && !in_array($componentImei, $productImeis, true)) {
+                                                                    $productImeis[] = $componentImei;
+                                                                }
                                                             @endphp
                                                             <td class="break-words px-4 py-4 text-slate-900">{{ $product['producto'] }}</td>
                                                             <td class="px-4 py-3">
                                                                 <select name="component_imeis[{{ $product['detailId'] }}][{{ $product['unitIndex'] }}]"
-                                                                    data-valid-imeis='@json($product['availableImeis'])'
+                                                                    data-valid-imeis='@json($productImeis)'
                                                                     class="imei-input component-imei-input tom-select tom-select--compact form-control w-full rounded-lg border {{ $componentInvalid ? 'border-danger text-danger' : 'border-slate-300' }} px-3 py-2 text-sm text-slate-900 transition duration-200 ease-in-out focus:border-primary focus:ring-1 focus:ring-primary"
-                                                                    style="min-width: 240px; width: 100%;" @if($isPersistedUnit || (($partialMode ?? false) && trim((string) $componentImei) !== '')) disabled @endif>
+                                                                    style="min-width: 240px; width: 100%;" @if($isPersistedUnit || (($partialMode ?? false) && !$isReturnedUnit && trim((string) $componentImei) !== '' && empty($canCorrectVista2Assignments))) disabled @endif>
                                                                     <option value="">Selecciona IMEI</option>
-                                                                    @foreach($product['availableImeis'] as $availableImei)
+                                                                    @foreach($productImeis as $availableImei)
                                                                         <option value="{{ $availableImei }}" {{ $componentImei === $availableImei ? 'selected' : '' }}>{{ $availableImei }}</option>
                                                                     @endforeach
                                                                 </select>
@@ -334,15 +368,19 @@
                                                                     $sensor['selectedImei'] ?? ''
                                                                 );
                                                                 $componentInvalid = in_array($componentImei, session('invalidImeis', [])) && trim((string) $componentImei) !== '';
+                                                                $sensorImeis = is_array($sensor['availableImeis'] ?? null) ? $sensor['availableImeis'] : [];
+                                                                if (trim((string) $componentImei) !== '' && !in_array($componentImei, $sensorImeis, true)) {
+                                                                    $sensorImeis[] = $componentImei;
+                                                                }
                                                             @endphp
                                                             <td class="break-words px-4 py-4 text-slate-900">{{ $sensor['producto'] }}</td>
                                                             <td class="px-4 py-3">
                                                                 <select name="component_imeis[{{ $sensor['detailId'] }}][{{ $sensor['unitIndex'] }}]"
-                                                                    data-valid-imeis='@json($sensor['availableImeis'])'
+                                                                    data-valid-imeis='@json($sensorImeis)'
                                                                     class="imei-input component-imei-input tom-select tom-select--compact form-control w-full rounded-lg border {{ $componentInvalid ? 'border-danger text-danger' : 'border-slate-300' }} px-3 py-2 text-sm text-slate-900 transition duration-200 ease-in-out focus:border-primary focus:ring-1 focus:ring-primary"
-                                                                    style="min-width: 240px; width: 100%;" @if($isPersistedUnit || (($partialMode ?? false) && trim((string) $componentImei) !== '')) disabled @endif>
+                                                                    style="min-width: 240px; width: 100%;" @if($isPersistedUnit || (($partialMode ?? false) && !$isReturnedUnit && trim((string) $componentImei) !== '' && empty($canCorrectVista2Assignments))) disabled @endif>
                                                                     <option value="">Selecciona IMEI</option>
-                                                                    @foreach($sensor['availableImeis'] as $availableImei)
+                                                                    @foreach($sensorImeis as $availableImei)
                                                                         <option value="{{ $availableImei }}" {{ $componentImei === $availableImei ? 'selected' : '' }}>{{ $availableImei }}</option>
                                                                     @endforeach
                                                                 </select>
@@ -362,15 +400,19 @@
                                                                     $accessory['selectedImei'] ?? ''
                                                                 );
                                                                 $componentInvalid = in_array($componentImei, session('invalidImeis', [])) && trim((string) $componentImei) !== '';
+                                                                $accessoryImeis = is_array($accessory['availableImeis'] ?? null) ? $accessory['availableImeis'] : [];
+                                                                if (trim((string) $componentImei) !== '' && !in_array($componentImei, $accessoryImeis, true)) {
+                                                                    $accessoryImeis[] = $componentImei;
+                                                                }
                                                             @endphp
                                                             <td class="break-words px-4 py-4 text-slate-900">{{ $accessory['producto'] }}</td>
                                                             <td class="px-4 py-3">
                                                                 <select name="component_imeis[{{ $accessory['detailId'] }}][{{ $accessory['unitIndex'] }}]"
-                                                                    data-valid-imeis='@json($accessory['availableImeis'])'
+                                                                    data-valid-imeis='@json($accessoryImeis)'
                                                                     class="imei-input component-imei-input tom-select tom-select--compact form-control w-full rounded-lg border {{ $componentInvalid ? 'border-danger text-danger' : 'border-slate-300' }} px-3 py-2 text-sm text-slate-900 transition duration-200 ease-in-out focus:border-primary focus:ring-1 focus:ring-primary"
-                                                                    style="min-width: 240px; width: 100%;" @if($isPersistedUnit || (($partialMode ?? false) && trim((string) $componentImei) !== '')) disabled @endif>
+                                                                    style="min-width: 240px; width: 100%;" @if($isPersistedUnit || (($partialMode ?? false) && !$isReturnedUnit && trim((string) $componentImei) !== '' && empty($canCorrectVista2Assignments))) disabled @endif>
                                                                     <option value="">Selecciona IMEI</option>
-                                                                    @foreach($accessory['availableImeis'] as $availableImei)
+                                                                    @foreach($accessoryImeis as $availableImei)
                                                                         <option value="{{ $availableImei }}" {{ $componentImei === $availableImei ? 'selected' : '' }}>{{ $availableImei }}</option>
                                                                     @endforeach
                                                                 </select>
@@ -398,7 +440,7 @@
 
                         <div class="mt-6">
                             <label for="comentario" class="inline-block mb-2 text-slate-600 font-medium">Comentario / Observaciones</label>
-                            <textarea id="comentario" name="comentario" rows="3"
+                            <textarea id="comentario" name="comentario" rows="3" @if(($partialMode ?? false) && trim((string) data_get($tempData, 'comentarios.1', data_get($tempData, 'comentario', ''))) !== '' && empty($canEditPartialCurrentData)) disabled @endif
                                 class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
                                 placeholder="Añade un comentario sobre este pedido...">{{ old('comentario', $tempData['comentario'] ?? '') }}</textarea>
                         </div>
@@ -837,6 +879,11 @@
         .tom-select.tom-select--compact.ts-wrapper {
             min-height: 2.2rem !important;
             height: 2.2rem !important;
+        }
+
+        .assignment-table-scroll .imei-input.tom-select--compact.ts-wrapper {
+            width: 100% !important;
+            min-width: 200px !important;
         }
 
         .tom-select.tom-select--compact.ts-wrapper .ts-control {

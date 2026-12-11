@@ -45,7 +45,8 @@
                     if (rows.length === 0) return true;
 
                     rows.forEach((checkbox) => checkbox.setCustomValidity(''));
-                    if (rows.some((checkbox) => checkbox.checked)) return true;
+                    if (rows.some((checkbox) => checkbox.checked)
+                        || form.dataset.allowEmptyRowSelection === 'true') return true;
 
                     rows[0].setCustomValidity('Selecciona al menos una fila antes de continuar.');
                     rows[0].reportValidity();

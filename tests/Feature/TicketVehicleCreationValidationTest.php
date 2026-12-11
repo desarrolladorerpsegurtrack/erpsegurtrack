@@ -251,6 +251,38 @@ class TicketVehicleCreationValidationTest extends TestCase
         $this->assertStringNotContainsString('misma placa', implode(' ', $result['messages']));
     }
 
+    public function test_saved_imei_and_phone_remain_valid_for_their_unit_when_no_longer_available_in_stock(): void
+    {
+        $controller = app(TicketsController::class);
+        $method = new \ReflectionMethod(TicketsController::class, 'validateVista3Assignments');
+        $extraData = [
+            'equipamiento' => [
+                (object) [
+                    'iddetalleCotizacion' => 100,
+                    'cantidad' => 1,
+                    'availableImeis' => ['IMEI-NEW'],
+                    'numeros_disponibles_por_operador' => ['1' => ['555-NEW']],
+                ],
+            ],
+            'numerosTelefonicos' => [(object) ['numeroTelefonico' => '555-NEW']],
+            'tempData' => [
+                'imeis' => ['100' => [0 => 'IMEI-OLD']],
+                'numeros' => ['100' => [0 => '555-OLD']],
+                'operadores' => ['100' => [0 => '1']],
+            ],
+        ];
+
+        $result = $method->invoke($controller, $extraData, [
+            100 => ['IMEI-OLD'],
+        ], [], [
+            100 => ['555-OLD'],
+        ], false, false, [], [
+            100 => ['1'],
+        ]);
+
+        $this->assertSame([], $result['messages']);
+    }
+
     public function test_phone_number_must_match_the_selected_operator_sim(): void
     {
         $controller = app(TicketsController::class);
@@ -376,6 +408,21 @@ class TicketVehicleCreationValidationTest extends TestCase
         $this->assertStringContainsString('mismo IMEI', $messages);
         $this->assertStringContainsString('IMEI válido a cada producto, sensor y accesorio', $messages);
         $this->assertContains('Accesorio: Botón de pánico', $result['missingComponentImeis']);
+
+        $extraData['tempData'] = [
+            'component_imeis' => ['201' => [1 => 'SENSOR-IMEI-ANTERIOR']],
+        ];
+        $storedComponentResult = $method->invoke(
+            $controller,
+            $extraData,
+            [],
+            [],
+            [],
+            false,
+            false,
+            [201 => [1 => 'SENSOR-IMEI-ANTERIOR']]
+        );
+        $this->assertSame([], $storedComponentResult['messages']);
     }
 
     public function test_imei_duplicate_check_covers_all_submitted_values(): void

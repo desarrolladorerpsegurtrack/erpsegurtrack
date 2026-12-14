@@ -31,6 +31,69 @@ class TicketsServiceTest extends TestCase
         $this->assertStringContainsString('No se pudo finalizar el ticket.', $html);
     }
 
+    public function test_vista_seven_only_displays_persisted_equipment_units(): void
+    {
+        $equipment = (object) [
+            'iddetalleCotizacion' => 10,
+            'cantidad' => 5,
+            'producto' => 'Equipo',
+            'imeis_seleccionados' => [
+                0 => 'IMEI-1',
+                1 => 'IMEI-2',
+                2 => 'IMEI-3',
+                3 => 'IMEI-4',
+                4 => 'IMEI-5',
+            ],
+            'placas_seleccionadas' => [
+                0 => 'ABC-101',
+                1 => 'ABC-102',
+                2 => 'ABC-103',
+                3 => 'ABC-104',
+                4 => 'ABC-105',
+            ],
+            'numeros_seleccionados' => [
+                0 => '999111101',
+                1 => '999111102',
+                2 => '999111103',
+                3 => '999111104',
+                4 => '999111105',
+            ],
+            'planes_seleccionados' => [],
+        ];
+
+        $html = view('vistas.vista_7', [
+            'title' => 'Resumen Final del Ticket',
+            'ticket' => (object) ['idticket' => 1],
+            'vista' => (object) ['idvista' => 7],
+            'currentStep' => 7,
+            'totalSteps' => 7,
+            'cotizaciones' => [(object) [
+                'nroCotizacion' => 'COT-1',
+                'cliente_idcliente' => 'CLIENTE-1',
+            ]],
+            'cotizacionesComentarios' => collect([]),
+            'equipamiento' => [$equipment],
+            'servicios' => [],
+            'componentAssignments' => [
+                'products' => [],
+                'sensors' => [],
+                'accessories' => [],
+            ],
+            'activeEquipmentUnitKeys' => ['10:0', '10:1'],
+            'readerMode' => false,
+            'canAdvance' => false,
+            'advanceUrl' => '/advance',
+            'cancelUrl' => '/cancel',
+            'errors' => new \Illuminate\Support\MessageBag(),
+        ])->render();
+
+        $this->assertStringContainsString('ABC-101', $html);
+        $this->assertStringContainsString('ABC-102', $html);
+        $this->assertStringNotContainsString('ABC-103', $html);
+        $this->assertStringNotContainsString('ABC-104', $html);
+        $this->assertStringNotContainsString('ABC-105', $html);
+    }
+
     public function test_view_can_advance_only_when_it_has_data_to_process_or_confirm(): void
     {
         $service = new TicketsService();
@@ -427,6 +490,15 @@ class TicketsServiceTest extends TestCase
             'lockResource' => 'ticket.vista',
             'lockId' => '1:2',
         ])->render();
+        $vistaFourEditAction = view('vistas._reader_mode_action', [
+            'readerMode' => true,
+            'canEditCompletedView' => true,
+            'editUrl' => '/edit',
+            'ticket' => (object) ['idticket' => 1],
+            'vista' => (object) ['idvista' => 4],
+            'lockResource' => 'ticket.vista',
+            'lockId' => '1:4',
+        ])->render();
         $partialAction = view('vistas._reader_mode_action', [
             'readerMode' => true,
             'canAddPartial' => true,
@@ -468,6 +540,11 @@ class TicketsServiceTest extends TestCase
         $this->assertStringNotContainsString('form-action-input', $actions);
         $this->assertStringContainsString('Editar', $editAction);
         $this->assertStringContainsString('data-ticket-reader-mode="edit"', $editAction);
+        $this->assertStringContainsString("action === 'edit_save' && getRowCompletionCheckboxes().length > 0", $editAction);
+        $this->assertStringContainsString(".filter((checkbox) => checkbox.form === form);", $editAction);
+        $this->assertStringContainsString("ensureHiddenInput('row_completion_present', '1');", $editAction);
+        $this->assertStringNotContainsString("returnButton.dataset.ticketReturn = 'true';", $vistaFourEditAction);
+        $this->assertStringNotContainsString("returnButton.textContent = 'Devolver';", $vistaFourEditAction);
         $this->assertStringContainsString("? 'Confirmar'", $editAction);
         $this->assertStringNotContainsString('Guardar cambios', $editAction);
         $this->assertStringContainsString('Volver', $editAction);
@@ -537,9 +614,12 @@ class TicketsServiceTest extends TestCase
         $this->assertStringContainsString('Observación de devolución', $html);
         $this->assertStringNotContainsString('name="comentario_devolucion"', $html);
         $this->assertStringContainsString('textarea id="comentario" name="comentario"', $html);
+        $this->assertMatchesRegularExpression(
+            '/<textarea id="comentario" name="comentario" rows="3"\s+required/',
+            $html
+        );
         $this->assertStringContainsString('Completa el IMEI pendiente.', $html);
         $this->assertStringContainsString("if (select.matches(':disabled')) instance.disable();", $html);
-        $this->assertStringNotContainsString('id="comentario" required', $html);
     }
 
     public function test_view_two_identifies_returned_row_and_allows_correcting_its_assignments(): void
@@ -629,6 +709,10 @@ class TicketsServiceTest extends TestCase
             'errors' => new \Illuminate\Support\MessageBag(),
         ];
         $html = view('vistas.vista_2', $viewData)->render();
+        $this->assertMatchesRegularExpression(
+            '/<textarea id="comentario" name="comentario" rows="3"\s+required(?![^>]*disabled)/',
+            $html
+        );
         $livePartialHtml = view('vistas.vista_2', array_merge($viewData, [
             'readerMode' => true,
             'canAddPartial' => true,
@@ -758,12 +842,13 @@ class TicketsServiceTest extends TestCase
 
     public function test_vista_three_does_not_offer_return_when_some_equipment_data_is_missing(): void
     {
-        $html = view('vistas.vista_3', [
+        $viewData = [
             'title' => 'Confirmación de equipamiento',
             'ticket' => (object) ['idticket' => 1],
             'vista' => (object) ['idvista' => 3],
             'currentStep' => 3,
             'totalSteps' => 7,
+            'partialMode' => true,
             'previousViewComments' => [
                 [
                     'name' => 'Asignación de placas y servicios',
@@ -790,12 +875,16 @@ class TicketsServiceTest extends TestCase
             'activeEquipmentUnitKeys' => [],
             'persistedUnits' => ['10:0'],
             'componentAssignments' => ['products' => [], 'sensors' => [], 'accessories' => []],
-            'tempData' => [],
+            'tempData' => [
+                'comentario_vista3' => 'Observación de Vista 3',
+                'comentario_devolucion' => 'devolucion esta fallando el numero',
+            ],
             'advanceUrl' => '/advance',
             'cancelUrl' => '/cancel',
             'lockResource' => 'ticket.vista',
             'lockId' => '1',
-        ])->render();
+        ];
+        $html = view('vistas.vista_3', $viewData)->render();
 
         $this->assertStringNotContainsString('back_to_2', $html);
         $this->assertStringNotContainsString('>Devolver</button>', $html);
@@ -807,6 +896,19 @@ class TicketsServiceTest extends TestCase
         $this->assertStringContainsString('data-persisted-unit="true"', $html);
         $this->assertStringContainsString('#f0f9ff', $html);
         $this->assertStringContainsString('#fffbeb', $html);
+        $this->assertMatchesRegularExpression(
+            '/<textarea id="comentario" name="comentario" rows="3"\s+required/',
+            $html
+        );
+        $this->assertStringContainsString('Observación de Vista 3</textarea>', $html);
+        $this->assertStringNotContainsString('devolucion esta fallando el numero', $html);
+
+        $viewData['tempData']['comentario_vista3'] = '';
+        $partialHtml = view('vistas.vista_3', $viewData)->render();
+        $this->assertMatchesRegularExpression(
+            '/<textarea id="comentario" name="comentario" rows="3"\s+required(?![^>]*disabled)/',
+            $partialHtml
+        );
     }
 
     public function test_view_four_displays_the_vista_three_observation(): void
@@ -851,10 +953,16 @@ class TicketsServiceTest extends TestCase
 
         $this->assertStringContainsString('Comentario de Confirmación de equipamiento', $html);
         $this->assertStringContainsString('Validar los datos observados.', $html);
+        $this->assertMatchesRegularExpression(
+            '/<textarea\s+id="comentario"\s+name="comentario"\s+rows="3"[^>]*required/',
+            $html
+        );
         $this->assertStringContainsString('Equipo recibido conforme.', $html);
         $this->assertStringContainsString('data-persisted-unit="true"', $html);
         $this->assertStringContainsString('¿Deseas confirmar las filas marcadas? Las filas no marcadas se devolverán a Despacho.', $html);
         $this->assertStringContainsString('¿Estás seguro que deseas devolver los equipos seleccionados a Despacho?', $html);
+        $this->assertStringContainsString("checkbox.form === form", $html);
+        $this->assertStringContainsString("['edit_save', 'partial_save'].includes(currentAction)", $html);
         $this->assertStringContainsString("'No'", $html);
         $this->assertStringContainsString('data-ticket-return', $html);
         $this->assertStringNotContainsString('>Devolver</button>', $html);
@@ -925,7 +1033,112 @@ class TicketsServiceTest extends TestCase
         $this->assertStringContainsString('Historial de servicios registrados en esta gestión.', $html);
         $this->assertStringContainsString('Servicio histórico', $html);
         $this->assertStringContainsString('ABC-123', $html);
+        $this->assertStringNotContainsString('name="assignment_status[', $html);
         $this->assertStringNotContainsString('La programación está pendiente', $html);
+    }
+
+    public function test_vista_six_shows_active_assignments_in_process_and_finalized(): void
+    {
+        session()->flash('error', 'No se pudo guardar el estado del servicio.');
+
+        $html = view('vistas.vista_6', [
+            'title' => 'Confirmación de realización y pruebas',
+            'ticket' => (object) ['idticket' => 1],
+            'vista' => (object) ['idvista' => 6],
+            'currentStep' => 6,
+            'totalSteps' => 7,
+            'readerMode' => false,
+            'showCompletedViewHistory' => false,
+            'canEditCompletedView' => false,
+            'canAddPartial' => false,
+            'ticketUrl' => '/tickets',
+            'lockResource' => 'ticket.vista',
+            'lockId' => '1:6',
+            'cotizaciones' => [(object) [
+                'nroCotizacion' => 'COT-1',
+                'cliente_idcliente' => 'CLIENTE-1',
+            ]],
+            'cotizacionesComentarios' => collect([]),
+            'clienteNuevo' => false,
+            'programmedAssignments' => [
+                [
+                    'completion_key' => '10|ABC-123',
+                    'detail_id' => 1,
+                    'service_id' => 10,
+                    'service_name' => 'Servicio en proceso',
+                    'plate' => 'ABC-123',
+                    'start' => '2026-12-11 10:00:00',
+                    'end' => '2026-12-11 11:00:00',
+                    'location' => 'Lima',
+                    'observation' => '',
+                    'status' => 'En proceso',
+                    'technicians' => [],
+                    'devices' => [],
+                ],
+                [
+                    'completion_key' => '11|XYZ-789',
+                    'detail_id' => 2,
+                    'service_id' => 11,
+                    'service_name' => 'Servicio finalizado',
+                    'plate' => 'XYZ-789',
+                    'start' => '2026-12-10 10:00:00',
+                    'end' => '2026-12-10 11:00:00',
+                    'location' => 'Lima',
+                    'observation' => '',
+                    'status' => 'Finalizado',
+                    'technicians' => [],
+                    'devices' => [],
+                ],
+            ],
+            'readyEquipmentUnitKeys' => [],
+            'activeProgrammedAssignmentKeys' => ['10|ABC-123', '11|XYZ-789'],
+            'persistedProgrammedAssignmentKeys' => [],
+            'rowCompletionSelected' => ['11|XYZ-789'],
+            'tempData' => [],
+            'previousViewComments' => [],
+            'programmedOperation' => ['status_label' => 'En proceso'],
+            'canAdvance' => true,
+            'actionLabel' => 'Continuar',
+            'advanceUrl' => '/advance',
+            'cancelUrl' => '/cancel',
+            'errors' => new \Illuminate\Support\MessageBag(),
+        ])->render();
+
+        $this->assertStringContainsString('Servicio en proceso', $html);
+        $this->assertStringContainsString('Servicio finalizado', $html);
+        $this->assertStringContainsString('En proceso', $html);
+        $this->assertStringContainsString('Finalizado', $html);
+        $this->assertStringContainsString('name="assignment_status[10|ABC-123]"', $html);
+        $this->assertStringContainsString('name="assignment_status[11|XYZ-789]"', $html);
+        $this->assertStringContainsString('data-assignment-status-select', $html);
+        $this->assertMatchesRegularExpression(
+            '/<textarea\s+id="comentario"\s+name="comentario"\s+rows="3"\s+required/',
+            $html
+        );
+        $this->assertStringContainsString('data-initial-status="2"', $html);
+        $this->assertStringContainsString('data-vista6-status-submit', $html);
+        $this->assertMatchesRegularExpression(
+            '/name="assignment_status\[10\|ABC-123\]"[^>]*style="background-color: #fef3c7; color: #92400e; border-color: #d97706;"/',
+            $html
+        );
+        $this->assertStringContainsString('No se pudo guardar el estado del servicio.', $html);
+        $this->assertStringContainsString('role="alert"', $html);
+        $this->assertMatchesRegularExpression(
+            '/name="row_completion\[6\]\[\]" value="10\|ABC-123"[^>]*disabled/',
+            $html
+        );
+        $this->assertDoesNotMatchRegularExpression(
+            '/name="row_completion\[6\]\[\]" value="11\|XYZ-789"[^>]*disabled/',
+            $html
+        );
+        $serviceHeaderPosition = strpos($html, '>Servicio</th>');
+        $statusHeaderPosition = strpos($html, '>Estado</th>');
+        $dateHeaderPosition = strpos($html, '>Fecha</th>');
+        $this->assertNotFalse($serviceHeaderPosition);
+        $this->assertNotFalse($statusHeaderPosition);
+        $this->assertNotFalse($dateHeaderPosition);
+        $this->assertTrue($serviceHeaderPosition < $statusHeaderPosition);
+        $this->assertTrue($statusHeaderPosition < $dateHeaderPosition);
     }
 
     public function test_view_five_keeps_persisted_rows_visible_in_completed_history(): void
@@ -1290,6 +1503,101 @@ class TicketsServiceTest extends TestCase
             $this->assertSame('', $savedData['placas']['10'][1]);
             $this->assertSame('988111222', $savedData['numeros']['10'][1]);
             $this->assertSame(['10:0', '10:1'], $savedData['row_completion'][2]);
+        } finally {
+            Schema::dropIfExists('ticket');
+        }
+    }
+
+    public function test_vista_two_reentry_leaves_later_view_selections_pending_for_reconfirmation(): void
+    {
+        Schema::dropIfExists('ticket');
+        Schema::create('ticket', function (Blueprint $table): void {
+            $table->unsignedBigInteger('idticket')->primary();
+            $table->text('temp_data')->nullable();
+        });
+        DB::table('ticket')->insert([
+            'idticket' => 1,
+            'temp_data' => json_encode([
+                'returned_equipment_units' => [
+                    '100:4' => ['status' => 'returned'],
+                ],
+                'row_completion' => [
+                    2 => ['100:0', '100:1', '100:2', '100:3'],
+                    3 => ['100:0', '100:1', '100:2', '100:3'],
+                    4 => ['100:0', '100:1', '100:2', '100:3'],
+                    5 => ['100:0', '100:1', '100:2', '100:3'],
+                    6 => ['100:0', '100:1', '100:2', '100:3'],
+                ],
+                'row_completion_saved' => [2 => true, 3 => true, 4 => true, 5 => true, 6 => true],
+            ]),
+        ]);
+
+        try {
+            $savedData = (new TicketsService())->persistTempSession(
+                Request::create('/', 'POST', [
+                    'action' => 'partial_save',
+                    'row_completion_present' => '1',
+                    'row_completion' => [2 => ['100:0', '100:1', '100:2', '100:3', '100:4']],
+                ]),
+                2,
+                'ticket_temp_1',
+                1,
+                'operador'
+            );
+
+            $this->assertSame('reingresado', $savedData['returned_equipment_units']['100:4']['status']);
+            foreach ([3, 4, 5, 6] as $vistaId) {
+                $this->assertSame(['100:0', '100:1', '100:2', '100:3'], $savedData['row_completion'][$vistaId]);
+            }
+        } finally {
+            Schema::dropIfExists('ticket');
+        }
+    }
+
+    public function test_edit_save_replaces_the_saved_row_selection_when_a_row_is_unchecked(): void
+    {
+        Schema::dropIfExists('ticket');
+        Schema::create('ticket', function (Blueprint $table): void {
+            $table->unsignedBigInteger('idticket')->primary();
+            $table->text('temp_data')->nullable();
+        });
+        DB::table('ticket')->insert([
+            'idticket' => 1,
+            'temp_data' => json_encode([
+                'row_completion' => [5 => ['10:0', '10:1']],
+                'row_completion_saved' => [5 => true],
+            ]),
+        ]);
+
+        try {
+            $savedData = (new TicketsService())->persistTempSession(
+                Request::create('/', 'POST', [
+                    'action' => 'edit_save',
+                    'row_completion_present' => '1',
+                    'row_completion' => [5 => ['10:1']],
+                ]),
+                5,
+                'ticket_temp_1',
+                1,
+                'operador'
+            );
+
+            $this->assertSame(['10:1'], $savedData['row_completion'][5]);
+            $this->assertTrue($savedData['row_completion_saved'][5]);
+            $this->assertSame('operador', $savedData['row_completion_users'][5]);
+
+            $savedData = (new TicketsService())->persistTempSession(
+                Request::create('/', 'POST', [
+                    'action' => 'edit_save',
+                    'row_completion_present' => '1',
+                ]),
+                5,
+                'ticket_temp_1',
+                1,
+                'operador'
+            );
+
+            $this->assertSame([], $savedData['row_completion'][5]);
         } finally {
             Schema::dropIfExists('ticket');
         }

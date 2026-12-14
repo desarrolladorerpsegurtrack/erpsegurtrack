@@ -286,7 +286,7 @@ body.programaciones-attendance-modal-open {
 }
 
 #programaciones-attendance-modal .attendance-table--registered {
-    min-width: 43rem;
+    min-width: 48rem;
 }
 
 #programaciones-attendance-modal .attendance-table--registered thead {
@@ -490,10 +490,18 @@ body.programaciones-attendance-modal-open {
     color: white;
 }
 
-#programaciones-attendance-modal .attendance-button--status {
+#programaciones-attendance-modal .attendance-button--copy {
     min-height: 2rem;
+    border-color: #1fae55;
+    background: #2da359;
     padding: 0.3rem 0.55rem;
+    color: #ffffff;
     white-space: nowrap;
+}
+
+#programaciones-attendance-modal .attendance-button--copy:hover {
+    border-color: #199b49;
+    background: #199b49;
 }
 
 #programaciones-attendance-modal .attendance-error {
@@ -1518,97 +1526,6 @@ body.programaciones-attendance-modal-open {
 
 #programaciones-attendance-modal .attendance-service-card.is-expanded .attendance-service-summary > strong {
     color: #284766;
-}
-
-#programaciones-status-confirm-modal[hidden],
-#programaciones-status-confirm-modal [hidden] {
-    display: none !important;
-}
-
-#programaciones-status-confirm-modal {
-    position: fixed;
-    inset: 0;
-    z-index: 10060;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 1rem;
-    background: rgb(15 23 42 / 58%);
-}
-
-#programaciones-status-confirm-modal .status-confirm-dialog {
-    width: min(26rem, 100%);
-    border: 1px solid #d9e3ed;
-    border-radius: 0.9rem;
-    background: #ffffff;
-    box-shadow: 0 24px 70px rgb(15 23 42 / 30%);
-    padding: 1.25rem;
-}
-
-#programaciones-status-confirm-modal .status-confirm-header,
-#programaciones-status-confirm-modal .status-confirm-actions {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-}
-
-#programaciones-status-confirm-modal .status-confirm-header h2 {
-    margin: 0;
-    color: #1e293b;
-    font-size: 1rem;
-    font-weight: 700;
-}
-
-#programaciones-status-confirm-modal .status-confirm-close {
-    border: 0;
-    background: transparent;
-    color: #64748b;
-    cursor: pointer;
-    font-size: 1.6rem;
-    line-height: 1;
-}
-
-#programaciones-status-confirm-modal .status-confirm-message {
-    margin: 1rem 0;
-    color: #475569;
-    font-size: 0.9rem;
-}
-
-#programaciones-status-confirm-modal .status-confirm-error {
-    margin-bottom: 1rem;
-    border: 1px solid #fecaca;
-    border-radius: 0.5rem;
-    background: #fef2f2;
-    padding: 0.65rem;
-    color: #b91c1c;
-    font-size: 0.8rem;
-}
-
-#programaciones-status-confirm-modal .status-confirm-actions {
-    justify-content: flex-end;
-}
-
-#programaciones-status-confirm-modal .status-confirm-button {
-    min-height: 2.4rem;
-    border: 1px solid #cbd5e1;
-    border-radius: 0.55rem;
-    background: #ffffff;
-    padding: 0.4rem 1rem;
-    color: #334155;
-    cursor: pointer;
-    font-weight: 700;
-}
-
-#programaciones-status-confirm-modal .status-confirm-button--yes {
-    border-color: #9f1d2b;
-    background: #a51f2d;
-    color: #ffffff;
-}
-
-#programaciones-status-confirm-modal button:disabled {
-    cursor: wait;
-    opacity: 0.65;
 }
 
 #programaciones-attendance-modal .attendance-tech-option input[type="checkbox"][data-technician-value] {

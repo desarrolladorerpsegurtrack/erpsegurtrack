@@ -1600,8 +1600,51 @@
 
                         <!-- CAMPOS DINÁMICOS -->
                         <div class="">
-                            <div class="flex items-center justify-between mb-4">
-                                <h3 class="font-semibold text-lg">Datos Generales</h3>
+                            @php
+                                $tipoOperacionField = collect($fields)->firstWhere('name', 'tipoOperacion_idtipoOperacion') ?? [];
+                                $tipoOperacionValue = old(
+                                    'tipoOperacion_idtipoOperacion',
+                                    $tipoOperacionField['value'] ?? data_get($record, 'tipoOperacion_idtipoOperacion')
+                                );
+                            @endphp
+                            <div class="mb-4 flex w-full flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                                <h3 class="flex-1 font-semibold text-lg">Datos Generales</h3>
+                                @if($tipoOperacionField)
+                                    <div class="w-full sm:ml-auto sm:w-56 md:w-64">
+                                        <label for="select-tipoOperacion_idtipoOperacion" class="mb-1 block text-sm font-medium text-slate-700">
+                                            {{ $tipoOperacionField['label'] }}
+                                        </label>
+                                        <select
+                                            id="select-tipoOperacion_idtipoOperacion"
+                                            name="tipoOperacion_idtipoOperacion"
+                                            class="{{ !empty($tipoOperacionField['tomSelect']) ? 'tom-select tom-select--compact ' : '' }}w-full rounded-lg border {{ $errors->has('tipoOperacion_idtipoOperacion') ? 'border-red-500' : 'border-slate-300' }} px-3 py-2 text-sm"
+                                            @if(!empty($tipoOperacionField['tomSelect'])) data-placeholder="{{ $tipoOperacionField['placeholder'] ?? 'Selecciona un tipo de operación' }}" @endif
+                                            {{ ($tipoOperacionField['required'] ?? false) ? 'required' : '' }}
+                                            {{ ($tipoOperacionField['disabled'] ?? false) ? 'disabled' : '' }}
+                                            {{ ($tipoOperacionField['readonly'] ?? false) ? 'disabled' : '' }}
+                                            {{ (($readOnly ?? false) && !($tipoOperacionField['editable'] ?? false)) ? 'disabled' : '' }}
+                                        >
+                                            @if(empty($tipoOperacionField['optionsData']))
+                                                <option value="">{{ $tipoOperacionField['placeholder'] ?? 'Selecciona un tipo de operación' }}</option>
+                                            @else
+                                                @foreach($tipoOperacionField['optionsData'] as $option)
+                                                    @php
+                                                        $operationOptionId = data_get($option, $tipoOperacionField['optionKey'] ?? 'idtipoOperacion');
+                                                        $operationOptionLabel = data_get($option, $tipoOperacionField['optionLabel'] ?? 'label');
+                                                    @endphp
+                                                    <option value="{{ $operationOptionId }}" {{ (string) $tipoOperacionValue === (string) $operationOptionId ? 'selected' : '' }}>
+                                                        {{ $operationOptionLabel }}
+                                                    </option>
+                                                @endforeach
+                                            @endif
+                                        </select>
+                                        @if($errors->has('tipoOperacion_idtipoOperacion'))
+                                            <p class="mt-1 text-sm font-semibold text-red-600">
+                                                {{ $errors->first('tipoOperacion_idtipoOperacion') }}
+                                            </p>
+                                        @endif
+                                    </div>
+                                @endif
                             </div>
                             <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
                             @foreach($fields as $field)
@@ -1612,6 +1655,10 @@
                                     $colSpan = $field['colSpan'] ?? 1;
                                     $colClass = $colSpan === 2 ? 'md:col-span-2' : ($colSpan === 1 ? '' : 'md:col-span-' . $colSpan);
                                 @endphp
+
+                                @if(($field['name'] ?? '') === 'tipoOperacion_idtipoOperacion')
+                                    @continue
+                                @endif
 
                                 {{-- Omitir aquí los campos de totales y los campos que van al resumen financiero --}}
                                 @if(in_array($field['name'] ?? '', ['subtotal','descuento','igv','total','formaPago_idformaPago','moneda_idmoneda','comentario'], true))

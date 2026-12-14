@@ -303,7 +303,6 @@
                         </div>
                     @endif
             @endif
-            @include('vistas._partial_assignment_editor')
             @include('vistas._previous_comments')
             <form id="ticket-flow-form" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista">
                     @csrf
@@ -394,7 +393,7 @@
                             name="comentario"
                             rows="3"
                             @if(($partialMode ?? false) && trim((string) data_get($tempData, 'comentarios.2', '')) !== '' && empty($canEditPartialCurrentData)) disabled @endif
-                            @unless($partialMode ?? false) required @endunless
+                            required
                             maxlength="100"
                             class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
                             placeholder="Añade un comentario sobre este pedido...">{{ old('comentario', data_get($tempData, 'comentarios.2', '')) }}</textarea>

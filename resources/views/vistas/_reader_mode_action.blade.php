@@ -64,6 +64,9 @@
                 );
                 let originalAction = null;
                 let originalNoValidate = form?.noValidate ?? false;
+                const getRowCompletionCheckboxes = () => Array.from(
+                    document.querySelectorAll('input[data-row-completion-item]')
+                ).filter((checkbox) => checkbox.form === form);
 
                 const updateSelectWidgets = () => {
                     if (!form) return;
@@ -246,8 +249,7 @@
             };
 
             const enablePartialMode = (link) => {
-                const rowCheckboxes = Array.from(document.querySelectorAll('input[data-row-completion-item]'))
-                    .filter((checkbox) => checkbox.form === form);
+                const rowCheckboxes = getRowCompletionCheckboxes();
                 rowCheckboxes.forEach((checkbox) => {
                     if (!checkbox.checked || checkbox.disabled) return;
                     addHiddenInput(checkbox.name, checkbox.value);
@@ -263,7 +265,7 @@
                     .forEach((row) => {
                         const rowCheckbox = row.querySelector('input[data-row-completion-item]');
                         const returnedRow = row.dataset.returnedRow === 'true'
-                            || row.textContent.includes('Devuelto desde Vista 4');
+                            || row.textContent.includes('Devuelto');
                         if (returnedRow || row.dataset.persistedUnit === 'true') return;
 
                         row.querySelectorAll('input, select, textarea, button').forEach((control) => {
@@ -395,6 +397,9 @@
                 ensureLockInput('erp-lock-id', lockId);
                 const action = link.dataset.ticketReaderMode === 'partial' ? 'partial_save' : 'edit_save';
                 ensureHiddenInput('action', action, 'form-action-input');
+                if (action === 'edit_save' && getRowCompletionCheckboxes().length > 0) {
+                    ensureHiddenInput('row_completion_present', '1');
+                }
                 enableReaderWidgets();
 
                 if (action === 'partial_save') {

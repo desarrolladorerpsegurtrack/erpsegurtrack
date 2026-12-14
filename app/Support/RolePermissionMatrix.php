@@ -145,6 +145,7 @@ class RolePermissionMatrix
         'editar' => 'Editar',
         'eliminar' => 'Eliminar',
         'atender' => 'Atender',
+        'regresar' => 'Regresar',
         'dar_de_baja' => 'Dar de baja',
         'aprobar' => 'Aprobar',
         'anular' => 'Anular',
@@ -552,6 +553,10 @@ class RolePermissionMatrix
     private static function isActionAllowed(string $moduleKey, string $actionKey): bool
     {
         if ($actionKey === 'atender' && ! \in_array($moduleKey, self::MODULES_WITH_ATENDER, true)) {
+            return false;
+        }
+
+        if ($actionKey === 'regresar' && $moduleKey !== 'tickets') {
             return false;
         }
 

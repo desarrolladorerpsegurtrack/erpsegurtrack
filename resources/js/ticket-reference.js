@@ -94,6 +94,20 @@ const initializeReferenceMap = (panel) => {
         }
     };
 
+    panel.__setReferenceLocation = (location, latitude, longitude) => {
+        locationInput.value = String(location || '');
+        if (latitude && longitude) {
+            setCoordinates(latitude, longitude);
+            map.setView([Number(latitude), Number(longitude)], 16);
+            messageElement.textContent = 'Ubicación guardada cargada.';
+        } else {
+            clearCoordinates();
+            map.setView(limaCenter, 12);
+            messageElement.textContent = 'Selecciona una dirección sugerida o un punto del mapa.';
+        }
+        window.requestAnimationFrame(() => map.invalidateSize());
+    };
+
     const selectPlace = (place) => {
         window.clearTimeout(searchTimer);
         searchController?.abort();
@@ -173,6 +187,7 @@ const initializeReferenceMap = (panel) => {
         map.setView([Number(initialLatitude), Number(initialLongitude)], 16);
         messageElement.textContent = 'Ubicación guardada cargada.';
     }
+    mapElement.__ticketReferenceMap = map;
 
     locationInput.addEventListener('input', () => {
         clearCoordinates();
@@ -238,15 +253,17 @@ const initializeReferenceMap = (panel) => {
 };
 
 const init = () => {
-    const panel = document.querySelector('[data-ticket-reference]');
-    if (!panel) {
+    const panels = document.querySelectorAll('[data-ticket-reference]');
+    if (!panels.length) {
         return;
     }
     if (!config) {
-        panel.querySelector('[data-reference-location-message]').textContent = 'No se pudo cargar la configuración del mapa.';
+        panels.forEach((panel) => {
+            panel.querySelector('[data-reference-location-message]').textContent = 'No se pudo cargar la configuración del mapa.';
+        });
         return;
     }
-    initializeReferenceMap(panel);
+    panels.forEach(initializeReferenceMap);
 };
 
 if (document.readyState === 'loading') {

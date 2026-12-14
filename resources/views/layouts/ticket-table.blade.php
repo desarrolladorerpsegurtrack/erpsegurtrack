@@ -189,7 +189,7 @@
                                     @endphp
                                     @continue($filterName === '')
 
-                                    <div class="ticket-filter-item {{ $isTomFilter ? 'ticket-filter-item--tom' : '' }} {{ $filterName === 'etapa' ? 'ticket-filter-item--etapa' : '' }}">
+                                    <div class="ticket-filter-item {{ $isTomFilter ? 'ticket-filter-item--tom' : '' }} {{ $filterName === 'etapa' ? 'ticket-filter-item--etapa' : '' }} {{ $filterType === 'date' ? 'ticket-filter-item--date' : '' }}">
                                         <label class="ticket-filter-label">{{ $filterLabel }}</label>
                                         @if($filterType === 'date')
                                             <div class="ticket-filter-date relative">
@@ -218,7 +218,9 @@
                                                 data-placeholder="{{ $filterPlaceholder }}"
                                                 @if($filterName === 'emisor') data-max-options="{{ count($filterOptions) + 1 }}" @endif
                                             >
-                                                <option value="">{{ $filterPlaceholder }}</option>
+                                                @if($filterName !== 'estado')
+                                                    <option value="">{{ $filterPlaceholder }}</option>
+                                                @endif
                                                 @foreach($filterOptions as $option)
                                                     @php
                                                         $optionValue = (string) ($option['value'] ?? '');
@@ -238,6 +240,14 @@
                                         @endif
                                     </div>
                                 @endforeach
+
+                                <div class="ticket-filter-item ticket-filter-item--checkbox">
+                                    <label class="ticket-filter-label" for="filter-pro-interno">Pro. interno</label>
+                                    <div class="ticket-filter-checkbox">
+                                        <input type="hidden" name="pro_interno" value="0">
+                                        <input id="filter-pro-interno" name="pro_interno" type="checkbox" value="1" @checked((string) request('pro_interno', '1') !== '0')>
+                                    </div>
+                                </div>
                             </div>
 
                             <div class="ticket-filters-actions">
@@ -323,11 +333,7 @@
                                         @foreach($columns as $columnIndex => $column)
                                             @php
                                                 $operationCode = mb_strtoupper(trim((string) (data_get($row, 'tipo_operacion') ?? '')));
-                                                $operationCellStyles = match ($operationCode) {
-                                                    'NP' => 'background-color: #ede9fe !important; color: #6d28d9;',
-                                                    'CT' => 'background-color: #dbeafe !important; color: #1d4ed8;',
-                                                    default => '',
-                                                };
+                                                $operationCellStyles = \App\Support\OperationTypeStyle::inlineStyles($operationCode);
                                             @endphp
                                             <td data-tw-merge="" title="{{ data_get($row, $column['key']) ?? '-' }}" class="px-0.5 border-b dark:border-darkmode-300 border-dashed py-2 dark:bg-darkmode-600 @if(in_array(($column['key'] ?? ''), ['estado', 'tipo_operacion'], true)) text-center align-middle @endif" style="max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; @if(($column['key'] ?? '') === 'etapa_pendiente') background-color: #fed7aa !important; @elseif(($column['key'] ?? '') === 'etapa_realizada') background-color: #bfdbfe !important; @elseif(($column['key'] ?? '') === 'tipo_operacion') {{ $operationCellStyles }} @endif">
                                                 @switch($column['type'] ?? 'text')
@@ -422,7 +428,7 @@
                                                             type="button"
                                                             class="ticket-flow-status-trigger flex w-full flex-col items-center gap-1 focus:outline-none focus:ring-2 focus:ring-red-300"
                                                             data-ticket-flow-status-trigger
-                                                            data-ticket-flow-status-url="{{ route('modules.tickets.flow-status', ['ticketId' => $row->idticket]) }}"
+                                                            data-ticket-flow-status-url="{{ route('modules.tickets.flow-status', ['ticketId' => $row->idticket] + request()->only(['q', 'estado', 'tipo_operacion', 'emisor', 'etapa', 'desde', 'hasta', 'pro_interno', 'perPage', 'page'])) }}"
                                                             data-ticket-id="{{ $row->idticket }}"
                                                             aria-haspopup="dialog"
                                                             aria-expanded="false"
@@ -524,6 +530,21 @@
         <ul data-ticket-flow-dialog-list class="ticket-flow-dialog__list"></ul>
     </div>
 
+    <div data-ticket-regress-modal hidden class="ticket-flow-regress-backdrop" role="dialog" aria-modal="true" aria-labelledby="ticket-flow-regress-title">
+        <div class="ticket-flow-regress-modal">
+            <div class="ticket-flow-regress-modal__header">
+                <h2 id="ticket-flow-regress-title">Confirmar regreso</h2>
+                <button type="button" data-ticket-regress-close aria-label="Cerrar">&times;</button>
+            </div>
+            <p data-ticket-regress-message></p>
+            <p data-ticket-regress-error hidden role="alert"></p>
+            <div class="ticket-flow-regress-modal__actions">
+                <button type="button" data-ticket-regress-no>No</button>
+                <button type="button" data-ticket-regress-yes>Sí, regresar</button>
+            </div>
+        </div>
+    </div>
+
     <script>
         (() => {
             const closeMenus = () => {
@@ -579,12 +600,25 @@
                             const option = vista.disponible
                                 ? document.createElement('a')
                                 : document.createElement('button');
-                            const looksLocked = Number(vista.orden) === 4 && !result.vista3Iniciada;
+                            const looksLocked = Number(vista.orden) === 4 && !result.vista3RealizadaOParcial;
                             option.className = 'block w-full px-3 py-1.5 text-left text-sm text-slate-800 hover:bg-slate-100' +
                                 (vista.disponible ? '' : ' cursor-not-allowed opacity-50') +
                                 (looksLocked ? ' cursor-not-allowed opacity-50' : '');
                             option.setAttribute('role', 'menuitem');
                             option.textContent = `${vista.orden}. ${vista.nombre}`;
+                            if (vista.completada) {
+                                const realized = document.createElement('span');
+                                realized.className = 'ml-1 font-semibold';
+                                realized.style.color = '#b91c1c';
+                                realized.textContent = '(Realizado)';
+                                option.appendChild(realized);
+                            } else if (vista.estado === 'Parcial') {
+                                const partial = document.createElement('span');
+                                partial.className = 'ml-1 font-semibold';
+                                partial.style.color = '#2563eb';
+                                partial.textContent = '(Parcial)';
+                                option.appendChild(partial);
+                            }
 
                             if (vista.disponible) {
                                 option.href = vista.url;
@@ -649,8 +683,15 @@
                 const dialogTitle = dialog.querySelector('[data-ticket-flow-dialog-title]');
                 const dialogMessage = dialog.querySelector('[data-ticket-flow-dialog-message]');
                 const dialogList = dialog.querySelector('[data-ticket-flow-dialog-list]');
+                const regressModal = document.querySelector('[data-ticket-regress-modal]');
+                const regressMessage = regressModal?.querySelector('[data-ticket-regress-message]');
+                const regressError = regressModal?.querySelector('[data-ticket-regress-error]');
+                const regressYes = regressModal?.querySelector('[data-ticket-regress-yes]');
+                if (regressModal) document.body.appendChild(regressModal);
                 let activeTrigger = null;
                 let requestId = 0;
+                let activeRegressUrl = null;
+                let activeRegressTrigger = null;
 
                 const positionDialog = (trigger) => {
                     const triggerRect = trigger.getBoundingClientRect();
@@ -684,13 +725,87 @@
                     activeTrigger = null;
                 };
 
+                const closeRegressModal = () => {
+                    if (!regressModal) return;
+                    regressModal.hidden = true;
+                    activeRegressUrl = null;
+                    if (activeRegressTrigger) {
+                        activeRegressTrigger.focus();
+                        activeRegressTrigger = null;
+                    }
+                };
+
                 const showError = (message) => {
                     dialogMessage.textContent = message;
                     dialogMessage.classList.add('text-red-700');
                     dialogList.replaceChildren();
                 };
 
+                regressModal?.addEventListener('click', (event) => event.stopPropagation());
+                regressModal?.querySelector('[data-ticket-regress-close]')
+                    ?.addEventListener('click', closeRegressModal);
+                regressModal?.querySelector('[data-ticket-regress-no]')
+                    ?.addEventListener('click', closeRegressModal);
+                regressModal?.addEventListener('keydown', (event) => {
+                    if (event.key === 'Escape') {
+                        event.preventDefault();
+                        event.stopPropagation();
+                    }
+                });
+                regressYes?.addEventListener('click', async () => {
+                    if (!activeRegressUrl || !regressModal) return;
+
+                    regressYes.disabled = true;
+                    if (regressError) {
+                        regressError.hidden = true;
+                        regressError.textContent = '';
+                    }
+
+                    try {
+                        const response = await fetch(activeRegressUrl, {
+                            method: 'POST',
+                            headers: {
+                                Accept: 'application/json',
+                                'X-Requested-With': 'XMLHttpRequest',
+                                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+                            },
+                        });
+                        const result = await response.json();
+                        if (!response.ok) {
+                            throw new Error(result.message || 'No se pudo regresar a la etapa.');
+                        }
+                        window.location.assign(result.url);
+                    } catch (error) {
+                        if (regressError) {
+                            regressError.textContent = error instanceof Error
+                                ? error.message
+                                : 'No se pudo regresar a la etapa.';
+                            regressError.hidden = false;
+                        }
+                    } finally {
+                        regressYes.disabled = false;
+                    }
+                });
+
                 document.addEventListener('click', async (event) => {
+                    const regressTrigger = event.target.closest('[data-ticket-flow-regress-trigger]');
+                    if (regressTrigger) {
+                        event.preventDefault();
+                        if (!regressModal || !regressMessage || regressTrigger.disabled) return;
+                        activeRegressUrl = regressTrigger.dataset.ticketFlowRegressUrl;
+                        activeRegressTrigger = regressTrigger;
+                        const message = regressTrigger.dataset.ticketFlowRegressMessage
+                            || `¿Estás seguro de que deseas regresar a ${regressTrigger.dataset.ticketFlowRegressName}? Se limpiará el avance de las etapas posteriores.`;
+                        regressMessage.textContent = message;
+                        if (regressError) {
+                            regressError.hidden = true;
+                            regressError.textContent = '';
+                        }
+                        regressModal.hidden = false;
+                        regressModal.querySelector('[data-ticket-regress-no]')?.focus();
+                        return;
+                    }
+
                     const trigger = event.target.closest('[data-ticket-flow-status-trigger]');
                     if (trigger) {
                         if (trigger === activeTrigger && !dialog.hidden) {
@@ -732,10 +847,12 @@
                                 const name = document.createElement('span');
                                 name.className = 'ticket-flow-dialog__name';
                                 name.textContent = `${vista.orden}. ${vista.nombre}`;
-
+                                
                                 const user = document.createElement('div');
                                 user.className = 'ticket-flow-dialog__user';
                                 if (vista.usuario) {
+                                    const userInfo = document.createElement('div');
+                                    userInfo.className = 'ticket-flow-dialog__user-info';
                                     const userLabel = document.createElement('span');
                                     userLabel.className = 'ticket-flow-dialog__user-label';
                                     userLabel.textContent = 'Gestionado por:';
@@ -745,9 +862,32 @@
                                     userName.textContent = vista.usuario;
                                     userName.title = vista.usuario;
 
-                                    user.append(userLabel, userName);
+                                    userInfo.append(userLabel, userName);
+                                    user.appendChild(userInfo);
                                 } else {
-                                    user.textContent = '—';
+                                    const userInfo = document.createElement('span');
+                                    userInfo.className = 'ticket-flow-dialog__user-info';
+                                    userInfo.textContent = '—';
+                                    user.appendChild(userInfo);
+                                }
+
+                                let regressButton = null;
+                                if (result.canRegresar && (vista.puedeRegresar || vista.motivoRegreso)) {
+                                    regressButton = document.createElement('button');
+                                    regressButton.type = 'button';
+                                    regressButton.className = 'ticket-flow-dialog__regress';
+                                    regressButton.textContent = '×';
+                                    regressButton.setAttribute('aria-label', `Regresar a ${vista.nombre}`);
+                                    regressButton.dataset.ticketFlowRegressTrigger = '';
+                                    regressButton.dataset.ticketFlowRegressUrl = vista.regresarUrl;
+                                    regressButton.dataset.ticketFlowRegressName = vista.nombre;
+                                    if (vista.preservarEnviadas) {
+                                        regressButton.dataset.ticketFlowRegressMessage = `¿Estás seguro de que deseas regresar a ${vista.nombre}? Se reiniciarán las etapas posteriores solo para los vehículos pendientes. Los ya enviados permanecerán intactos y bloqueados.`;
+                                    }
+                                    regressButton.disabled = !vista.puedeRegresar;
+                                    if (vista.motivoRegreso) {
+                                        regressButton.title = vista.motivoRegreso;
+                                    }
                                 }
 
                                 const status = document.createElement('span');
@@ -763,6 +903,7 @@
                                 status.textContent = vista.estado || (vista.resuelta ? 'Realizado' : 'No resuelto');
 
                                 item.append(name, status, user);
+                                if (regressButton) item.appendChild(regressButton);
                                 dialogList.appendChild(item);
                             });
                         } catch (error) {
@@ -783,6 +924,10 @@
                 });
 
                 document.addEventListener('keydown', (event) => {
+                    if (regressModal && !regressModal.hidden) {
+                        if (event.key === 'Escape') event.preventDefault();
+                        return;
+                    }
                     if (event.key === 'Escape' && !dialog.hidden) closeDialog();
                 });
                 window.addEventListener('resize', closeDialog);
@@ -949,7 +1094,7 @@
 
         .ticket-flow-dialog__item {
             display: grid;
-            grid-template-columns: minmax(0, 1fr) auto minmax(90px, .42fr);
+            grid-template-columns: minmax(0, 1fr) auto minmax(90px, .42fr) 1.75rem;
             align-items: center;
             gap: .5rem;
             border-radius: .35rem;
@@ -963,6 +1108,11 @@
             color: #334155;
         }
 
+        .ticket-flow-dialog__realized {
+            color: #b91c1c;
+            font-weight: 700;
+        }
+
         .ticket-flow-dialog__details {
             display: flex;
             min-width: 0;
@@ -973,10 +1123,16 @@
         .ticket-flow-dialog__user {
             display: flex;
             min-width: 0;
-            flex-direction: column;
+            align-items: center;
             color: #64748b;
             font-size: .65rem;
             line-height: 1.25;
+        }
+
+        .ticket-flow-dialog__user-info {
+            display: flex;
+            min-width: 0;
+            flex-direction: column;
         }
 
         .ticket-flow-dialog__user-label {
@@ -987,6 +1143,108 @@
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
+        }
+
+        .ticket-flow-dialog__regress {
+            display: inline-flex;
+            width: 1.5rem;
+            height: 1.5rem;
+            flex: none;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid #fecaca;
+            border-radius: .25rem;
+            color: #b91c1c;
+            font-size: .95rem;
+            font-weight: 700;
+            line-height: 1;
+        }
+
+        .ticket-flow-dialog__regress:hover:not(:disabled) {
+            background: #fee2e2;
+        }
+
+        .ticket-flow-dialog__regress:disabled {
+            cursor: not-allowed;
+            opacity: .4;
+        }
+
+        .ticket-flow-regress-backdrop {
+            position: fixed;
+            z-index: 2147483647 !important;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 1rem;
+            background: rgba(0, 0, 0, 0.8);
+        }
+
+        [data-ticket-regress-modal][hidden] {
+            display: none;
+        }
+
+        .ticket-flow-regress-modal {
+            width: min(28rem, 100%);
+            border-radius: .75rem;
+            background: #fff;
+            padding: 1rem;
+            box-shadow: 0 20px 50px rgb(15 23 42 / 25%);
+        }
+
+        .ticket-flow-regress-modal__header,
+        .ticket-flow-regress-modal__actions {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: .75rem;
+        }
+
+        .ticket-flow-regress-modal__header h2 {
+            margin: 0;
+            color: #1e293b;
+            font-size: .95rem;
+            font-weight: 700;
+        }
+
+        .ticket-flow-regress-modal__header button {
+            color: #64748b;
+            font-size: 1.2rem;
+        }
+
+        [data-ticket-regress-message] {
+            margin: .85rem 0;
+            color: #475569;
+            font-size: .85rem;
+        }
+
+        [data-ticket-regress-error] {
+            color: #b91c1c;
+            font-size: .8rem;
+        }
+
+        .ticket-flow-regress-modal__actions {
+            justify-content: flex-end;
+        }
+
+        .ticket-flow-regress-modal__actions button {
+            border: 1px solid #cbd5e1;
+            border-radius: .4rem;
+            padding: .4rem .8rem;
+            color: #334155;
+            font-size: .8rem;
+            font-weight: 600;
+        }
+
+        .ticket-flow-regress-modal__actions [data-ticket-regress-yes] {
+            border-color: #b91c1c;
+            background: #b91c1c;
+            color: #fff;
+        }
+
+        .ticket-flow-regress-modal__actions button:disabled {
+            cursor: wait;
+            opacity: .6;
         }
 
         .ticket-flow-dialog__status {
@@ -1005,8 +1263,8 @@
         }
 
         .ticket-flow-dialog__status--pending {
-            background: #ffedd5;
-            color: #c2410c;
+            background: #dbeafe;
+            color: #2563eb;
         }
 
         .erp-btn-primary svg {
@@ -1027,7 +1285,7 @@
 
         .ticket-filters-track {
             display: flex;
-            gap: 0.8rem;
+            gap: 0.5rem;
             overflow: visible;
             justify-content:start;
             padding-bottom: 0.5rem;
@@ -1061,6 +1319,61 @@
 
         .ticket-filter-item--wide {
             min-width: 210px;
+        }
+
+        .ticket-filter-item--date {
+            width: 138px;
+            min-width: 138px;
+            max-width: 138px;
+        }
+
+        .ticket-filter-item--checkbox {
+            width: 100px;
+            min-width: 100px;
+        }
+
+        .ticket-filter-checkbox {
+            display: flex;
+            width: 100%;
+            align-items: center;
+            min-height: 2.45rem;
+            justify-content: center;
+        }
+
+        #filter-pro-interno {
+            width: 1.40rem;
+            height: 1.40rem;
+            display: grid;
+            place-content: center;
+            margin: 0;
+            appearance: none !important;
+            -webkit-appearance: none !important;
+            accent-color: #c71010 !important;
+            border: 1.5px solid #c71010 !important;
+            border-radius: 0.2rem;
+            background: #fff !important;
+            cursor: pointer;
+        }
+
+        #filter-pro-interno:checked {
+            background-color: #c71010 !important;
+            border-color: #c71010 !important;
+        }
+
+        #filter-pro-interno:checked::after {
+            content: '';
+            display: block;
+            width: 0.45rem;
+            height: 0.75rem;
+            margin: 0;
+            border: solid #fff;
+            border-width: 0 2.5px 2.5px 0;
+            transform: rotate(45deg);
+        }
+
+        #filter-pro-interno:focus-visible {
+            outline: 2px solid rgb(199 16 16 / 30%);
+            outline-offset: 2px;
         }
 
         .ticket-filter-label {
@@ -2210,7 +2523,7 @@
                 });
 
                 for (const [key, value] of Array.from(params.entries())) {
-                    if (value === null || String(value).trim() === '') {
+                    if (key !== 'estado' && (value === null || String(value).trim() === '')) {
                         params.delete(key);
                     }
                 }
@@ -2222,31 +2535,6 @@
                 const url = new URL(form.action, window.location.origin);
                 url.search = params.toString();
                 return url.toString();
-            };
-
-            const clearFilterInputs = () => {
-                if (!form) {
-                    return;
-                }
-
-                form.querySelectorAll('input[name], select[name], textarea[name]').forEach((field) => {
-                    const fieldName = (field.getAttribute('name') || '').trim();
-                    if (!fieldName) {
-                        return;
-                    }
-
-                    if (field.tagName === 'SELECT') {
-                        field.selectedIndex = 0;
-                        return;
-                    }
-
-                    if (field.type === 'checkbox' || field.type === 'radio') {
-                        field.checked = false;
-                        return;
-                    }
-
-                    field.value = '';
-                });
             };
 
             const closeOpenDropdowns = () => {
@@ -2385,8 +2673,7 @@
 
             const handleClear = (event) => {
                 event.preventDefault();
-                clearFilterInputs();
-                fetchList(new URL(form.action, window.location.origin).toString());
+                fetchList(event.currentTarget.href);
             };
 
             const handleSearchClear = (event) => {
@@ -2444,7 +2731,7 @@
                     searchInput.addEventListener('input', handleSearchInput);
                 }
 
-                form.querySelectorAll('select:not(.tom-select), input[type="text"]:not([name="q"]):not(.datepicker)').forEach((filter) => {
+                form.querySelectorAll('select:not(.tom-select), input[type="text"]:not([name="q"]):not(.datepicker), input[type="checkbox"][name="pro_interno"]').forEach((filter) => {
                     filter.removeEventListener('change', handleFilterChange);
                     filter.addEventListener('change', handleFilterChange);
                 });

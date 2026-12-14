@@ -679,6 +679,11 @@ body.programaciones-event-modal-open {
     color: #64748b;
 }
 
+.programaciones-event-modal__component-row span:last-child.programaciones-event-modal__component-identifier--emphasis {
+    color: #1e293b;
+    font-weight: 600;
+}
+
 .programaciones-event-modal__actions {
     display: flex;
     align-items: center;
@@ -711,6 +716,18 @@ body.programaciones-event-modal-open {
 
 .programaciones-event-modal__action--primary:hover {
     background: #861b22;
+    color: #ffffff;
+}
+
+.programaciones-event-modal__action--secondary {
+    border-color: #1fae55;
+    background: #2da359;
+    color: #ffffff;
+}
+
+.programaciones-event-modal__action--secondary:hover {
+    border-color: #199b49;
+    background: #199b49;
     color: #ffffff;
 }
 

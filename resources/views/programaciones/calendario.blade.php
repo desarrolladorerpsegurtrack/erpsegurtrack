@@ -77,7 +77,10 @@
                     </p>
                 </div>
                 <div class="programaciones-event-modal__header-actions">
-                    <div class="programaciones-event-modal__actions" data-event-detail-actions hidden>
+                    <div class="programaciones-event-modal__actions" data-event-detail-actions>
+                        <button type="button"
+                            class="programaciones-event-modal__action programaciones-event-modal__action--secondary"
+                            data-event-detail-copy>Copiar</button>
                         <a class="programaciones-event-modal__action programaciones-event-modal__action--primary"
                             data-event-detail-reprogram hidden>Reprogramar</a>
                     </div>

@@ -44,16 +44,17 @@ class ProgramacionesController extends Controller
             ->leftJoin('detallecotizacion as quoteDetail', 'quoteDetail.iddetalleCotizacion', '=', 'detail.detalleCotizacion_iddetalleCotizacion')
             ->leftJoin('almacen as service', 'service.idalmacen', '=', 'quoteDetail.almacen_idalmacen')
             ->leftJoin('personal as technician', 'technician.dniPersonal', '=', 'detail.tecnico')
-            ->whereNotNull('detail.fechaHoraInicio')
-            ->whereNotNull('detail.fechaHoraFin')
-            ->orderBy('detail.fechaHoraInicio')
+            ->whereNotNull('detail.fechaHoraInicioProgramada')
+            ->whereNotNull('detail.fechaHoraFinProgramada')
+            ->whereRaw("LOWER(TRIM(COALESCE(ticket.estado, ''))) <> ?", ['anulado'])
+            ->orderBy('detail.fechaHoraInicioProgramada')
             ->get([
                 'detail.iddetalleOperacion',
                 'detail.operacion_idoperacion as operationId',
                 'detail.detalleCotizacion_iddetalleCotizacion as serviceId',
                 'detail.vehiculo_placa as plate',
-                'detail.fechaHoraInicio',
-                'detail.fechaHoraFin',
+                'detail.fechaHoraInicioProgramada as fechaHoraInicio',
+                'detail.fechaHoraFinProgramada as fechaHoraFin',
                 'detail.estado as detailStatus',
                 'detail.locacion',
                 'detail.observacion',
@@ -159,6 +160,7 @@ class ProgramacionesController extends Controller
                     && $details->every(fn (object $row): bool => (string) $row->detailStatus === '0')
                     && $start->toDateString() > Carbon::today()->toDateString();
                 $status = $isFinalized ? 'finalized' : ($isScheduled ? 'scheduled' : 'in-progress');
+                $contact = is_array($assignment['contact'] ?? null) ? $assignment['contact'] : [];
 
                 return [
                     'id' => (int) $detail->iddetalleOperacion,
@@ -200,9 +202,9 @@ class ProgramacionesController extends Controller
                         'vehicleBrand' => $assignment['vehicle_brand'] ?? '',
                         'vehicleModel' => $assignment['vehicle_model'] ?? '',
                         'components' => $assignment['components'] ?? [],
-                        'contactName' => trim((string) ($detail->contactName ?? '')),
-                        'contactPhone' => trim((string) ($detail->contactPhone ?? '')),
-                        'contactType' => trim((string) ($detail->contactType ?? '')),
+                        'contactName' => trim((string) ($contact['name'] ?? $detail->contactName ?? '')),
+                        'contactPhone' => trim((string) ($contact['phone'] ?? $detail->contactPhone ?? '')),
+                        'contactType' => trim((string) ($contact['type'] ?? $detail->contactType ?? '')),
                         'location' => (string) ($detail->locacion ?? ''),
                         'observation' => (string) ($detail->observacion ?? ''),
                     ],

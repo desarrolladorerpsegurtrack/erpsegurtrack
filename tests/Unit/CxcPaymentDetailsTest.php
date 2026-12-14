@@ -733,6 +733,29 @@ class CxcPaymentDetailsTest extends TestCase
         $this->assertSame('Comentario actualizado', $response->getData(true)['data']['detalle_descripcion']);
     }
 
+    public function test_editing_a_service_payment_updates_its_reference_document(): void
+    {
+        $this->createSchema();
+        $this->createPaymentFixture();
+
+        $request = Request::create('/', 'POST', [
+            'docReferencia' => 'B001-000123',
+        ], [], [], ['HTTP_ACCEPT' => 'application/json']);
+        $updated = $this->controller()->updatePaymentDetails($request, '1');
+
+        $this->assertTrue(
+            $updated->getData(true)['success'],
+            json_encode($updated->getData(true), JSON_UNESCAPED_UNICODE)
+        );
+        $this->assertSame(
+            'B001-000123',
+            DB::table('cuentasporcobrar')->where('idcuentasPorCobrar', 1)->value('docReferencia')
+        );
+
+        $details = $this->controller()->getPaymentDetails('1')->getData(true)['data'];
+        $this->assertSame('B001-000123', $details['docReferencia']);
+    }
+
     private function createSchema(): void
     {
         Schema::create('cliente', function (Blueprint $table): void {

@@ -78,6 +78,10 @@ class AlmacenDespachoEstadoTest extends TestCase
             'pedidoReferencia' => 'ORD-4',
             'estado' => 'En proceso',
         ]);
+        $cancelledTicketId = DB::table('ticket')->insertGetId([
+            'pedidoReferencia' => 'ORD-5',
+            'estado' => 'Anulado',
+        ]);
 
         DB::table('historialflujo')->insert([
             [
@@ -122,6 +126,24 @@ class AlmacenDespachoEstadoTest extends TestCase
                 'detalle' => 'Avance parcial: 1 de 2 filas completadas',
                 'resultado' => 'pendiente',
             ],
+            [
+                'ticket_idticket' => $partialTicketId,
+                'vista_idvista' => 2,
+                'detalle' => 'Avance parcial: 1 de 2 filas completadas',
+                'resultado' => 'pendiente',
+            ],
+            [
+                'ticket_idticket' => $cancelledTicketId,
+                'vista_idvista' => 1,
+                'detalle' => null,
+                'resultado' => 'completado',
+            ],
+            [
+                'ticket_idticket' => $cancelledTicketId,
+                'vista_idvista' => 2,
+                'detalle' => null,
+                'resultado' => 'completado',
+            ],
         ]);
 
         $allItems = $this->dispatchItems();
@@ -130,12 +152,12 @@ class AlmacenDespachoEstadoTest extends TestCase
                 $inProgressTicketId => 'En proceso',
                 $dispatchedTicketId => 'Despachado',
                 $completedTicketId => 'Despachado',
-                $partialTicketId => 'En proceso',
+                $partialTicketId => 'Parcial',
             ],
             $allItems->mapWithKeys(fn ($item) => [(int) $item->idticket => strip_tags($item->estado_badge)])->sortKeys()->all(),
         );
         $itemsById = $allItems->keyBy('idticket');
-        foreach ([$inProgressTicketId, $dispatchedTicketId, $partialTicketId] as $ticketId) {
+        foreach ([$inProgressTicketId, $partialTicketId] as $ticketId) {
             $this->assertStringContainsString('Atender', $itemsById[$ticketId]->action_link);
             $this->assertStringContainsString(
                 route('modules.tickets.show.vista', [
@@ -146,16 +168,19 @@ class AlmacenDespachoEstadoTest extends TestCase
                 $itemsById[$ticketId]->action_link,
             );
         }
-        $this->assertStringContainsString('Ver', $itemsById[$completedTicketId]->action_link);
+        foreach ([$dispatchedTicketId, $completedTicketId] as $ticketId) {
+            $this->assertStringContainsString('Ver', $itemsById[$ticketId]->action_link);
+            $this->assertStringNotContainsString('Atender', $itemsById[$ticketId]->action_link);
+            $this->assertStringContainsString(
+                route('modules.tickets.show.vista', [
+                    'ticketId' => $ticketId,
+                    'vistaId' => 2,
+                    'return_to' => 'dispatch',
+                ]),
+                $itemsById[$ticketId]->action_link,
+            );
+        }
         $this->assertStringNotContainsString('data-dispatch-detail', $itemsById[$completedTicketId]->action_link);
-        $this->assertStringContainsString(
-            route('modules.tickets.show.vista', [
-                'ticketId' => $completedTicketId,
-                'vistaId' => 2,
-                'return_to' => 'dispatch',
-            ]),
-            $itemsById[$completedTicketId]->action_link,
-        );
 
         $dispatchedItems = $this->dispatchItems(['estado' => 'Despachado']);
         $this->assertSame(
@@ -165,8 +190,14 @@ class AlmacenDespachoEstadoTest extends TestCase
 
         $inProgressItems = $this->dispatchItems(['estado' => 'En proceso']);
         $this->assertSame(
-            [$inProgressTicketId, $partialTicketId],
+            [$inProgressTicketId],
             $inProgressItems->pluck('idticket')->map(fn ($id) => (int) $id)->sort()->values()->all(),
+        );
+
+        $partialItems = $this->dispatchItems(['estado' => 'Parcial']);
+        $this->assertSame(
+            [$partialTicketId],
+            $partialItems->pluck('idticket')->map(fn ($id) => (int) $id)->sort()->values()->all(),
         );
     }
 

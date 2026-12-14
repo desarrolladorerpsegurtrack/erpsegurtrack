@@ -24,6 +24,7 @@ Route::middleware('erp.module:clientes')->group(function () {
     Route::post('/modulos/clientes/{cliente}/direcciones/crear-rapido', [ClientesController::class, 'direccionesCrearRapido'])->name('modules.clientes.direcciones.crear-rapido');
     Route::put('/modulos/clientes/direcciones/{direccion}/actualizar-rapido', [ClientesController::class, 'direccionesActualizarRapido'])->name('modules.clientes.direcciones.actualizar-rapido');
     Route::delete('/modulos/clientes/direcciones/{direccion}/eliminar-rapido', [ClientesController::class, 'direccionesEliminarRapido'])->name('modules.clientes.direcciones.eliminar-rapido');
+    Route::get('/modulos/clientes/contactos/tipos-opciones', [ClientesController::class, 'contactosTiposOpciones'])->name('modules.clientes.contactos.tipos-opciones');
     Route::get('/modulos/clientes/{cliente}/contactos/opciones', [ClientesController::class, 'contactosOpciones'])->name('modules.clientes.contactos.opciones');
     Route::get('/modulos/clientes/{cliente}/contactos/export/{format}', [ClientesController::class, 'contactosExport'])->name('modules.clientes.contactos.export')->where('format', 'pdf|xlsx');
     Route::post('/modulos/clientes/{cliente}/contactos/crear-rapido', [ClientesController::class, 'contactosCrearRapido'])->name('modules.clientes.contactos.crear-rapido');

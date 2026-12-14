@@ -439,6 +439,85 @@ class BancosMovementStatsTest extends TestCase
         $this->assertSame('S/ 15.93', $grouped->first()->monto_display);
     }
 
+    public function test_two_income_movements_from_the_same_period_and_adjacent_minutes_are_grouped(): void
+    {
+        $controller = new \App\Http\Controllers\BancosController(new BancosService());
+        $groupBankMovements = new \ReflectionMethod($controller, 'groupBankMovements');
+        $rows = collect([
+            (object) [
+                'idbancos' => 501,
+                'cliente_ruc' => '20526124404',
+                'cliente_nombre' => 'EMPRESA DE TRANSPORTES PAREDES',
+                'cxc_id' => 9001,
+                'servicio' => 'CXC 01/10/2026 a 31/10/2026',
+                'moneda_simbolo' => 'S/',
+                'fechaRegistro' => '2026-12-14 15:16:00',
+                'informacion' => 'Pago SERVICIO DE RASTREO GPS CORPORATIVO - ABC123 (PAGO 1100 POR NOTA CREDITO DE 110)',
+                'monto' => 294,
+                'tipoMov' => 'I',
+                'entidad_bancaria_nombre' => 'Banco',
+            ],
+            (object) [
+                'idbancos' => 502,
+                'cliente_ruc' => '20526124404',
+                'cliente_nombre' => 'EMPRESA DE TRANSPORTES PAREDES',
+                'cxc_id' => 9002,
+                'servicio' => 'CXC 01/10/2026 a 31/10/2026',
+                'moneda_simbolo' => 'S/',
+                'fechaRegistro' => '2026-12-14 15:15:00',
+                'informacion' => 'Pago SERVICIO DE RASTREO GPS CORPORATIVO - XYZ789 (PAGO 1100 POR NOTA CREDITO DE 110)',
+                'monto' => 806,
+                'tipoMov' => 'I',
+                'entidad_bancaria_nombre' => 'Banco',
+            ],
+            (object) [
+                'idbancos' => 503,
+                'cliente_ruc' => '20526124404',
+                'cliente_nombre' => 'EMPRESA DE TRANSPORTES PAREDES',
+                'cxc_id' => 9003,
+                'servicio' => 'CXC 01/10/2026 a 31/10/2026',
+                'moneda_simbolo' => 'S/',
+                'fechaRegistro' => '2026-12-14 15:16:00',
+                'informacion' => 'Pago SERVICIO DE RASTREO GPS CORPORATIVO - GHI123 (PAGO 1100 POR NOTA CREDITO DE 110)',
+                'monto' => 10,
+                'tipoMov' => 'I',
+                'entidad_bancaria_nombre' => 'Banco',
+            ],
+            (object) [
+                'idbancos' => 504,
+                'cliente_ruc' => '20526124404',
+                'cliente_nombre' => 'EMPRESA DE TRANSPORTES PAREDES',
+                'cxc_id' => 9004,
+                'servicio' => 'CXC 01/10/2026 a 31/10/2026',
+                'moneda_simbolo' => 'S/',
+                'fechaRegistro' => '2026-12-14 15:15:00',
+                'informacion' => 'Pago SERVICIO DE RASTREO GPS CORPORATIVO - JKL123 (PAGO 1100 POR NOTA CREDITO DE 110)',
+                'monto' => 100,
+                'tipoMov' => 'I',
+                'entidad_bancaria_nombre' => 'Banco',
+            ],
+            (object) [
+                'idbancos' => 505,
+                'cliente_ruc' => '20526124404',
+                'cliente_nombre' => 'EMPRESA DE TRANSPORTES PAREDES',
+                'cxc_id' => 9005,
+                'servicio' => 'CXC 01/10/2026 a 31/10/2026',
+                'moneda_simbolo' => 'S/',
+                'fechaRegistro' => '2026-12-14 15:15:00',
+                'informacion' => 'Pago SERVICIO DE RASTREO GPS CORPORATIVO - MNO123 (PAGO 1100 POR NOTA CREDITO DE 110)',
+                'monto' => 200,
+                'tipoMov' => 'I',
+                'entidad_bancaria_nombre' => 'Banco',
+            ],
+        ]);
+
+        $grouped = $groupBankMovements->invoke($controller, $rows);
+
+        $this->assertCount(1, $grouped);
+        $this->assertCount(5, $grouped->first()->relation_groups[0]['records']);
+        $this->assertSame('S/ 1,410.00', $grouped->first()->monto_display);
+    }
+
     public function test_movements_with_different_comments_are_not_grouped_together(): void
     {
         $controller = new \App\Http\Controllers\BancosController(new BancosService());

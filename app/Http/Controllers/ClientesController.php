@@ -302,6 +302,7 @@ class ClientesController extends Controller
                         'id' => (int) $tipo->idtipoContacto,
                         'label' => (string) ($tipo->detalle ?? ''),
                     ])->values()->all(),
+                    'quickContactTiposUrl' => route('modules.clientes.contactos.tipos-opciones'),
                     'quickContactPayloadInput' => 'contactos_payload',
                     'quickContactListUrl' => null,
                     'quickContactStoreUrl' => null,
@@ -728,6 +729,7 @@ class ClientesController extends Controller
                         'id' => (int) $tipo->idtipoContacto,
                         'label' => (string) ($tipo->detalle ?? ''),
                     ])->values()->all(),
+                    'quickContactTiposUrl' => route('modules.clientes.contactos.tipos-opciones'),
                     'quickContactPayloadInput' => 'contactos_payload',
                     'quickContactListUrl' => route('modules.clientes.contactos.opciones', $cliente),
                     'quickContactStoreUrl' => route('modules.clientes.contactos.crear-rapido', $cliente),
@@ -1369,6 +1371,24 @@ class ClientesController extends Controller
             'ok' => true,
             'message' => 'Direccion eliminada correctamente.',
         ]);
+    }
+
+    public function contactosTiposOpciones(Request $request): JsonResponse
+    {
+        $currentUser = $request->session()->get('erp_auth.usuario');
+        $allowedContactTypes = $this->clienteService->getAllowedContactTypes($currentUser);
+        $tipos = $this->clienteService->getTiposContacto($allowedContactTypes)
+            ->map(fn($tipo) => [
+                'id' => (int) $tipo->idtipoContacto,
+                'label' => (string) ($tipo->detalle ?? ''),
+            ])
+            ->filter(fn($tipo) => $tipo['id'] > 0 && trim($tipo['label']) !== '')
+            ->values();
+
+        return response()->json([
+            'ok' => true,
+            'data' => $tipos,
+        ], 200, ['Cache-Control' => 'no-store, private']);
     }
 
     public function contactosOpciones(Request $request, string $cliente): JsonResponse

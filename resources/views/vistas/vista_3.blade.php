@@ -313,7 +313,6 @@
                         </div>
                     @endif
             @endif
-            @include('vistas._partial_assignment_editor')
             @include('vistas._previous_comments')
             <form id="ticket-flow-form" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista">
                     @csrf
@@ -322,10 +321,13 @@
                     <input type="hidden" id="erp-lock-id" value="{{ $lockId ?? ($ticket->idticket ?? '') }}">
 
                     <div class="mt-6">
-                        <label for="comentario" class="inline-block mb-2 text-slate-600 font-medium">Comentario / Observaciones</label>
-                        <textarea id="comentario" name="comentario" rows="3" @if(($partialMode ?? false) && trim((string) data_get($tempData, 'comentario_vista3', '')) !== '' && empty($canEditPartialCurrentData)) disabled @endif
+                        <label for="comentario" class="inline-block mb-2 text-slate-600 font-medium">Comentario / Observaciones *</label>
+                        <textarea id="comentario" name="comentario" rows="3" required @if(($partialMode ?? false) && trim((string) data_get($tempData, 'comentario_vista3', '')) !== '' && empty($canEditPartialCurrentData)) disabled @endif
                             class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
-                            placeholder="Añade una observación sobre los datos revisados...">{{ old('comentario', $tempData['comentario_devolucion'] ?? $tempData['comentario_vista3'] ?? '') }}</textarea>
+                            placeholder="Añade una observación sobre los datos revisados...">{{ old('comentario', $tempData['comentario_vista3'] ?? '') }}</textarea>
+                        @if(isset($errors) && $errors->has('comentario'))
+                            <p class="mt-1 text-xs text-danger">{{ $errors->first('comentario') }}</p>
+                        @endif
                     </div>
 
                     <div class="mt-6 flex flex-wrap items-center justify-end gap-3">

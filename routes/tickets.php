@@ -12,8 +12,13 @@ Route::middleware('erp.module:tickets')->group(function () {
     Route::get('/modulos/tickets/latest-row', [TicketsController::class, 'latestRow'])->name('modules.tickets.latestRow');
     Route::post('/modulos/tickets', [TicketsController::class, 'store'])->name('modules.tickets.store');
     Route::get('/modulos/tickets/{ticketId}/vistas/{vistaId}', [TicketsController::class, 'showVista'])->name('modules.tickets.show.vista');
+    Route::get('/modulos/tickets/{ticketId}/vistas/{vistaId}/opciones', [TicketsController::class, 'refreshAssignmentOptions'])
+        ->name('modules.tickets.assignment-options');
     Route::get('/modulos/tickets/{ticketId}/vistas-disponibles', [TicketsController::class, 'availableViews'])->name('modules.tickets.available-views');
     Route::get('/modulos/tickets/{ticketId}/flujo-estado', [TicketsController::class, 'flowStatus'])->name('modules.tickets.flow-status');
+    Route::post('/modulos/tickets/{ticketId}/vistas/{vistaId}/regresar', [TicketsController::class, 'regressToView'])
+        ->middleware('erp.action:tickets,regresar')
+        ->name('modules.tickets.regress');
     Route::get('/modulos/tickets/{ticketId}', [TicketsController::class, 'show'])->name('modules.tickets.show');
     Route::post('/modulos/tickets/{ticketId}/cancelar', [TicketsController::class, 'cancel'])->name('modules.tickets.cancel');
     Route::post('/modulos/tickets/{ticketId}/avanzar', [TicketsController::class, 'advance'])->name('modules.tickets.advance');

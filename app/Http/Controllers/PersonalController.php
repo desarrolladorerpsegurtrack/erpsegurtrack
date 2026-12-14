@@ -29,14 +29,19 @@ class PersonalController extends Controller
 
         $search = trim((string) $request->input('q', ''));
         if ($search !== '') {
-            $baseQuery->where(function ($query) use ($search) {
-                $term = '%' . $search . '%';
-                $query
-                    ->where('p.dniPersonal', 'like', $term)
-                    ->orWhere('p.nombre', 'like', $term)
-                    ->orWhere('p.apellido', 'like', $term)
-                    ->orWhere('p.correo', 'like', $term)
-                    ->orWhere('c.descripcion', 'like', $term);
+            $terms = preg_split('/\s+/', $search, -1, PREG_SPLIT_NO_EMPTY);
+            $baseQuery->where(function ($query) use ($terms) {
+                foreach ($terms as $term) {
+                    $query->where(function ($termQuery) use ($term) {
+                        $pattern = '%' . $term . '%';
+                        $termQuery
+                            ->where('p.dniPersonal', 'like', $pattern)
+                            ->orWhere('p.nombre', 'like', $pattern)
+                            ->orWhere('p.apellido', 'like', $pattern)
+                            ->orWhere('p.correo', 'like', $pattern)
+                            ->orWhere('c.descripcion', 'like', $pattern);
+                    });
+                }
             });
         }
 
@@ -150,14 +155,19 @@ class PersonalController extends Controller
 
         $search = trim((string) $request->input('q', ''));
         if ($search !== '') {
-            $baseQuery->where(function ($query) use ($search) {
-                $term = '%' . $search . '%';
-                $query
-                    ->where('p.dniPersonal', 'like', $term)
-                    ->orWhere('p.nombre', 'like', $term)
-                    ->orWhere('p.apellido', 'like', $term)
-                    ->orWhere('p.correo', 'like', $term)
-                    ->orWhere('c.descripcion', 'like', $term);
+            $terms = preg_split('/\s+/', $search, -1, PREG_SPLIT_NO_EMPTY);
+            $baseQuery->where(function ($query) use ($terms) {
+                foreach ($terms as $term) {
+                    $query->where(function ($termQuery) use ($term) {
+                        $pattern = '%' . $term . '%';
+                        $termQuery
+                            ->where('p.dniPersonal', 'like', $pattern)
+                            ->orWhere('p.nombre', 'like', $pattern)
+                            ->orWhere('p.apellido', 'like', $pattern)
+                            ->orWhere('p.correo', 'like', $pattern)
+                            ->orWhere('c.descripcion', 'like', $pattern);
+                    });
+                }
             });
         }
 

@@ -1,6 +1,7 @@
 import '../css/programaciones-operaciones.css';
 import '../tailwise/css/vendors/leaflet.css';
 import '../tailwise/js/vendors/leaflet-map.js';
+import { copyTextToClipboard, formatWhatsAppMessage } from './programaciones-copy.js';
 
 const config = window.programacionesAttendanceConfig;
 const limaCenter = [-12.0464, -77.0428];
@@ -9,9 +10,6 @@ let lastGeocodeRequestAt = 0;
 let modal;
 let panelContainer;
 let errorContainer;
-let statusConfirmModal;
-let statusConfirmError;
-let pendingStatusChange;
 let savedChanges = false;
 
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({
@@ -68,98 +66,6 @@ const createModal = () => {
     document.body.appendChild(modal);
     panelContainer = modal.querySelector('[data-attendance-panels]');
     errorContainer = modal.querySelector('[data-attendance-error]');
-    createStatusConfirmModal();
-};
-
-const createStatusConfirmModal = () => {
-    statusConfirmModal = document.createElement('div');
-    statusConfirmModal.id = 'programaciones-status-confirm-modal';
-    statusConfirmModal.hidden = true;
-    statusConfirmModal.innerHTML = `
-        <section class="status-confirm-dialog" role="alertdialog" aria-modal="true" tabindex="-1"
-            aria-labelledby="programaciones-status-confirm-title"
-            aria-describedby="programaciones-status-confirm-message">
-            <header class="status-confirm-header">
-                <h2 id="programaciones-status-confirm-title">Confirmar cambio de estado</h2>
-                <button type="button" class="status-confirm-close" data-status-confirm-close aria-label="Cerrar">&times;</button>
-            </header>
-            <p id="programaciones-status-confirm-message" class="status-confirm-message" data-status-confirm-message></p>
-            <div class="status-confirm-error" data-status-confirm-error role="alert" hidden></div>
-            <footer class="status-confirm-actions">
-                <button type="button" class="status-confirm-button" data-status-confirm-no>No</button>
-                <button type="button" class="status-confirm-button status-confirm-button--yes" data-status-confirm-yes>Sí</button>
-            </footer>
-        </section>`;
-    document.body.appendChild(statusConfirmModal);
-    statusConfirmError = statusConfirmModal.querySelector('[data-status-confirm-error]');
-    statusConfirmModal.addEventListener('keydown', (event) => {
-        if (statusConfirmModal.hidden) {
-            return;
-        }
-
-        if (event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
-            return;
-        }
-
-        if (event.key === 'Tab') {
-            const focusable = [...statusConfirmModal.querySelectorAll('button:not(:disabled)')];
-            if (!focusable.length) {
-                event.preventDefault();
-                statusConfirmModal.querySelector('.status-confirm-dialog').focus();
-                return;
-            }
-
-            const first = focusable[0];
-            const last = focusable[focusable.length - 1];
-            if (event.shiftKey && document.activeElement === first) {
-                event.preventDefault();
-                last.focus();
-            } else if (!event.shiftKey && document.activeElement === last) {
-                event.preventDefault();
-                first.focus();
-            }
-        }
-    });
-};
-
-const openStatusConfirmation = (button) => {
-    const nextStatus = button.dataset.status;
-    const statusLabels = {
-        0: 'Programado',
-        1: 'En proceso',
-        2: 'Finalizado',
-    };
-    const currentLabel = statusLabels[button.dataset.currentStatus];
-    const nextLabel = statusLabels[nextStatus];
-    pendingStatusChange = {
-        button,
-        panel: button.closest('[data-attendance-panel]'),
-        operationId: Number(button.dataset.operationId),
-        serviceId: Number(button.dataset.serviceId),
-        plate: button.dataset.plate,
-        status: nextStatus,
-    };
-    statusConfirmModal.querySelector('[data-status-confirm-message]').textContent =
-        `¿Estás seguro de que quieres cambiar el estado de ${currentLabel} a ${nextLabel}?`;
-    statusConfirmError.textContent = '';
-    statusConfirmError.hidden = true;
-    statusConfirmModal.hidden = false;
-    statusConfirmModal.querySelector('[data-status-confirm-yes]').focus();
-};
-
-const closeStatusConfirmation = () => {
-    if (statusConfirmModal.querySelector('[data-status-confirm-yes]').disabled) {
-        return;
-    }
-
-    const trigger = pendingStatusChange?.button;
-    statusConfirmModal.hidden = true;
-    pendingStatusChange = null;
-    if (trigger?.isConnected) {
-        trigger.focus();
-    }
 };
 
 const assignmentKey = (assignment, operationId = assignment.operation_id) =>
@@ -211,6 +117,9 @@ const serviceDetails = (assignment) => {
                 <div><span>Contacto</span><strong>${escapeHtml(contact.name || '-')}</strong></div>
                 <div><span>Número de contacto</span><strong>${escapeHtml(contact.phone || '-')}</strong></div>
                 <div><span>Tipo de contacto</span><strong>${escapeHtml(contact.type || '-')}</strong></div>
+                <div><span>Inicio sugerido</span><strong>${escapeHtml(assignment.suggested_schedule?.start || '-')}</strong></div>
+                <div><span>Fin sugerido</span><strong>${escapeHtml(assignment.suggested_schedule?.end || '-')}</strong></div>
+                <div><span>Ubicación sugerida</span><strong>${escapeHtml(assignment.suggested_schedule?.location || '-')}</strong></div>
             </div>
             ${sensors.length || accessories.length ? `
                 <div class="attendance-components-list">
@@ -242,6 +151,10 @@ const renderServiceAssignments = (assignments, mode) => {
                     <div class="attendance-service-entry" data-service-row data-service-key="${escapeHtml(key)}"
                         data-operation-id="${Number(assignment.operation_id)}" data-ticket-id="${Number(ticketId)}"
                         data-service-id="${Number(assignment.service_id)}" data-service-plate="${escapeHtml(plate)}"
+                        data-suggested-start="${escapeHtml(assignment.suggested_schedule?.start || '')}"
+                        data-suggested-end="${escapeHtml(assignment.suggested_schedule?.end || '')}"
+                        data-suggested-location="${escapeHtml(assignment.suggested_schedule?.location || '')}"
+                        data-suggested-coordinates="${escapeHtml(assignment.suggested_schedule?.coordinates || '')}"
                         data-service-registered="${registered ? '1' : '0'}">
                         <div class="attendance-service-card ${registered ? 'is-registered' : ''}">
                             <label class="attendance-service-select">
@@ -277,10 +190,6 @@ const renderRegisteredTable = (records) => {
         const statusClass = record.status_code === '2'
             ? 'attendance-status--done'
             : (record.status_code === '0' ? 'attendance-status--scheduled' : 'attendance-status--pending');
-        const nextStatus = record.status_code === '2'
-            ? record.reopen_status_code
-            : (record.status_code === '0' ? '1' : '2');
-        const canEditStatus = config.canEditServiceStatus && record.editable !== false;
 
         return `
         <tr>
@@ -291,14 +200,10 @@ const renderRegisteredTable = (records) => {
             <td>${escapeHtml(record.start || '-')}</td>
             <td>${escapeHtml(record.end || '-')}</td>
             <td><span class="attendance-status ${statusClass}">${escapeHtml(record.status)}</span></td>
-            ${config.canEditServiceStatus ? `<td>${canEditStatus ? `<button type="button" class="attendance-button attendance-button--status" data-service-status
+            <td><button type="button" class="attendance-button attendance-button--copy" data-registered-copy
                 data-operation-id="${Number(record.operation_id || 0)}"
                 data-service-id="${Number(record.service_id || 0)}"
-                data-plate="${escapeHtml(record.plate)}"
-                data-current-status="${record.status_code}"
-                data-status="${nextStatus}">
-                Editar
-            </button>` : ''}</td>` : ''}
+                data-plate="${escapeHtml(record.plate)}">Copiar</button></td>
             <td>${escapeHtml(record.location || '-')}</td>
             <td>${escapeHtml(record.observation || '-')}</td>
         </tr>`;
@@ -307,62 +212,70 @@ const renderRegisteredTable = (records) => {
     return `
         <div class="attendance-registered-scroll">
             <table class="attendance-table attendance-table--registered">
-                <thead><tr><th>Gestión</th><th>Placa</th><th>Servicio</th><th>Técnicos</th><th>Inicio</th><th>Fin</th><th>Estado</th>${config.canEditServiceStatus ? '<th>Acción</th>' : ''}<th>Lugar</th><th>Comentario</th></tr></thead>
-                <tbody>${rows || `<tr><td colspan="${config.canEditServiceStatus ? '10' : '9'}" class="attendance-empty">Aún no hay servicios registrados.</td></tr>`}</tbody>
+                <thead><tr><th>Gestión</th><th>Placa</th><th>Servicio</th><th>Técnicos</th><th>Inicio</th><th>Fin</th><th>Estado</th><th>Copiar</th><th>Lugar</th><th>Comentario</th></tr></thead>
+                <tbody>${rows || '<tr><td colspan="10" class="attendance-empty">Aún no hay servicios registrados.</td></tr>'}</tbody>
             </table>
         </div>`;
 };
 
-const updateServiceStatus = async () => {
-    const change = pendingStatusChange;
-    if (!change) {
+const copyRegisteredRecord = async (button) => {
+    const panel = button.closest('[data-attendance-panel]');
+    const operation = panel.__operationsData.get(Number(button.dataset.operationId));
+    if (!operation) {
+        showError('No se encontró la gestión para copiar sus datos.');
         return;
     }
 
-    const confirmButton = statusConfirmModal.querySelector('[data-status-confirm-yes]');
-    const closeButtons = statusConfirmModal.querySelectorAll('[data-status-confirm-no], [data-status-confirm-close]');
-    confirmButton.disabled = true;
-    closeButtons.forEach((button) => { button.disabled = true; });
-    change.button.disabled = true;
-    statusConfirmModal.querySelector('.status-confirm-dialog').focus();
-
-    try {
-        const response = await fetch(config.serviceStatusUrlTemplate.replace('__OPERATION_ID__', String(change.operationId)), {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: {
-                Accept: 'application/json',
-                'Content-Type': 'application/json',
-                'X-CSRF-TOKEN': config.csrfToken,
-            },
-            body: JSON.stringify({
-                service_id: change.serviceId,
-                plate: change.plate,
-                status: change.status,
-            }),
-        });
-        if (!response.ok) {
-            throw new Error(await responseMessage(response));
-        }
-
-        const result = await response.json();
-        const operationData = change.panel.__operationsData.get(change.operationId);
-        operationData.assignments = result.assignments;
-        operationData.registered = result.registered;
-        operationData.operation.status = result.operation_status;
-        statusConfirmModal.hidden = true;
-        pendingStatusChange = null;
-        updateOperationListRow(change.operationId, result.operation_status);
-        refreshCombinedPanel(change.panel);
-        showSuccess(result.message);
-    } catch (error) {
-        statusConfirmError.textContent = error.message;
-        statusConfirmError.hidden = false;
-    } finally {
-        confirmButton.disabled = false;
-        closeButtons.forEach((button) => { button.disabled = false; });
-        change.button.disabled = false;
+    const serviceId = Number(button.dataset.serviceId);
+    const plate = String(button.dataset.plate || '').toLocaleUpperCase();
+    const record = operation.registered.find((item) =>
+        Number(item.service_id) === serviceId
+        && String(item.plate || '').toLocaleUpperCase() === plate
+    );
+    const assignment = operation.assignments.find((item) =>
+        Number(item.service_id) === serviceId
+        && String(item.plate || '').toLocaleUpperCase() === plate
+    );
+    if (!record || !assignment) {
+        showError('No se encontró la información completa del servicio para copiar.');
+        return;
     }
+
+    const companies = Array.isArray(operation.operation.companies) ? operation.operation.companies : [];
+    const details = {
+        company: companies.map((company) => company.name).filter(Boolean).join(', ') || operation.operation.client,
+        companies,
+        contactName: operation.operation.contact?.name || '',
+        contactPhone: operation.operation.contact?.phone || '',
+        contactType: operation.operation.contact?.type || '',
+        plate: record.plate,
+        vehicleBrand: assignment.vehicle_brand || '',
+        vehicleModel: assignment.vehicle_model || '',
+        ticket: operation.operation.ticket,
+        service: record.service_name || assignment.service_name,
+        equipment: assignment.equipment,
+        imei: assignment.imei,
+        phoneNumber: assignment.phone_number,
+        operator: assignment.operator,
+        technician: (record.technicians || []).map((technician) => technician.name).join(', '),
+        components: assignment.components,
+        startDateTime: record.start,
+        endDateTime: record.end,
+        location: record.location,
+        observation: record.observation,
+    };
+    const message = formatWhatsAppMessage(details, { start: record.start, end: record.end });
+    const copied = await copyTextToClipboard(message, 'No se pudo copiar el detalle de la programación:');
+    if (!copied) {
+        return;
+    }
+
+    button.textContent = '¡Copiado!';
+    window.setTimeout(() => {
+        if (button.isConnected) {
+            button.textContent = 'Copiar';
+        }
+    }, 1800);
 };
 
 const combinedPanel = (operations, mode) => {
@@ -370,7 +283,7 @@ const combinedPanel = (operations, mode) => {
         ...assignment,
         operation_id: Number(data.operation.id),
         ticket_id: Number(data.operation.ticket),
-        contact: data.operation.contact || {},
+        contact: assignment.contact || data.operation.contact || {},
     })));
     const registered = operations.flatMap((data) => data.registered.map((record) => ({
         ...record,
@@ -738,12 +651,15 @@ const selectedServiceRows = (panel) => [...panel.querySelectorAll('[data-service
 const normalizeDateTimeLocal = (value) => String(value || '').replace(' ', 'T').slice(0, 16);
 
 const applyReferenceDefaults = (panel) => {
-    const operationIds = [...new Set(selectedServiceRows(panel).map((row) => Number(row.dataset.operationId)))].sort();
-    const selectionKey = operationIds.join(',');
+    const selectedRows = selectedServiceRows(panel);
+    const operationIds = [...new Set(selectedRows.map((row) => Number(row.dataset.operationId)))].sort();
+    const selectionKey = selectedRows.map((row) => row.dataset.serviceKey).sort().join(',');
     if (selectionKey === panel.__referenceSelectionKey) {
         return;
     }
     panel.__referenceSelectionKey = selectionKey;
+    const message = panel.querySelector('[data-location-message]');
+    message.textContent = 'Escribe una dirección para ver sugerencias o selecciona un punto del mapa.';
 
     if (!operationIds.length) {
         panel.querySelector('[data-start]').value = '';
@@ -752,21 +668,29 @@ const applyReferenceDefaults = (panel) => {
         return;
     }
 
-    const references = operationIds.map((operationId) =>
-        panel.__operationsData.get(operationId)?.operation.client_reference || {}
-    );
+    const suggestions = selectedRows.map((row) => {
+        const [latitude = '', longitude = ''] = String(row.dataset.suggestedCoordinates || '')
+            .split(',')
+            .map((value) => value.trim());
+        return {
+            start: row.dataset.suggestedStart || '',
+            end: row.dataset.suggestedEnd || '',
+            location: row.dataset.suggestedLocation || '',
+            latitude,
+            longitude,
+        };
+    });
     const sharedValue = (key) => {
-        const values = references.map((reference) => String(reference[key] || '').trim());
-        return values.every((value) => value !== '' && value === values[0]) ? values[0] : '';
+        const values = suggestions.map((suggestion) => String(suggestion[key] || '').trim());
+        return values.length && values.every((value) => value !== '' && value === values[0]) ? values[0] : '';
     };
     const start = sharedValue('start');
     const end = sharedValue('end');
     const location = sharedValue('location');
     const latitude = sharedValue('latitude');
     const longitude = sharedValue('longitude');
-    const message = panel.querySelector('[data-location-message]');
     const hasConflictingReference = ['start', 'end', 'location', 'latitude', 'longitude'].some((key) => {
-        const values = references.map((reference) => String(reference[key] || '').trim());
+        const values = suggestions.map((suggestion) => String(suggestion[key] || '').trim());
         return values.some(Boolean) && !values.every((value) => value === values[0]);
     });
 
@@ -778,7 +702,7 @@ const applyReferenceDefaults = (panel) => {
         panel.__clearMapLocation?.();
     }
     if (hasConflictingReference) {
-        message.textContent = 'Las gestiones seleccionadas tienen fechas u ubicaciones distintas; completa valores comunes para programarlas juntas.';
+        message.textContent = 'Los vehículos seleccionados tienen datos particulares distintos. Selecciónalos por separado para respetar sus fechas y ubicaciones.';
     }
 };
 
@@ -1115,7 +1039,7 @@ const refreshCombinedPanel = (panel) => {
         ...assignment,
         operation_id: Number(data.operation.id),
         ticket_id: Number(data.operation.ticket),
-        contact: data.operation.contact || {},
+        contact: assignment.contact || data.operation.contact || {},
     })));
     const registered = operations.flatMap((data) => data.registered.map((record) => ({
         ...record,
@@ -1172,7 +1096,7 @@ const updateOperationListRow = (operationId, status) => {
         ? `<button type="button" class="programaciones-operation-action" data-operation-view="${operationId}">Ver</button>`
         : `<button type="button" class="programaciones-operation-action" data-operation-attend="${operationId}">Atender</button>`;
 
-    rowCheckbox.disabled = String(status) !== '0';
+    rowCheckbox.disabled = String(status) === '2';
     if (rowCheckbox.disabled && rowCheckbox.checked) {
         rowCheckbox.checked = false;
         rowCheckbox.dispatchEvent(new Event('change', { bubbles: true }));
@@ -1299,19 +1223,9 @@ const initBulkAttendButton = () => {
     });
 
     document.addEventListener('click', (event) => {
-        if (event.target.closest('[data-status-confirm-close], [data-status-confirm-no]')) {
-            closeStatusConfirmation();
-            return;
-        }
-
-        if (event.target.closest('[data-status-confirm-yes]')) {
-            updateServiceStatus();
-            return;
-        }
-
-        const statusButton = event.target.closest('[data-service-status]');
-        if (statusButton) {
-            openStatusConfirmation(statusButton);
+        const copyButton = event.target.closest('[data-registered-copy]');
+        if (copyButton) {
+            copyRegisteredRecord(copyButton);
             return;
         }
 

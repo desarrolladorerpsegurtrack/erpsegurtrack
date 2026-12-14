@@ -68,7 +68,7 @@ class VehicleComponentServiceTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_it_reads_only_active_sensors_and_accessories_already_linked_to_the_vehicle(): void
+    public function test_it_reads_active_sensors_accessories_and_no_mobile_equipment_linked_to_the_vehicle(): void
     {
         DB::table('tipoelemento')->insert([
             ['idtipoElemento' => 1, 'nombre' => 'Sensor'],
@@ -80,18 +80,21 @@ class VehicleComponentServiceTest extends TestCase
             ['idalmacen' => 502, 'tipoElemento_idtipoElemento' => 2, 'detalle' => 'Botón de pánico', 'usaRedMovil' => 'S'],
             ['idalmacen' => 503, 'tipoElemento_idtipoElemento' => 3, 'detalle' => 'GPS principal', 'usaRedMovil' => 'S'],
             ['idalmacen' => 504, 'tipoElemento_idtipoElemento' => 1, 'detalle' => 'Sensor dado de baja', 'usaRedMovil' => 'N'],
+            ['idalmacen' => 505, 'tipoElemento_idtipoElemento' => 3, 'detalle' => 'Equipo sin red móvil', 'usaRedMovil' => 'N'],
         ]);
         DB::table('elementoalmacen')->insert([
             ['imei' => 'SENSOR-IMEI', 'dispositivo_iddispositivo' => 501],
             ['imei' => 'ACCESSORY-IMEI', 'dispositivo_iddispositivo' => 502],
             ['imei' => 'GPS-IMEI', 'dispositivo_iddispositivo' => 503],
             ['imei' => 'INACTIVE-IMEI', 'dispositivo_iddispositivo' => 504],
+            ['imei' => 'NO-MOBILE-IMEI', 'dispositivo_iddispositivo' => 505],
         ]);
         DB::table('dispositivocliente')->insert([
             ['iddispositivoCliente' => 'SENSOR-IMEI', 'vehiculo_placa' => 'ABC-123', 'estado' => '1'],
             ['iddispositivoCliente' => 'ACCESSORY-IMEI', 'vehiculo_placa' => 'ABC-123', 'estado' => '1'],
             ['iddispositivoCliente' => 'GPS-IMEI', 'vehiculo_placa' => 'ABC-123', 'estado' => '1'],
             ['iddispositivoCliente' => 'INACTIVE-IMEI', 'vehiculo_placa' => 'ABC-123', 'estado' => '0'],
+            ['iddispositivoCliente' => 'NO-MOBILE-IMEI', 'vehiculo_placa' => 'ABC-123', 'estado' => '1'],
             ['iddispositivoCliente' => 'OTHER-IMEI', 'vehiculo_placa' => 'XYZ-987', 'estado' => '1'],
         ]);
 
@@ -101,7 +104,7 @@ class VehicleComponentServiceTest extends TestCase
             'componentesTitle' => 'Accesorios',
         ])->render();
 
-        $this->assertCount(2, $components);
+        $this->assertCount(3, $components);
         $this->assertSame('SENSOR-IMEI', $components[0]->imei);
         $this->assertSame('Sensor de combustible', $components[0]->producto);
         $this->assertSame('Sensor', $components[0]->categoria);
@@ -110,6 +113,9 @@ class VehicleComponentServiceTest extends TestCase
         $this->assertSame('Botón de pánico', $components[1]->producto);
         $this->assertSame('Accesorio', $components[1]->categoria);
         $this->assertSame('Sí', $components[1]->usa_red_movil_label);
+        $this->assertSame('NO-MOBILE-IMEI', $components[2]->imei);
+        $this->assertSame('Equipo sin red móvil', $components[2]->producto);
+        $this->assertSame('Equipo', $components[2]->categoria);
         $this->assertStringContainsString('ACCESSORY-IMEI', $html);
         $this->assertFalse(Schema::hasTable('vehiculo_componente'));
     }
@@ -150,7 +156,7 @@ class VehicleComponentServiceTest extends TestCase
         $this->assertStringContainsString('width:360px;min-width:360px;max-width:360px;flex:0 0 360px;', $html);
         $this->assertStringContainsString('flex min-h-8 items-center justify-between', $html);
         $this->assertStringContainsString('mt-3 min-h-10 break-words', $html);
-        $this->assertStringContainsString('Agregar Accesorio o sensor', $html);
+        $this->assertStringContainsString('Agregar dispositivo', $html);
         $this->assertStringContainsString('Desactivar', $html);
         $this->assertStringContainsString('disabled', $html);
         $this->assertStringContainsString('vehicle-component-modal-backdrop', $html);
@@ -180,12 +186,12 @@ class VehicleComponentServiceTest extends TestCase
         $this->assertStringContainsString('Tipo: Sensor', $html);
         $this->assertStringContainsString('width:360px;min-width:360px;max-width:360px;flex:0 0 360px;', $html);
         $this->assertStringNotContainsString('Desactivar', $html);
-        $this->assertStringNotContainsString('Agregar Accesorio o sensor', $html);
+        $this->assertStringNotContainsString('Agregar dispositivo', $html);
         $this->assertStringNotContainsString('vehicle-components-add-dialog', $html);
         $this->assertStringNotContainsString('vehicle-components-deactivate-dialog', $html);
     }
 
-    public function test_available_components_are_limited_to_unassigned_sensors_and_accessories_in_stock(): void
+    public function test_available_components_include_unassigned_no_mobile_equipment_in_stock(): void
     {
         DB::table('tipoelemento')->insert([
             ['idtipoElemento' => 1, 'nombre' => 'Sensor'],
@@ -193,16 +199,18 @@ class VehicleComponentServiceTest extends TestCase
             ['idtipoElemento' => 3, 'nombre' => 'GPS'],
         ]);
         DB::table('almacen')->insert([
-            ['idalmacen' => 501, 'tipoElemento_idtipoElemento' => 1, 'detalle' => 'Sensor de combustible'],
-            ['idalmacen' => 502, 'tipoElemento_idtipoElemento' => 2, 'detalle' => 'Botón de pánico'],
-            ['idalmacen' => 503, 'tipoElemento_idtipoElemento' => 3, 'detalle' => 'GPS principal'],
-            ['idalmacen' => 504, 'tipoElemento_idtipoElemento' => 1, 'detalle' => 'Sensor sin stock'],
+            ['idalmacen' => 501, 'tipoElemento_idtipoElemento' => 1, 'detalle' => 'Sensor de combustible', 'usaRedMovil' => null],
+            ['idalmacen' => 502, 'tipoElemento_idtipoElemento' => 2, 'detalle' => 'Botón de pánico', 'usaRedMovil' => null],
+            ['idalmacen' => 503, 'tipoElemento_idtipoElemento' => 3, 'detalle' => 'GPS principal', 'usaRedMovil' => 'S'],
+            ['idalmacen' => 504, 'tipoElemento_idtipoElemento' => 1, 'detalle' => 'Sensor sin stock', 'usaRedMovil' => null],
+            ['idalmacen' => 505, 'tipoElemento_idtipoElemento' => 3, 'detalle' => 'Equipo sin red móvil', 'usaRedMovil' => 'N'],
         ]);
         DB::table('elementoalmacen')->insert([
             ['imei' => 'AVAILABLE-SENSOR', 'dispositivo_iddispositivo' => 501, 'estado' => 1],
             ['imei' => 'AVAILABLE-ACCESSORY', 'dispositivo_iddispositivo' => 502, 'estado' => 2],
             ['imei' => 'ACTIVE-GPS', 'dispositivo_iddispositivo' => 503, 'estado' => 1],
             ['imei' => 'OUT-OF-STOCK', 'dispositivo_iddispositivo' => 504, 'estado' => 0],
+            ['imei' => 'AVAILABLE-NO-MOBILE', 'dispositivo_iddispositivo' => 505, 'estado' => 1],
         ]);
         DB::table('dispositivocliente')->insert([
             ['iddispositivoCliente' => 'AVAILABLE-ACCESSORY', 'vehiculo_placa' => 'ABC-123', 'estado' => '1'],
@@ -211,18 +219,20 @@ class VehicleComponentServiceTest extends TestCase
 
         $available = app(VehicleComponentService::class)->availableForAssignment();
 
-        $this->assertSame(['AVAILABLE-SENSOR'], $available->pluck('imei')->all());
+        $this->assertSame(['AVAILABLE-SENSOR', 'AVAILABLE-NO-MOBILE'], $available->pluck('imei')->all());
         $this->assertSame('Sensor', $available->first()->categoria);
+        $this->assertSame('GPS', $available->last()->categoria);
     }
 
     public function test_component_can_be_added_and_deactivated_without_becoming_available_in_stock(): void
     {
         config(['locks.enabled' => false]);
-        DB::table('tipoelemento')->insert(['idtipoElemento' => 1, 'nombre' => 'Sensor']);
+        DB::table('tipoelemento')->insert(['idtipoElemento' => 1, 'nombre' => 'Equipo']);
         DB::table('almacen')->insert([
             'idalmacen' => 601,
             'tipoElemento_idtipoElemento' => 1,
-            'detalle' => 'Sensor de temperatura',
+            'detalle' => 'Equipo sin red móvil',
+            'usaRedMovil' => 'N',
         ]);
         DB::table('elementoalmacen')->insert([
             'imei' => 'SENSOR-TO-LINK',

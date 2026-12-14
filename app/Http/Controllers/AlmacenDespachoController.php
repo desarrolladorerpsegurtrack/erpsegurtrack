@@ -40,7 +40,12 @@ class AlmacenDespachoController extends Controller
             ->where('vista3_history.vista_idvista', 3)
             ->groupBy('vista3_history.ticket_idticket');
 
-        $dispatchStatusExpression = "CASE WHEN LOWER(TRIM(COALESCE(dispatch.resultado, ''))) IN ('completado', 'finalizado') THEN 'Despachado' ELSE 'En proceso' END";
+        $dispatchStatusExpression = "CASE
+            WHEN LOWER(TRIM(COALESCE(dispatch.resultado, ''))) IN ('completado', 'finalizado') THEN 'Despachado'
+            WHEN LOWER(TRIM(COALESCE(dispatch.resultado, ''))) = 'pendiente'
+                AND LOWER(TRIM(COALESCE(dispatch.detalle, ''))) LIKE 'avance parcial:%' THEN 'Parcial'
+            ELSE 'En proceso'
+        END";
 
         $clientLabel = DB::table('cotizacion as c')
             ->leftJoin('cliente as cli', 'c.cliente_idcliente', '=', 'cli.idcliente')
@@ -72,6 +77,8 @@ class AlmacenDespachoController extends Controller
                 DB::raw('COALESCE(dispatch.fechaejecucion, vista1.fechaejecucion) as fechaejecucion'),
             )->selectRaw($dispatchStatusExpression . ' as despacho_estado')
             ->selectSub($clientLabel, 'cliente');
+
+        $query->whereRaw("LOWER(TRIM(COALESCE(t.estado, ''))) <> ?", ['anulado']);
 
         if (!$isAdmin) {
             $query->where(function ($visibilityQuery) use ($currentUser) {
@@ -146,7 +153,7 @@ class AlmacenDespachoController extends Controller
                 'vistaId' => 2,
                 'return_to' => 'dispatch',
             ]));
-            $actionLabel = $allViewsComplete ? 'Ver' : 'Atender';
+            $actionLabel = $dispatchComplete ? 'Ver' : 'Atender';
             $row->action_link = '<a href="' . $vista2Url .
                 '" aria-label="' . $actionLabel . ' la gestión ' . e((string) $ticketId) .
                 '" style="display:inline-flex;align-items:center;gap:6px;background-color:#B41B29;color:#fff;border-radius:6px;padding:6px 12px;font-weight:600;">' .
@@ -155,6 +162,7 @@ class AlmacenDespachoController extends Controller
             $status = (string) $row->despacho_estado;
             $statusColors = match (mb_strtolower($status)) {
                 'en proceso' => ['bg' => '#cffafe', 'text' => '#0e7490'],
+                'parcial' => ['bg' => '#fef3c7', 'text' => '#b45309'],
                 'despachado' => ['bg' => '#dcfce7', 'text' => '#15803d'],
                 default => ['bg' => '#f9fafb', 'text' => '#6b7280'],
             };
@@ -191,6 +199,7 @@ class AlmacenDespachoController extends Controller
                     'type' => 'select',
                     'options' => [
                         ['value' => 'En proceso', 'label' => 'En proceso'],
+                        ['value' => 'Parcial', 'label' => 'Parcial'],
                         ['value' => 'Despachado', 'label' => 'Despachado'],
                     ],
                     'placeholder' => 'Todos los estados',

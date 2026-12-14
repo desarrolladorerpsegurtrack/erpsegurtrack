@@ -151,6 +151,83 @@ class CxcCreditNoteApplicationTest extends TestCase
         $this->assertSame(40.0, (float) $result['cash_applied']);
     }
 
+    public function test_credit_note_reduces_the_autodetraccion_base_and_keeps_the_payment_movement(): void
+    {
+        DB::table('nota_credito')->where('idnotacredito', 1)->update(['monto' => 110]);
+        $cxcId = $this->createCxc(1210);
+
+        $result = (new CxcService())->procesarPagoGrupo([$cxcId], [
+            'entidadBancaria_identidadBancaria' => 1,
+            'formaPago_idformaPago' => 1,
+            'tipoCobro_idtipoCobros' => 5,
+            'moneda_idmoneda' => 1,
+            'modo_pago' => 'total',
+            'montoPago' => 1100,
+            'monto_factura' => 1210,
+            'fechaPago' => '2026-10-16',
+            'nota_credito_ids' => [1],
+            'withholding_decision' => 'full_pending',
+            'docReferencia' => 'F00-111',
+            'descripcion' => 'Pago total con nota y autodetracción pendiente',
+        ]);
+
+        $this->assertSame(110.0, (float) $result['monto_nota_credito_aplicado']);
+        $this->assertSame(132.0, (float) $result['withholding_pending']);
+        $this->assertSame(968.0, (float) $result['cash_applied']);
+        $this->assertSame(132.0, (float) $result['remaining_debt']);
+        $this->assertSame(1100.0, (float) DB::table('bancos')->where('tipoMov', 'I')->value('monto'));
+
+        $pendingWithholding = DB::table('detallecxc')
+            ->where('cuentasPorCobrar_idcuentasPorCobrar', $cxcId)
+            ->where('estado', '0')
+            ->where('descripcion', 'like', 'Detracción pendiente:%')
+            ->first();
+
+        $this->assertNotNull($pendingWithholding);
+        $this->assertNotNull($pendingWithholding->bancos_idbancos);
+        $this->assertSame(132.0, (float) DB::table('cuentasporcobrar')
+            ->where('idcuentasPorCobrar', $cxcId)
+            ->value('montoActual'));
+    }
+
+    public function test_pending_autodetraccion_links_to_group_payment_when_note_credit_covers_one_receivable(): void
+    {
+        DB::table('nota_credito')->where('idnotacredito', 1)->update(['monto' => 110]);
+        $creditCoveredCxcId = $this->createCxc(110);
+        $cashPaidCxcId = $this->createCxc(1100);
+
+        $result = (new CxcService())->procesarPagoGrupo([$creditCoveredCxcId, $cashPaidCxcId], [
+            'entidadBancaria_identidadBancaria' => 1,
+            'formaPago_idformaPago' => 1,
+            'tipoCobro_idtipoCobros' => 5,
+            'moneda_idmoneda' => 1,
+            'modo_pago' => 'total',
+            'montoPago' => 1100,
+            'monto_factura' => 1210,
+            'fechaPago' => '2026-10-16',
+            'nota_credito_ids' => [1],
+            'withholding_decision' => 'full_pending',
+            'renewal_cxc_id' => $cashPaidCxcId,
+            'renewal_cxc_ids' => [$cashPaidCxcId],
+            'docReferencia' => 'F00-111',
+            'descripcion' => 'Cobro agrupado con nota y autodetracción pendiente',
+        ]);
+
+        $pendingWithholding = DB::table('detallecxc')
+            ->whereIn('cuentasPorCobrar_idcuentasPorCobrar', [$creditCoveredCxcId, $cashPaidCxcId])
+            ->where('estado', '0')
+            ->where('descripcion', 'like', 'Detracción pendiente:%')
+            ->get();
+
+        $this->assertSame(132.0, (float) $result['withholding_pending']);
+        $this->assertCount(2, $pendingWithholding);
+        $this->assertNotNull($pendingWithholding->firstWhere(
+            'cuentasPorCobrar_idcuentasPorCobrar',
+            $creditCoveredCxcId
+        )?->bancos_idbancos);
+        $this->assertSame(1100.0, (float) DB::table('bancos')->where('tipoMov', 'I')->sum('monto'));
+    }
+
     public function test_reverting_a_note_only_payment_releases_the_note_balance(): void
     {
         Carbon::setTestNow('2026-10-16 12:00:00');

@@ -20,7 +20,7 @@ class ActualizarEstadosProgramacionesTest extends TestCase
         Carbon::setTestNow('2026-12-04 10:00:00');
         Schema::create('detalleOperacion', function (Blueprint $table): void {
             $table->increments('iddetalleOperacion');
-            $table->dateTime('fechaHoraInicio')->nullable();
+            $table->dateTime('fechaHoraInicioProgramada')->nullable();
             $table->string('estado', 1)->nullable();
         });
     }
@@ -35,12 +35,12 @@ class ActualizarEstadosProgramacionesTest extends TestCase
     public function test_scheduler_promotes_only_scheduled_details_whose_start_date_has_arrived(): void
     {
         DB::table('detalleOperacion')->insert([
-            ['iddetalleOperacion' => 1, 'fechaHoraInicio' => '2026-12-03 09:00:00', 'estado' => '0'],
-            ['iddetalleOperacion' => 2, 'fechaHoraInicio' => '2026-12-04 23:59:00', 'estado' => '0'],
-            ['iddetalleOperacion' => 3, 'fechaHoraInicio' => '2026-12-05 08:00:00', 'estado' => '0'],
-            ['iddetalleOperacion' => 4, 'fechaHoraInicio' => '2026-12-03 09:00:00', 'estado' => '1'],
-            ['iddetalleOperacion' => 5, 'fechaHoraInicio' => '2026-12-03 09:00:00', 'estado' => '2'],
-            ['iddetalleOperacion' => 6, 'fechaHoraInicio' => null, 'estado' => '0'],
+            ['iddetalleOperacion' => 1, 'fechaHoraInicioProgramada' => '2026-12-03 09:00:00', 'estado' => '0'],
+            ['iddetalleOperacion' => 2, 'fechaHoraInicioProgramada' => '2026-12-04 23:59:00', 'estado' => '0'],
+            ['iddetalleOperacion' => 3, 'fechaHoraInicioProgramada' => '2026-12-05 08:00:00', 'estado' => '0'],
+            ['iddetalleOperacion' => 4, 'fechaHoraInicioProgramada' => '2026-12-03 09:00:00', 'estado' => '1'],
+            ['iddetalleOperacion' => 5, 'fechaHoraInicioProgramada' => '2026-12-03 09:00:00', 'estado' => '2'],
+            ['iddetalleOperacion' => 6, 'fechaHoraInicioProgramada' => null, 'estado' => '0'],
         ]);
 
         $this->artisan('programaciones:actualizar-estados')

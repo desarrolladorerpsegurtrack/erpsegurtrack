@@ -572,8 +572,8 @@ class TicketVehicleCreationValidationTest extends TestCase
         });
 
         DB::table('tipooperacion')->insert([
-            'nomenclatura' => 'NP',
-            'detalle' => 'Nuevo Pedido',
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
         ]);
         $controller = app(\App\Http\Controllers\CotizacionController::class);
         $createTicket = new \ReflectionMethod(
@@ -584,7 +584,7 @@ class TicketVehicleCreationValidationTest extends TestCase
 
         $this->assertSame('Pendiente', DB::table('ticket')->where('idticket', $ticketId)->value('estado'));
         $this->assertSame(
-            'NP',
+            'NI',
             DB::table('tipooperacion')
                 ->join('ticket', 'ticket.tipoOperacion_idtipoOperacion', '=', 'tipooperacion.idtipoOperacion')
                 ->where('ticket.idticket', $ticketId)

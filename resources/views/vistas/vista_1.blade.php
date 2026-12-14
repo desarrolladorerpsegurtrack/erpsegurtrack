@@ -269,7 +269,7 @@
                         </div>
                     </div>
 
-                    <form id="asignacion-form" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista" @if($partialMode ?? false) novalidate @endif>
+                    <form id="asignacion-form" method="POST" action="{{ $advanceUrl ?? '#' }}" data-options-refresh-url="{{ route('modules.tickets.assignment-options', ['ticketId' => $ticket->idticket, 'vistaId' => 1]) }}" data-lock-action="ticket.vista" @if($partialMode ?? false) novalidate @endif>
                         @csrf
                         <input type="hidden" name="current_vista_id" value="{{ $vista->idvista ?? '' }}">
                         <input type="hidden" name="action" value="{{ $actionValue ?? 'save' }}">
@@ -300,7 +300,7 @@
                                     ->unique()
                                     ->all();
                                 $categoriasAsignacion = array_intersect_key($categoriasAsignacion, array_flip($categoriasDisponibles));
-                                $tablaMinWidth = 1044 + (count($categoriasAsignacion) * 320);
+                                $tablaMinWidth = 1116 + (count($categoriasAsignacion) * 320);
                             @endphp
                             <div id="form-validation-error" class="hidden mb-4 rounded-md border border-danger/20 bg-danger/10 px-4 py-3 text-sm text-danger"></div>
                             <div class="mb-6 w-full min-w-0 max-w-full overflow-hidden rounded-3xl border border-slate-300 bg-slate-50 shadow-sm">
@@ -315,6 +315,7 @@
                                                     aria-label="Marcar o desmarcar todas las filas">
                                             </th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 300px;">Producto</th>
+                                            <th class="whitespace-nowrap px-4 py-3 text-center" style="width: 72px;">Mapa</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 220px;">Placa / Vehículo</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 240px;">Operador</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 220px;">Plataforma</th>
@@ -346,6 +347,19 @@
                                                         "operadores.{$item->iddetalleCotizacion}.{$i}",
                                                         $item->operadores_seleccionados[$i] ?? $planOperator
                                                     );
+                                                    $vehicleProgramming = old(
+                                                        "vehiculo_programacion.{$item->iddetalleCotizacion}.{$i}",
+                                                        data_get($tempData ?? [], "vehiculo_programacion.{$item->iddetalleCotizacion}.{$i}", [])
+                                                    );
+                                                    $vehicleProgramming = is_array($vehicleProgramming) ? $vehicleProgramming : [];
+                                                    $vehicleProgrammingFields = [
+                                                        'fecha_inicio' => $vehicleProgramming['fecha_inicio'] ?? '',
+                                                        'fecha_fin' => $vehicleProgramming['fecha_fin'] ?? '',
+                                                        'ubicacion' => $vehicleProgramming['ubicacion'] ?? '',
+                                                        'latitud' => $vehicleProgramming['latitud'] ?? '',
+                                                        'longitud' => $vehicleProgramming['longitud'] ?? '',
+                                                        'contacto_idcontacto' => $vehicleProgramming['contacto_idcontacto'] ?? '',
+                                                    ];
                                                 @endphp
                                                 <tr class="planes-container border-t border-slate-300 {{ $isPersistedUnit ? 'bg-slate-100 opacity-75' : 'bg-white' }}"
                                                     data-input-name="planes[{{ $item->iddetalleCotizacion }}][{{ $i }}][]"
@@ -369,6 +383,22 @@
                                                                 {{ $item->producto }}</div>
                                                         </div>
                                                     </td>
+                                                    <td data-label="Mapa" class="px-4 py-4 text-center vertical-align-middle">
+                                                        @foreach($vehicleProgrammingFields as $field => $value)
+                                                            <input type="hidden"
+                                                                name="vehiculo_programacion[{{ $item->iddetalleCotizacion }}][{{ $i }}][{{ $field }}]"
+                                                                value="{{ $value }}" data-vehicle-programming-field="{{ $field }}">
+                                                        @endforeach
+                                                        <button type="button"
+                                                            class="inline-flex flex-col items-center justify-center gap-1 rounded-md border border-slate-300 p-2 text-slate-600 transition hover:bg-slate-100 {{ collect($vehicleProgrammingFields)->filter(fn ($value) => trim((string) $value) !== '')->isNotEmpty() ? 'is-configured' : '' }}"
+                                                            title="Personalizar programación" aria-label="Personalizar programación de {{ $item->producto }}" data-vehicle-programming-open
+                                                            @disabled($isPersistedUnit || (($partialMode ?? false) && collect($vehicleProgrammingFields)->filter(fn ($value) => trim((string) $value) !== '')->isNotEmpty() && empty($canCorrectVista1Assignments)))>
+                                                            <i data-lucide="map-pin" class="h-4 w-4" aria-hidden="true"></i>
+                                                            <span class="text-[10px] leading-none" data-vehicle-programming-status>
+                                                                {{ collect($vehicleProgrammingFields)->filter(fn ($value) => trim((string) $value) !== '')->isNotEmpty() ? 'Configurado' : 'Configurar' }}
+                                                            </span>
+                                                        </button>
+                                                    </td>
 
                                                     <td data-label="Placa / Vehículo" class="px-4 py-4 vertical-align-middle">
                                                         @php
@@ -378,6 +408,7 @@
                                                         <div class="w-full">
                                                             <select name="placas[{{ $item->iddetalleCotizacion }}][{{ $i }}]"
                                                                 class="tom-select placa-select w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-primary focus:ring-1 focus:ring-primary"
+                                                                data-refresh-list="vehicles"
                                                                 data-placeholder="Selecciona placa" @if($isPersistedUnit || (($partialMode ?? false) && trim((string) $selectedPlaca) !== '' && empty($canCorrectVista1Assignments))) disabled @endif>
                                                                 <option value="">Selecciona placa</option>
                                                                 @if($selectedPlaca && !collect($vehiculos ?? [])->pluck('placa')->contains($selectedPlaca))
@@ -397,6 +428,7 @@
                                                         <div class="w-full">
                                                             <select name="operadores[{{ $item->iddetalleCotizacion }}][{{ $i }}]"
                                                                 class="tom-select operator-select w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-primary focus:ring-1 focus:ring-primary"
+                                                                data-refresh-list="operators"
                                                                 data-placeholder="Selecciona operador" @if($isPersistedUnit || (($partialMode ?? false) && trim((string) $selectedOperator) !== '' && empty($canCorrectVista1Assignments))) disabled @endif>
                                                                 <option value="">Selecciona operador</option>
                                                                 @foreach($operadores ?? [] as $operador)
@@ -446,6 +478,571 @@
                                     </table>
                                 </div>
                             </div>
+                            <style>
+                                button[data-vehicle-programming-open].is-configured {
+                                    border-color: #86d7bd !important;
+                                    background: #ecfdf5 !important;
+                                    color: #067a55 !important;
+                                }
+
+                                button[data-vehicle-programming-open].is-configured:hover {
+                                    border-color: #5fc6a5 !important;
+                                    background: #d9f8ec !important;
+                                }
+
+                                #modal-programacion-vehiculo {
+                                    position: fixed !important;
+                                    inset: 0 !important;
+                                    z-index: 2147483647 !important;
+                                    display: none !important;
+                                    align-items: center !important;
+                                    justify-content: center !important;
+                                    padding: 20px !important;
+                                    background: rgba(15, 23, 42, .76) !important;
+                                    backdrop-filter: blur(2px);
+                                    color: #172033;
+                                    font: 14px/1.45 "Inter", "Segoe UI", system-ui, sans-serif;
+                                }
+
+                                #modal-programacion-vehiculo.is-open {
+                                    display: flex !important;
+                                }
+
+                                #modal-programacion-vehiculo,
+                                #modal-programacion-vehiculo * {
+                                    box-sizing: border-box;
+                                }
+
+                                #modal-programacion-vehiculo button,
+                                #modal-programacion-vehiculo input,
+                                #modal-programacion-vehiculo select {
+                                    font: inherit;
+                                }
+
+                                #modal-programacion-vehiculo > section {
+                                    display: flex;
+                                    width: min(1040px, 100%);
+                                    max-width: min(1040px, 100%);
+                                    max-height: min(860px, calc(100vh - 40px));
+                                    flex-direction: column;
+                                    overflow: hidden;
+                                    border: 1px solid #e1e5ea;
+                                    border-radius: 16px;
+                                    background: #fff;
+                                    box-shadow: 0 24px 70px rgba(0, 0, 0, .35);
+                                }
+
+                                #modal-programacion-vehiculo header {
+                                    display: flex;
+                                    align-items: flex-start;
+                                    justify-content: space-between;
+                                    gap: 16px;
+                                    flex: none;
+                                    padding: 18px 22px;
+                                    border-bottom: 1px solid #e5e7eb;
+                                    background: #fff;
+                                }
+
+                                #modal-programacion-vehiculo header h2 {
+                                    margin: 0;
+                                    color: #172033;
+                                    font-size: 17px;
+                                    font-weight: 700;
+                                }
+
+                                #modal-programacion-vehiculo header p {
+                                    margin: 4px 0 0;
+                                    color: #64748b;
+                                    font-size: 12px;
+                                }
+
+                                #modal-programacion-vehiculo header button {
+                                    display: grid;
+                                    width: 34px;
+                                    height: 34px;
+                                    flex: none;
+                                    place-items: center;
+                                    border: 1px solid #dbe1e8;
+                                    border-radius: 8px;
+                                    background: #fff;
+                                    color: #64748b;
+                                    cursor: pointer;
+                                }
+
+                                #modal-programacion-vehiculo header button:hover {
+                                    background: #f1f5f9;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-programming-body {
+                                    min-height: 0;
+                                    flex: 1;
+                                    overflow-y: auto;
+                                    padding: 15px 15px;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-programming-columns {
+                                    display: grid;
+                                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                                    gap: 22px;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-programming-contact,
+                                #modal-programacion-vehiculo .vehicle-programming-schedule {
+                                    min-width: 0;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-programming-contact {
+                                    padding-right: 20px;
+                                    border-right: 1px solid #e8ebef;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-contact-toolbar,
+                                #modal-programacion-vehiculo .vehicle-contact-search {
+                                    display: flex;
+                                    align-items: center;
+                                    justify-content: space-between;
+                                    gap: 8px;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-contact-search {
+                                    position: relative;
+                                    margin: 15px 0 12px;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-contact-search input {
+                                    width: 100%;
+                                    padding-left: 34px;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-contact-search svg {
+                                    position: absolute;
+                                    left: 11px;
+                                    width: 15px;
+                                    height: 15px;
+                                    color: #94a3b8;
+                                    pointer-events: none;
+                                }
+
+                                #modal-programacion-vehiculo [data-vehicle-contact-create] {
+                                    min-height: 34px;
+                                    flex: none;
+                                    padding: 0 10px;
+                                    border: 1px solid #d5dbe3;
+                                    border-radius: 7px;
+                                    background: #fff;
+                                    color: #8f1722;
+                                    cursor: pointer;
+                                    font-size: 11px;
+                                    font-weight: 650;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-contact-list {
+                                    display: flex;
+                                    max-height: 310px;
+                                    flex-direction: column;
+                                    gap: 8px;
+                                    overflow-y: auto;
+                                    padding: 1px 3px 1px 1px;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-contact-card {
+                                    display: flex;
+                                    min-width: 0;
+                                    align-items: center;
+                                    gap: 9px;
+                                    padding: 10px;
+                                    border: 1px solid #e0e5eb;
+                                    border-radius: 9px;
+                                    background: #fff;
+                                    transition: border-color .15s ease, background .15s ease;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-contact-card.is-selected {
+                                    border-color: #c71010;
+                                    background: #fff8f8;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-contact-avatar {
+                                    display: grid;
+                                    width: 36px;
+                                    height: 36px;
+                                    flex: none;
+                                    place-items: center;
+                                    border: 1px solid #e2e8f0;
+                                    border-radius: 50%;
+                                    background: #f1f5f9;
+                                    color: #475569;
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-contact-info {
+                                    min-width: 0;
+                                    flex: 1;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-contact-name {
+                                    overflow: hidden;
+                                    margin: 0;
+                                    color: #1e293b;
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                    text-overflow: ellipsis;
+                                    white-space: nowrap;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-contact-meta {
+                                    display: flex;
+                                    flex-wrap: wrap;
+                                    align-items: center;
+                                    gap: 5px;
+                                    margin-top: 3px;
+                                    color: #64748b;
+                                    font-size: 10px;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-contact-tag {
+                                    padding: 2px 6px;
+                                    border-radius: 999px;
+                                    background: #f1f5f9;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-contact-select {
+                                    min-height: 31px;
+                                    flex: none;
+                                    padding: 0 8px;
+                                    border: 1px solid #d5dbe3;
+                                    border-radius: 6px;
+                                    background: #fff;
+                                    color: #334155;
+                                    cursor: pointer;
+                                    font-size: 10px;
+                                    font-weight: 650;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-contact-card.is-selected .vehicle-contact-select {
+                                    border-color: #c71010;
+                                    background: #c71010;
+                                    color: #fff;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-contact-empty {
+                                    padding: 22px 10px;
+                                    color: #64748b;
+                                    text-align: center;
+                                    font-size: 12px;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-contact-clear {
+                                    flex: none;
+                                    margin-left: auto;
+                                    text-align: right;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-programming-section {
+                                    padding: 0 0 5px;
+                                    margin: 0 0 5px;
+                                    border-bottom: 1px solid #e8ebef;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-programming-contact .vehicle-programming-section {
+                                    padding-bottom: 0;
+                                    margin-bottom: 0;
+                                    border-bottom: 0;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-programming-section:last-child {
+                                    padding-bottom: 0;
+                                    margin-bottom: 0;
+                                    border-bottom: 0;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-programming-section h3 {
+                                    margin: 0 0 11px;
+                                    color: #334155;
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-programming-dates-grid {
+                                    display: grid;
+                                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                                    gap: 12px;
+                                }
+
+                                #modal-programacion-vehiculo label {
+                                    display: block;
+                                    color: #475569;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                }
+
+                                #modal-programacion-vehiculo input,
+                                #modal-programacion-vehiculo select {
+                                    min-height: 38px;
+                                    border: 1px solid #cbd5e1;
+                                    border-radius: 7px;
+                                    background-color: #fff;
+                                    padding: 8px 10px;
+                                    color: #172033;
+                                    font-size: 13px;
+                                }
+
+                                #modal-programacion-vehiculo input:focus,
+                                #modal-programacion-vehiculo select:focus {
+                                    border-color: #c71010;
+                                    outline: 2px solid rgba(199, 16, 16, .12);
+                                }
+
+                                #modal-programacion-vehiculo .vehicle-programming-hint {
+                                    display: block;
+                                    margin-top: 7px;
+                                    color: #64748b;
+                                    font-size: 11px;
+                                    font-weight: 400;
+                                }
+
+                                #modal-programacion-vehiculo .ticket-reference-location-search {
+                                    display: flex;
+                                    gap: 8px;
+                                    margin-top: 5px;
+                                }
+
+                                #modal-programacion-vehiculo [data-reference-location-search] {
+                                    min-width: 0;
+                                    flex: 1;
+                                }
+
+                                #modal-programacion-vehiculo [data-reference-location-search-button] {
+                                    min-height: 38px;
+                                    padding: 0 15px;
+                                    border: 0;
+                                    border-radius: 7px;
+                                    background: #c71010;
+                                    color: #fff;
+                                    font-size: 12px;
+                                    font-weight: 700;
+                                    cursor: pointer;
+                                }
+
+                                #modal-programacion-vehiculo .ticket-reference-search-results {
+                                    display: flex;
+                                    max-height: 130px;
+                                    flex-direction: column;
+                                    overflow-y: auto;
+                                    margin-top: 6px;
+                                    border: 1px solid #cbd5e1;
+                                    border-radius: 7px;
+                                    background: #fff;
+                                }
+
+                                #modal-programacion-vehiculo .ticket-reference-search-results[hidden] {
+                                    display: none;
+                                }
+
+                                #modal-programacion-vehiculo .ticket-reference-search-result {
+                                    padding: 8px 10px;
+                                    border: 0;
+                                    border-bottom: 1px solid #e2e8f0;
+                                    background: #fff;
+                                    color: #334155;
+                                    cursor: pointer;
+                                    text-align: left;
+                                    font-size: 12px;
+                                }
+
+                                #modal-programacion-vehiculo .ticket-reference-search-result:hover {
+                                    background: #f1f5f9;
+                                }
+
+                                #modal-programacion-vehiculo .ticket-reference-map {
+                                    height: 200px;
+                                    overflow: hidden;
+                                    margin-top: 8px;
+                                    border: 1px solid #cbd5e1;
+                                    border-radius: 8px;
+                                    background: #f8fafc;
+                                }
+
+                                #modal-programacion-vehiculo [data-vehicle-programming-error]:not([hidden]) {
+                                    display: block;
+                                    margin: 0 22px 12px;
+                                    padding: 9px 11px;
+                                    border-radius: 7px;
+                                    background: #fef2f2;
+                                    color: #b91c1c;
+                                    font-size: 12px;
+                                }
+
+                                #modal-programacion-vehiculo footer {
+                                    display: flex;
+                                    align-items: center;
+                                    justify-content: flex-end;
+                                    flex-wrap: wrap;
+                                    gap: 8px;
+                                    flex: none;
+                                    padding: 10px 5px;
+                                    border-top: 1px solid #e5e7eb;
+                                    background: #fff;
+                                }
+
+                                #modal-programacion-vehiculo footer button {
+                                    min-height: 38px;
+                                    padding: 0 14px;
+                                    border: 1px solid #cbd5e1;
+                                    border-radius: 7px;
+                                    background: #fff;
+                                    color: #334155;
+                                    cursor: pointer;
+                                    font-size: 12px;
+                                    font-weight: 650;
+                                }
+
+                                #modal-programacion-vehiculo footer [data-vehicle-programming-save] {
+                                    border-color: #c71010;
+                                    background: #c71010;
+                                    color: #fff;
+                                }
+
+                                @media (max-width: 640px) {
+                                    #modal-programacion-vehiculo {
+                                        padding: 10px !important;
+                                    }
+
+                                    #modal-programacion-vehiculo > section {
+                                        max-width: 100%;
+                                        max-height: calc(100vh - 20px);
+                                        border-radius: 12px;
+                                    }
+
+                                    #modal-programacion-vehiculo header,
+                                    #modal-programacion-vehiculo .vehicle-programming-body {
+                                        padding-right: 15px;
+                                        padding-left: 15px;
+                                    }
+
+                                    #modal-programacion-vehiculo .ticket-reference-map {
+                                        height: 190px;
+                                    }
+
+                                    #modal-programacion-vehiculo .vehicle-programming-columns {
+                                        grid-template-columns: minmax(0, 1fr);
+                                        gap: 16px;
+                                    }
+
+                                    #modal-programacion-vehiculo .vehicle-programming-contact {
+                                        padding-right: 0;
+                                        padding-bottom: 15px;
+                                        border-right: 0;
+                                        border-bottom: 1px solid #e8ebef;
+                                    }
+
+                                    #modal-programacion-vehiculo .vehicle-contact-list {
+                                        max-height: 220px;
+                                    }
+
+                                    #modal-programacion-vehiculo footer {
+                                        gap: 8px;
+                                        padding-right: 15px;
+                                        padding-left: 15px;
+                                    }
+                                }
+                            </style>
+                            <div id="modal-programacion-vehiculo"
+                                data-default-start="{{ $fechaInicioPorDefecto }}"
+                                data-default-end="{{ $fechaFinPorDefecto }}"
+                                role="dialog" aria-modal="true" aria-labelledby="modal-programacion-vehiculo-title" aria-hidden="true">
+                                <section class="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
+                                    <header class="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4">
+                                    <div>
+                                        <h2 id="modal-programacion-vehiculo-title" class="text-lg font-semibold text-slate-900">Programación del vehículo</h2>
+                                        <p class="mt-1 text-sm text-slate-600" data-vehicle-programming-description></p>
+                                    </div>
+                                    <button type="button" class="rounded-md px-2 text-2xl leading-none text-slate-500 hover:bg-slate-100" aria-label="Cerrar" data-vehicle-programming-close>&times;</button>
+                                    </header>
+                                    <div class="vehicle-programming-body">
+                                    <div class="vehicle-programming-columns">
+                                    <div class="vehicle-programming-contact">
+                                    <section class="vehicle-programming-section" aria-labelledby="vehicle-programming-contact-title">
+                                        <div class="vehicle-contact-toolbar">
+                                            <h3 id="vehicle-programming-contact-title" class="mb-0 flex items-center gap-2 text-sm font-semibold text-slate-800">
+                                                <i data-lucide="contact" class="h-4 w-4 text-slate-500" aria-hidden="true"></i>
+                                                Contacto
+                                            </h3>
+                                            <button type="button" data-vehicle-contact-create>+ Crear contacto</button>
+                                        </div>
+                                        <label class="vehicle-contact-search" aria-label="Buscar contacto">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                                <circle cx="11" cy="11" r="7"></circle>
+                                                <path d="m20 20-4-4"></path>
+                                            </svg>
+                                            <input type="search" data-vehicle-contact-search placeholder="Buscar por nombre o número..." autocomplete="off">
+                                        </label>
+                                        <div class="mb-2 flex items-center justify-between text-[11px] text-slate-500">
+                                            <span>Contactos <span class="ml-1 rounded-full bg-slate-100 px-1.5 py-0.5" data-vehicle-contact-count>0</span></span>
+                                            <button type="button" class="vehicle-contact-clear underline disabled:cursor-default disabled:no-underline disabled:opacity-50" data-vehicle-contact-clear>Quitar selección</button>
+                                        </div>
+                                        <input type="hidden" data-vehicle-programming-value="contacto_idcontacto">
+                                        <div class="vehicle-contact-list" data-vehicle-contact-list></div>
+                                    </section>
+                                    </div>
+                                    <div class="vehicle-programming-schedule">
+                                    <section class="vehicle-programming-section" aria-labelledby="vehicle-programming-dates-title">
+                                        <h3 id="vehicle-programming-dates-title" class="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-800">
+                                            <i data-lucide="calendar-clock" class="h-4 w-4 text-slate-500" aria-hidden="true"></i>
+                                            Fechas y horario
+                                        </h3>
+                                        <div class="vehicle-programming-dates-grid">
+                                            <label class="text-xs font-medium text-slate-600">
+                                                Fecha y hora de Inicio
+                                                <input type="datetime-local" data-vehicle-programming-value="fecha_inicio" class="form-control mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900">
+                                            </label>
+                                            <label class="text-xs font-medium text-slate-600">
+                                                Fecha y hora de fin
+                                                <input type="datetime-local" data-vehicle-programming-value="fecha_fin" class="form-control mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900">
+                                            </label>
+                                        </div>
+                                        <p class="vehicle-programming-hint">
+                                            Si dejas estos campos vacíos, se usarán las fechas generales:
+                                            <span data-vehicle-programming-general-dates></span>
+                                        </p>
+                                    </section>
+                                    <section class="vehicle-programming-section" aria-labelledby="vehicle-programming-location-title">
+                                        <h3 id="vehicle-programming-location-title" class="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-800">
+                                            <i data-lucide="map-pin" class="h-4 w-4 text-slate-500" aria-hidden="true"></i>
+                                            Ubicación del vehículo
+                                        </h3>
+                                        <div data-ticket-reference class="space-y-2">
+                                            <label class="block text-xs font-medium text-slate-600">
+                                                Dirección o punto en el mapa
+                                                <span class="ticket-reference-location-search mt-1">
+                                                    <input type="search" maxlength="200" placeholder="Busca una dirección" autocomplete="off"
+                                                        data-reference-location-search class="form-control min-w-0 flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900">
+                                                    <button type="button" data-reference-location-search-button class="shrink-0 rounded-md bg-danger px-3 py-2 text-xs font-semibold text-white">Buscar</button>
+                                                    <input type="hidden" data-reference-latitude>
+                                                    <input type="hidden" data-reference-longitude>
+                                                </span>
+                                            </label>
+                                            <span class="ticket-reference-search-results" data-reference-location-results hidden></span>
+                                            <span class="block text-[11px] font-normal text-slate-500" data-reference-location-message>Selecciona una dirección sugerida o un punto del mapa.</span>
+                                            <div class="ticket-reference-map" data-reference-map aria-label="Mapa para seleccionar ubicación del vehículo"></div>
+                                        </div>
+                                        <p class="vehicle-programming-hint">
+                                            Si dejas la ubicación vacía, se usará la referencia general:
+                                            <span data-vehicle-programming-general-location></span>
+                                        </p>
+                                    </section>
+                                    </div>
+                                    </div>
+                                    <p class="mx-5 mb-0 rounded-md bg-red-50 px-3 py-2 text-xs text-danger" data-vehicle-programming-error role="alert" hidden></p>
+                                    <footer class="flex flex-wrap justify-between gap-2 border-t border-slate-200 px-5 py-4">
+                                    <div class="flex gap-2">
+                                        <button type="button" class="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50" data-vehicle-programming-close>Cancelar</button>
+                                        <button type="button" class="rounded-md bg-danger px-4 py-2 text-sm font-semibold text-white hover:opacity-90" data-vehicle-programming-save>Guardar</button>
+                                    </div>
+                                    </footer>
+                                </section>
+                            </div>
                         @else
                             <div class="text-slate-600 text-base font-semibold mb-6">
                                 No hay equipamiento asignado previamente.
@@ -453,10 +1050,13 @@
                         @endif
 
                         <div class="mt-6">
-                            <label for="comentario" class="inline-block mb-2 text-slate-600 font-medium">Comentario / Observaciones</label>
-                            <textarea id="comentario" @unless($partialMode ?? false) required @endunless @if(($partialMode ?? false) && trim((string) ($tempData['comentario_vista1'] ?? '')) !== '' && empty($canEditPartialCurrentData)) disabled @endif name="comentario" rows="3"
+                            <label for="comentario" class="inline-block mb-2 text-slate-600 font-medium">Comentario / Observaciones *</label>
+                            <textarea id="comentario" required @if(($partialMode ?? false) && trim((string) ($tempData['comentario_vista1'] ?? '')) !== '' && empty($canEditPartialCurrentData)) disabled @endif name="comentario" rows="3"
                                 class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
                                 placeholder="Añade un comentario sobre esta gestión...">{{ old('comentario', $tempData['comentario_vista1'] ?? '') }}</textarea>
+                            @if(isset($errors) && $errors->has('comentario'))
+                                <p class="mt-1 text-xs text-danger">{{ $errors->first('comentario') }}</p>
+                            @endif
                         </div>
 
                         <div class="mt-6 flex flex-wrap items-center justify-end gap-3">
@@ -511,6 +1111,23 @@
                 border-radius: 16px;
                 background: #fff;
                 box-shadow: 0 24px 60px rgba(20, 28, 45, .18);
+            }
+
+            #modal-contacto-vista1.is-create-only .contacto-modal {
+                width: min(620px, 100%);
+            }
+
+            #modal-contacto-vista1.is-create-only .contacto-body {
+                display: block;
+                overflow: auto;
+            }
+
+            #modal-contacto-vista1.is-create-only .contacto-left {
+                display: none;
+            }
+
+            #modal-contacto-vista1.is-create-only .contacto-right {
+                min-height: 0;
             }
 
             #modal-contacto-vista1 .contacto-header {
@@ -1044,7 +1661,7 @@
                 <header class="contacto-header">
                     <div>
                         <h2 id="modal-contacto-title">Seleccionar o crear contacto</h2>
-                        <p>Elige un contacto existente o créalo sin salir del formulario.</p>
+                        <p id="modal-contacto-description">Elige un contacto existente o créalo sin salir del formulario.</p>
                     </div>
                     <button type="button" id="cerrar-modal-contacto" aria-label="Cerrar"
                         class="contacto-close">
@@ -1066,7 +1683,7 @@
                     </section>
                     <section class="contacto-section contacto-right" aria-label="Crear contacto rápido">
                         <div class="contacto-section-heading">
-                            <h3>Crear contacto rápido</h3>
+                            <h3>Datos del contacto</h3>
                             <span class="contacto-hint"><span class="contacto-required">*</span> Obligatorio</span>
                         </div>
                         <form id="contacto-crear-form" class="contacto-form">
@@ -1084,7 +1701,7 @@
                                                         <path d="m6 9 6 6 6-6"></path>
                                                     </svg>
                                                 </button>
-                                                <select id="contacto-tipo" name="tipoContacto_idtipoContacto" class="contacto-type-native" tabindex="-1" aria-hidden="true">
+                                                <select id="contacto-tipo" name="tipoContacto_idtipoContacto" class="contacto-type-native" data-refresh-list="contactTypes" tabindex="-1" aria-hidden="true">
                                                     <option value="">Selecciona tipo</option>
                                                     @foreach($contactoTipos ?? [] as $tipo)
                                                         <option value="{{ $tipo['id'] }}">{{ $tipo['label'] }}</option>
@@ -1194,7 +1811,8 @@
                 <div>
                     <label for="nuevo-tipo-vehiculo-select" class="mb-2 block text-sm font-medium text-slate-700">Tipo de Vehículo <span class="text-red-600">*</span></label>
                     <select id="nuevo-tipo-vehiculo-select" name="tipoUnidad_idtable1"
-                        class="w-full rounded-lg border border-slate-300 px-4 py-2.5 text-sm transition duration-200 focus:border-red-600 focus:ring-2 focus:ring-red-500/20"
+                        class="tom-select tom-select--compact w-full rounded-lg border border-slate-300 px-2 py-2 text-sm transition duration-200 focus:border-red-600 focus:ring-2 focus:ring-red-500/20"
+                        data-refresh-list="vehicleTypes"
                         data-placeholder="Selecciona tipo de vehículo..." required>
                         <option value="">Selecciona tipo de vehículo...</option>
                         @foreach($tipoVehiculos as $tipo)
@@ -1301,8 +1919,226 @@
     @vite('resources/js/ticket-reference.js')
     <script>
         (function () {
+            const modal = document.getElementById('modal-programacion-vehiculo');
+            const form = document.getElementById('asignacion-form');
+            const mapPanel = modal?.querySelector('[data-ticket-reference]');
+            if (!modal || !form || !mapPanel) return;
+            if (modal.parentElement !== document.body) document.body.appendChild(modal);
+
+            const generalStart = form.querySelector('[name="referencia_cliente[fecha_inicio]"]');
+            const generalEnd = form.querySelector('[name="referencia_cliente[fecha_fin]"]');
+            const generalLocation = form.querySelector('[name="referencia_cliente[ubicacion]"]');
+            const inputFor = field => modal.querySelector(`[data-vehicle-programming-value="${field}"]`);
+            const rowField = (row, field) => row.querySelector(`[data-vehicle-programming-field="${field}"]`);
+            const contactSearch = modal.querySelector('[data-vehicle-contact-search]');
+            const contactList = modal.querySelector('[data-vehicle-contact-list]');
+            const contactCount = modal.querySelector('[data-vehicle-contact-count]');
+            const contactClear = modal.querySelector('[data-vehicle-contact-clear]');
+            let vehicleContacts = @json($contactosCliente ?? []);
+            let activeRow = null;
+
+            const renderVehicleContacts = () => {
+                const selectedId = String(inputFor('contacto_idcontacto').value || '');
+                const term = String(contactSearch.value || '').trim().toLocaleLowerCase('es');
+                const filtered = vehicleContacts.filter(contact =>
+                    [contact.nombreApellido, contact.numero, contact.tipoDetalle, contact.label]
+                        .some(value => String(value || '').toLocaleLowerCase('es').includes(term))
+                );
+                contactCount.textContent = String(vehicleContacts.length);
+                contactClear.disabled = !selectedId;
+                contactList.replaceChildren();
+
+                if (!filtered.length) {
+                    const empty = document.createElement('p');
+                    empty.className = 'vehicle-contact-empty';
+                    empty.textContent = vehicleContacts.length
+                        ? 'No se encontraron contactos.'
+                        : 'No hay contactos registrados.';
+                    contactList.appendChild(empty);
+                    return;
+                }
+
+                filtered.forEach(contact => {
+                    const contactId = String(contact.id);
+                    const isSelected = contactId === selectedId;
+                    const card = document.createElement('div');
+                    card.className = `vehicle-contact-card${isSelected ? ' is-selected' : ''}`;
+                    const avatar = document.createElement('span');
+                    avatar.className = 'vehicle-contact-avatar';
+                    avatar.textContent = String(contact.nombreApellido || contact.label || '?')
+                        .trim()
+                        .split(/\s+/)
+                        .slice(0, 2)
+                        .map(part => part.charAt(0).toLocaleUpperCase('es'))
+                        .join('') || '?';
+
+                    const info = document.createElement('div');
+                    info.className = 'vehicle-contact-info';
+                    const name = document.createElement('p');
+                    name.className = 'vehicle-contact-name';
+                    name.textContent = contact.nombreApellido || contact.label || '';
+                    info.appendChild(name);
+                    const meta = document.createElement('div');
+                    meta.className = 'vehicle-contact-meta';
+                    if (contact.tipoDetalle) {
+                        const type = document.createElement('span');
+                        type.className = 'vehicle-contact-tag';
+                        type.textContent = contact.tipoDetalle;
+                        meta.appendChild(type);
+                    }
+                    if (contact.numero) {
+                        const number = document.createElement('span');
+                        number.textContent = contact.numero;
+                        meta.appendChild(number);
+                    }
+                    info.appendChild(meta);
+
+                    const select = document.createElement('button');
+                    select.type = 'button';
+                    select.className = 'vehicle-contact-select';
+                    select.textContent = isSelected ? 'Seleccionado' : 'Seleccionar';
+                    select.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+                    select.addEventListener('click', () => {
+                        inputFor('contacto_idcontacto').value = contactId;
+                        renderVehicleContacts();
+                    });
+                    card.append(avatar, info, select);
+                    contactList.appendChild(card);
+                });
+            };
+
+            const closeModal = () => {
+                modal.classList.remove('is-open');
+                modal.setAttribute('aria-hidden', 'true');
+                document.body.style.overflow = '';
+                activeRow = null;
+            };
+
+            const openModal = button => {
+                activeRow = button.closest('.planes-container');
+                if (!activeRow) return;
+                const plate = activeRow.querySelector('.placa-select')?.selectedOptions[0]?.textContent?.trim();
+                const product = activeRow.querySelector('[data-label="Producto"]')?.textContent?.trim();
+                modal.querySelector('[data-vehicle-programming-description]').textContent =
+                    [product, plate && plate !== 'Selecciona placa' ? plate : 'Vehículo aún no seleccionado'].filter(Boolean).join(' · ');
+                inputFor('fecha_inicio').value = rowField(activeRow, 'fecha_inicio')?.value
+                    || generalStart?.value
+                    || modal.dataset.defaultStart;
+                inputFor('fecha_fin').value = rowField(activeRow, 'fecha_fin')?.value
+                    || generalEnd?.value
+                    || modal.dataset.defaultEnd;
+                inputFor('contacto_idcontacto').value = rowField(activeRow, 'contacto_idcontacto')?.value || '';
+                contactSearch.value = '';
+                renderVehicleContacts();
+                mapPanel.__setReferenceLocation?.(
+                    rowField(activeRow, 'ubicacion')?.value || '',
+                    rowField(activeRow, 'latitud')?.value || '',
+                    rowField(activeRow, 'longitud')?.value || ''
+                );
+                const formatDate = value => value
+                    ? new Date(value).toLocaleString('es-PE', { dateStyle: 'short', timeStyle: 'short' })
+                    : '';
+                modal.querySelector('[data-vehicle-programming-general-dates]').textContent =
+                    [formatDate(generalStart?.value), formatDate(generalEnd?.value)].filter(Boolean).join(' — ') || 'No configuradas';
+                modal.querySelector('[data-vehicle-programming-general-location]').textContent =
+                    generalLocation?.value || 'No configurada';
+                modal.querySelector('[data-vehicle-programming-error]').hidden = true;
+                modal.classList.add('is-open');
+                modal.setAttribute('aria-hidden', 'false');
+                document.body.style.overflow = 'hidden';
+                window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+                    mapPanel.querySelector('[data-reference-map]')?.__ticketReferenceMap?.invalidateSize({ pan: false });
+                }));
+                inputFor('fecha_inicio').focus();
+            };
+
+            document.addEventListener('click', event => {
+                const openButton = event.target.closest('[data-vehicle-programming-open]');
+                if (openButton) {
+                    openModal(openButton);
+                    return;
+                }
+                if (event.target.closest('[data-vehicle-programming-close]')) {
+                    closeModal();
+                    return;
+                }
+                if (event.target.closest('[data-vehicle-contact-create]')) {
+                    window.dispatchEvent(new CustomEvent('ticket-contact-create-requested'));
+                    return;
+                }
+                if (event.target.closest('[data-vehicle-contact-clear]')) {
+                    inputFor('contacto_idcontacto').value = '';
+                    renderVehicleContacts();
+                    return;
+                }
+                if (event.target.closest('[data-vehicle-programming-inherit]')) {
+                    ['fecha_inicio', 'fecha_fin', 'contacto_idcontacto'].forEach(field => {
+                        inputFor(field).value = '';
+                    });
+                    mapPanel.__clearReferenceLocation?.();
+                    modal.querySelector('[data-vehicle-programming-error]').hidden = true;
+                    return;
+                }
+                if (!event.target.closest('[data-vehicle-programming-save]') || !activeRow) return;
+
+                const error = modal.querySelector('[data-vehicle-programming-error]');
+                const start = inputFor('fecha_inicio').value;
+                const end = inputFor('fecha_fin').value;
+                const location = mapPanel.querySelector('[data-reference-location-search]').value.trim();
+                const latitude = mapPanel.querySelector('[data-reference-latitude]').value;
+                const longitude = mapPanel.querySelector('[data-reference-longitude]').value;
+                if (Boolean(start) !== Boolean(end)) {
+                    error.textContent = 'Completa ambas fechas para definir el horario propio del vehículo.';
+                    error.hidden = false;
+                    return;
+                }
+                if (start && end <= start) {
+                    error.textContent = 'La fecha y hora de fin debe ser posterior al inicio.';
+                    error.hidden = false;
+                    return;
+                }
+                if ((location || latitude || longitude) && (!location || !latitude || !longitude)) {
+                    error.textContent = 'Selecciona la ubicación en el mapa o en las sugerencias para guardar sus coordenadas.';
+                    error.hidden = false;
+                    return;
+                }
+                if (!inputFor('contacto_idcontacto').value && (!location || !latitude || !longitude)) {
+                    error.textContent = 'Selecciona un contacto individual o marca una ubicación en el mapa para guardar.';
+                    error.hidden = false;
+                    return;
+                }
+
+                ['fecha_inicio', 'fecha_fin', 'contacto_idcontacto'].forEach(field => {
+                    const hidden = rowField(activeRow, field);
+                    if (hidden) hidden.value = inputFor(field).value;
+                });
+                [['ubicacion', location], ['latitud', latitude], ['longitud', longitude]].forEach(([field, value]) => {
+                    const hidden = rowField(activeRow, field);
+                    if (hidden) hidden.value = value;
+                });
+                const hasOverrides = ['fecha_inicio', 'fecha_fin', 'ubicacion', 'contacto_idcontacto']
+                    .some(field => (rowField(activeRow, field)?.value || '').trim() !== '');
+                const status = activeRow.querySelector('[data-vehicle-programming-status]');
+                if (status) status.textContent = hasOverrides ? 'Configurado' : 'Configurar';
+                status?.closest('[data-vehicle-programming-open]')
+                    ?.classList.toggle('is-configured', hasOverrides);
+                closeModal();
+            });
+
+            contactSearch.addEventListener('input', renderVehicleContacts);
+            window.addEventListener('ticket-contact-created', event => {
+                const contact = event.detail;
+                if (!contact || !contact.id) return;
+                vehicleContacts = vehicleContacts.filter(item => String(item.id) !== String(contact.id));
+                vehicleContacts.unshift(contact);
+                renderVehicleContacts();
+            });
+        })();
+
+        (function () {
             const modal = document.getElementById('modal-contacto-vista1');
             const openButton = document.getElementById('abrir-modal-contacto');
+            const vehicleProgrammingModal = document.getElementById('modal-programacion-vehiculo');
             if (!modal || !openButton) return;
             if (modal.parentElement !== document.body) {
                 document.body.appendChild(modal);
@@ -1314,6 +2150,8 @@
             const form = document.getElementById('contacto-crear-form');
             const feedback = document.getElementById('contacto-feedback');
             const submitButton = document.getElementById('guardar-contacto-vista1');
+            const modalTitle = document.getElementById('modal-contacto-title');
+            const modalDescription = document.getElementById('modal-contacto-description');
             const selectedInput = document.getElementById('contacto_idcontacto');
             const selectedLabel = document.getElementById('contacto-seleccionado-label');
             const clearSelectionButton = document.getElementById('contacto-quitar-seleccion');
@@ -1323,6 +2161,7 @@
             const typeValue = document.getElementById('contacto-type-value');
             const typeOptions = document.getElementById('contacto-type-options');
             let contacts = @json($contactosCliente ?? []);
+            let createOnlyMode = false;
 
             const closeTypeOptions = () => {
                 typePicker.classList.remove('is-open');
@@ -1360,6 +2199,7 @@
                 renderTypeOptions();
                 typePicker.classList.add('is-open');
                 typeTrigger.setAttribute('aria-expanded', 'true');
+                refreshAssignmentOptions(typeSelect).then(() => renderTypeOptions());
             });
 
             document.addEventListener('click', event => {
@@ -1438,18 +2278,50 @@
 
             const closeModal = () => {
                 modal.classList.remove('is-open');
+                modal.classList.remove('is-create-only');
                 modal.setAttribute('aria-hidden', 'true');
-                document.body.style.overflow = '';
+                modalTitle.textContent = 'Seleccionar o crear contacto';
+                modalDescription.textContent = 'Elige un contacto existente o créalo sin salir del formulario.';
+                createOnlyMode = false;
+                document.body.style.overflow = vehicleProgrammingModal?.classList.contains('is-open') ? 'hidden' : '';
             };
 
-            openButton.addEventListener('click', () => {
+            const openModal = createOnly => {
+                if (openButton.disabled) return;
+                createOnlyMode = createOnly;
+                modal.classList.toggle('is-create-only', createOnly);
+                modalTitle.textContent = createOnly ? 'Crear contacto' : 'Seleccionar o crear contacto';
+                modalDescription.textContent = createOnly
+                    ? 'Completa los datos para agregar un contacto al cliente.'
+                    : 'Elige un contacto existente o créalo sin salir del formulario.';
                 search.value = '';
                 feedback.textContent = '';
                 feedback.className = 'contacto-feedback';
-                renderContacts();
+                if (createOnly) {
+                    form.reset();
+                    typeSelect.value = '';
+                    typeValue.textContent = 'Selecciona tipo';
+                    closeTypeOptions();
+                    renderTypeOptions();
+                } else {
+                    renderContacts();
+                }
                 modal.classList.add('is-open');
                 modal.setAttribute('aria-hidden', 'false');
                 document.body.style.overflow = 'hidden';
+            };
+
+            openButton.addEventListener('click', () => openModal(false));
+            window.addEventListener('ticket-contact-create-requested', () => {
+                if (openButton.disabled) {
+                    const error = vehicleProgrammingModal?.querySelector('[data-vehicle-programming-error]');
+                    if (error) {
+                        error.textContent = 'No es posible crear contactos para esta gestión.';
+                        error.hidden = false;
+                    }
+                    return;
+                }
+                openModal(true);
             });
             document.getElementById('cerrar-modal-contacto').addEventListener('click', closeModal);
             document.getElementById('cancelar-modal-contacto').addEventListener('click', closeModal);
@@ -1491,12 +2363,17 @@
 
                     contacts = contacts.filter(contact => String(contact.id) !== String(payload.data.id));
                     contacts.unshift(payload.data);
+                    window.dispatchEvent(new CustomEvent('ticket-contact-created', { detail: payload.data }));
                     form.reset();
                     typeSelect.value = '';
                     typeValue.textContent = 'Selecciona tipo';
                     closeTypeOptions();
                     renderTypeOptions();
                     renderContacts();
+                    if (createOnlyMode) {
+                        closeModal();
+                        return;
+                    }
                     feedback.textContent = 'Contacto guardado en el cliente. Selecciónalo en la lista si deseas asociarlo a esta gestión.';
                     feedback.className = 'contacto-feedback success';
                 } catch (error) {
@@ -1988,8 +2865,126 @@
             cerrarModalPlanes();
         }
 
+        let assignmentOptionsRequest = null;
+
+        function reopenDropdownAfterRefresh(select, instance, wasOpen) {
+            if (!wasOpen || instance.isOpen) return;
+            select._skipAssignmentOptionsRefresh = true;
+            instance.open();
+            select._skipAssignmentOptionsRefresh = false;
+        }
+
+        function replaceSelectOptions(select, options, placeholder) {
+            const instance = select.tomselect;
+            const wasOpen = Boolean(instance?.isOpen);
+            const currentValue = String(instance ? instance.getValue() : select.value);
+            const currentOption = instance?.options[currentValue];
+            const currentText = currentOption?.text || select.selectedOptions[0]?.textContent || currentValue;
+            const normalizedOptions = options.map(option => ({
+                value: String(option.value),
+                text: String(option.text),
+            }));
+
+            if (currentValue && !normalizedOptions.some(option => option.value === currentValue)) {
+                normalizedOptions.push({ value: currentValue, text: currentText });
+            }
+
+            if (instance) {
+                instance.clearOptions();
+                instance.addOption({ value: '', text: placeholder });
+                normalizedOptions.forEach(option => instance.addOption(option));
+                instance.refreshOptions(false);
+                instance.setValue(currentValue, true);
+                reopenDropdownAfterRefresh(select, instance, wasOpen);
+                return;
+            }
+
+            select.replaceChildren(new Option(placeholder, ''));
+            normalizedOptions.forEach(option => select.add(new Option(option.text, option.value)));
+            select.value = currentValue;
+        }
+
+        function showOptionsRefreshError(select, error) {
+            console.error('No se pudieron actualizar las opciones de asignación.', error);
+            const container = select.closest('td') || select.parentElement;
+            if (!container) return;
+
+            let message = container.querySelector('.list-refresh-error');
+            if (!message) {
+                message = document.createElement('div');
+                message.className = 'list-refresh-error mt-1 text-xs text-danger';
+                message.setAttribute('role', 'status');
+                container.appendChild(message);
+            }
+            message.textContent = 'No se pudo actualizar este listado. Intenta abrirlo nuevamente.';
+        }
+
+        function refreshAssignmentOptions(select) {
+            const form = document.getElementById('asignacion-form');
+            const url = form?.dataset.optionsRefreshUrl;
+            if (!url) return Promise.resolve();
+            if (assignmentOptionsRequest) return assignmentOptionsRequest;
+
+            assignmentOptionsRequest = fetch(url, {
+                cache: 'no-store',
+                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            }).then(response => {
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                return response.json();
+            }).then(data => {
+                if (
+                    !Array.isArray(data.vehicles)
+                    || !Array.isArray(data.operators)
+                    || !Array.isArray(data.contactTypes)
+                    || !Array.isArray(data.vehicleTypes)
+                ) {
+                    throw new Error('La respuesta de opciones de asignación no tiene el formato esperado.');
+                }
+
+                document.querySelectorAll('select[data-refresh-list="vehicles"]').forEach(vehicleSelect => {
+                    replaceSelectOptions(
+                        vehicleSelect,
+                        data.vehicles.map(plate => ({ value: plate, text: plate })),
+                        vehicleSelect.dataset.placeholder || 'Selecciona placa'
+                    );
+                });
+                document.querySelectorAll('select[data-refresh-list="operators"]').forEach(operatorSelect => {
+                    replaceSelectOptions(
+                        operatorSelect,
+                        data.operators.map(operator => ({ value: operator.id, text: operator.name })),
+                        operatorSelect.dataset.placeholder || 'Selecciona operador'
+                    );
+                });
+                document.querySelectorAll('select[data-refresh-list="contactTypes"]').forEach(contactTypeSelect => {
+                    replaceSelectOptions(
+                        contactTypeSelect,
+                        data.contactTypes.map(type => ({ value: type.id, text: type.label })),
+                        'Selecciona tipo'
+                    );
+                });
+                document.querySelectorAll('select[data-refresh-list="vehicleTypes"]').forEach(vehicleTypeSelect => {
+                    replaceSelectOptions(
+                        vehicleTypeSelect,
+                        data.vehicleTypes.map(type => ({ value: type.id, text: type.name })),
+                        vehicleTypeSelect.dataset.placeholder || 'Selecciona tipo de vehículo...'
+                    );
+                });
+                document.querySelectorAll('.list-refresh-error').forEach(message => message.remove());
+                syncExclusiveSelects('.placa-select');
+            }).catch(error => {
+                showOptionsRefreshError(select, error);
+            }).finally(() => {
+                assignmentOptionsRequest = null;
+            });
+
+            return assignmentOptionsRequest;
+        }
+
         function initTomSelects() {
             if (typeof window.TomSelect !== 'function') {
+                document.querySelectorAll('select[data-refresh-list]').forEach(select => {
+                    select.addEventListener('focus', () => refreshAssignmentOptions(select));
+                });
                 return;
             }
 
@@ -2032,6 +3027,11 @@
 
                     const instance = new TomSelect(select, settings);
                     if (select.matches(':disabled')) instance.disable();
+                    if (select.dataset.refreshList) {
+                        instance.on('dropdown_open', () => {
+                            if (!select._skipAssignmentOptionsRefresh) refreshAssignmentOptions(select);
+                        });
+                    }
 
                     if (isAssignmentTableSelect) {
                         instance.dropdown.classList.add('assignment-table-dropdown');

@@ -883,7 +883,11 @@ class BancosController extends Controller
         }) as $minuteKey => $minuteRows) {
             $types = $minuteRows->pluck('tipoMov')->map(fn ($type) => strtoupper(trim((string) $type)));
             $hasIncomeAndBalance = $types->contains('I') && ($types->contains('A') || $types->contains('C'));
-            if ($types->contains('A') || $hasIncomeAndBalance || $minuteRows->count() >= 3 || $types->contains('T')) {
+            if (
+                $types->contains('A')
+                || $hasIncomeAndBalance
+                || $types->contains('T')
+            ) {
                 $linkedOperations['minute|' . $minuteKey] = true;
             }
         }

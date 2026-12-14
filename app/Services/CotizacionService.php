@@ -101,6 +101,10 @@ class CotizacionService
         $vigencias = $this->loadVigencias(true);
         $formasPago = $this->loadFormasPago();
         $monedas = $this->loadMonedas();
+        $tipoOperaciones = $this->loadTipoOperaciones();
+        $defaultTipoOperacion = $tipoOperaciones->first(
+            fn ($tipoOperacion): bool => mb_strtoupper(trim((string) ($tipoOperacion->nomenclatura ?? ''))) === 'NI'
+        );
         $almacenes = $this->loadAlmacenes();
 
         $fields = $this->applyCreateFieldOptions(
@@ -113,6 +117,8 @@ class CotizacionService
             $vigencias,
             $formasPago,
             $monedas,
+            $tipoOperaciones,
+            $defaultTipoOperacion ? (string) $defaultTipoOperacion->idtipoOperacion : null,
         );
 
         [$record, $copyDetalles, $fields, $copyAsGroup, $copyGroupFields] = $this->loadCopyFromData($request, $fields);
@@ -133,7 +139,7 @@ class CotizacionService
     public function prepareEditViewData(Request $request, string $id): array
     {
         $record = $this->loadEditRecord($id);
-        $fields = $this->buildFields($id);
+        $fields = $this->buildFields();
 
         [$currentDni, $canListPersonal, $isAdmin] = $this->resolvePersonalPermissions();
 
@@ -142,10 +148,12 @@ class CotizacionService
         $vigencias = $this->loadVigencias(true);
         $formasPago = $this->loadFormasPago();
         $monedas = $this->loadMonedas();
+        $tipoOperaciones = $this->loadTipoOperaciones();
         $almacenes = $this->loadAlmacenes();
 
         $fields = $this->applyEditFieldOptions(
             $fields,
+            $request,
             $record,
             $canListPersonal,
             $currentDni,
@@ -154,6 +162,7 @@ class CotizacionService
             $vigencias,
             $formasPago,
             $monedas,
+            $tipoOperaciones,
         );
 
         $fields = $this->applyReadonlyEditFields($fields, $record);
@@ -334,9 +343,9 @@ class CotizacionService
                     ->unique()
                     ->values();
                 $quotationOperationIds = DB::table('tipooperacion')
-                    ->whereIn('nomenclatura', ['CT', 'NP'])
+                    ->whereIn('nomenclatura', ['CT', 'NI'])
                     ->orWhere('detalle', 'like', '%Cotizaci%')
-                    ->orWhere('detalle', 'like', '%Nuevo Pedido%')
+                    ->orWhere('detalle', 'like', '%Nuevo Ingreso%')
                     ->pluck('idtipoOperacion');
                 $ticketsToClose = collect();
 
@@ -468,6 +477,36 @@ class CotizacionService
 
                 $ticketIds = $ticketsToClose->pluck('idticket')->map(fn ($id): int => (int) $id)->all();
                 if ($ticketIds !== []) {
+                    $operationIds = Schema::hasTable('operacion')
+                        ? DB::table('operacion')
+                            ->whereIn('ticket_idticket', $ticketIds)
+                            ->lockForUpdate()
+                            ->pluck('idoperacion')
+                            ->map(fn ($id): int => (int) $id)
+                            ->all()
+                        : [];
+
+                    if ($operationIds !== [] && Schema::hasTable('detalleOperacion')) {
+                        $detailIds = DB::table('detalleOperacion')
+                            ->whereIn('operacion_idoperacion', $operationIds)
+                            ->lockForUpdate()
+                            ->pluck('iddetalleOperacion')
+                            ->map(fn ($id): int => (int) $id)
+                            ->all();
+
+                        if ($detailIds !== [] && Schema::hasTable('complementoOperacion')) {
+                            DB::table('complementoOperacion')
+                                ->whereIn('detalleOperacion_iddetalleOperacion', $detailIds)
+                                ->delete();
+                        }
+
+                        if ($detailIds !== []) {
+                            DB::table('detalleOperacion')
+                                ->whereIn('iddetalleOperacion', $detailIds)
+                                ->delete();
+                        }
+                    }
+
                     DB::table('ticket')
                         ->whereIn('idticket', $ticketIds)
                         ->update([
@@ -508,9 +547,9 @@ class CotizacionService
         }
     }
 
-    public function buildFields(?string $id = null): array
+    public function buildFields(): array
     {
-        return [
+        $fields = [
             [
                 'name' => 'nroCotizacion',
                 'type' => 'text',
@@ -535,6 +574,14 @@ class CotizacionService
                 'type' => 'text',
                 'label' => 'Personal Cotizadora',
                 'helpText' => 'DNI del personal que emite la cotización.',
+            ],
+            [
+                'name' => 'tipoOperacion_idtipoOperacion',
+                'type' => 'select',
+                'label' => 'Tipo de Operación',
+                'required' => true,
+                'tomSelect' => true,
+                'placeholder' => 'Selecciona un tipo de operación',
             ],
             [
                 'name' => 'cliente_idcliente',
@@ -619,6 +666,8 @@ class CotizacionService
                 'colSpan' => 1,
             ],
         ];
+
+        return $fields;
     }
 
     private function loadDefaultTipoDocumento(): ?object
@@ -833,6 +882,24 @@ class CotizacionService
             ->map(fn ($r) => (object) ['idmoneda' => $r->idmoneda, 'label' => $r->detalle]);
     }
 
+    private function loadTipoOperaciones(): Collection
+    {
+        return DB::table('tipooperacion')
+            ->select('idtipoOperacion', 'nomenclatura', 'detalle')
+            ->orderBy('detalle')
+            ->orderBy('idtipoOperacion')
+            ->get()
+            ->map(function ($tipoOperacion): object {
+                $label = trim((string) ($tipoOperacion->detalle ?? ''));
+
+                return (object) [
+                    'idtipoOperacion' => $tipoOperacion->idtipoOperacion,
+                    'nomenclatura' => $tipoOperacion->nomenclatura,
+                    'label' => $label !== '' ? $label : 'Tipo de operación',
+                ];
+            });
+    }
+
     private function formatPeriodoLabel(mixed $value): string
     {
         return ServicePeriod::label($value);
@@ -906,6 +973,8 @@ class CotizacionService
         Collection $vigencias,
         Collection $formasPago,
         Collection $monedas,
+        Collection $tipoOperaciones,
+        ?string $defaultTipoOperacionId,
     ): array {
         foreach ($fields as $idx => $f) {
             if (($f['name'] ?? '') === 'personal_dniPersonal' && (($f['type'] ?? '') !== 'hidden')) {
@@ -937,6 +1006,20 @@ class CotizacionService
                     $fields[$idx]['value'] = $request->input('cliente_idcliente');
                 }
                 $fields[$idx]['readonly'] = true;
+            }
+
+            if (($f['name'] ?? '') === 'tipoOperacion_idtipoOperacion') {
+                $fields[$idx]['type'] = 'select';
+                $fields[$idx]['tomSelect'] = true;
+                $fields[$idx]['optionsData'] = $tipoOperaciones;
+                $fields[$idx]['optionKey'] = 'idtipoOperacion';
+                $fields[$idx]['optionLabel'] = 'label';
+                $fields[$idx]['required'] = true;
+                if ($request->filled('tipoOperacion_idtipoOperacion')) {
+                    $fields[$idx]['value'] = $request->input('tipoOperacion_idtipoOperacion');
+                } elseif (empty($fields[$idx]['value'])) {
+                    $fields[$idx]['value'] = $defaultTipoOperacionId;
+                }
             }
 
             if (($f['name'] ?? '') === 'vigenciaOferta_idvigenciaOferta') {
@@ -1134,6 +1217,7 @@ class CotizacionService
 
     private function applyEditFieldOptions(
         array $fields,
+        Request $request,
         ?object $record,
         bool $canListPersonal,
         ?string $currentDni,
@@ -1142,6 +1226,7 @@ class CotizacionService
         Collection $vigencias,
         Collection $formasPago,
         Collection $monedas,
+        Collection $tipoOperaciones,
     ): array {
         $newFields = [];
         foreach ($fields as $f) {
@@ -1161,6 +1246,28 @@ class CotizacionService
                 }
 
                 continue;
+            }
+
+            if (($f['name'] ?? '') === 'tipoOperacion_idtipoOperacion') {
+                $f['type'] = 'select';
+                $f['tomSelect'] = true;
+                $f['optionsData'] = $tipoOperaciones;
+                $f['optionKey'] = 'idtipoOperacion';
+                $f['optionLabel'] = 'label';
+                $f['required'] = true;
+                $value = $request->old('tipoOperacion_idtipoOperacion');
+                if ($value === null && $record && isset($record->tipoOperacion_idtipoOperacion)) {
+                    $value = $record->tipoOperacion_idtipoOperacion;
+                }
+                if ($value === null || $value === '') {
+                    $defaultTipoOperacion = $tipoOperaciones->first(
+                        fn ($tipoOperacion): bool => mb_strtoupper(trim((string) ($tipoOperacion->nomenclatura ?? ''))) === 'NI'
+                    );
+                    $value = $defaultTipoOperacion->idtipoOperacion ?? null;
+                }
+                if ($value !== null) {
+                    $f['value'] = $value;
+                }
             }
 
             if (($f['name'] ?? '') === 'cliente_idcliente') {
@@ -1307,6 +1414,7 @@ class CotizacionService
             'direccion' => ['required', 'string', 'max:200'],
             'telefono' => ['nullable', 'string', 'max:15'],
             'correo' => ['nullable', 'email', 'max:100'],
+            'tipoOperacion_idtipoOperacion' => ['nullable', 'integer', 'exists:tipooperacion,idtipoOperacion'],
             'vigenciaOferta_idvigenciaOferta' => ['nullable', 'required_without:cotizaciones', 'integer', 'exists:vigenciaoferta,idvigenciaOferta'],
             'formaPago_idformaPago' => ['nullable', 'required_without:cotizaciones', 'integer', 'exists:formapago,idformaPago'],
             'moneda_idmoneda' => ['nullable', 'required_without:cotizaciones', 'integer', 'exists:moneda,idmoneda'],
@@ -1330,6 +1438,10 @@ class CotizacionService
             'cotizaciones.*.detalle.*.descuento' => ['nullable', 'numeric'],
             'cotizaciones.*.detalle.*.total' => ['nullable', 'numeric'],
         ];
+
+        if ($mode === 'create' || $mode === 'update') {
+            $rules['tipoOperacion_idtipoOperacion'] = ['required', 'integer', 'exists:tipooperacion,idtipoOperacion'];
+        }
 
         if ($request->has('cotizaciones')) {
             $rules['subtotal'] = ['nullable', 'numeric'];
@@ -1374,6 +1486,7 @@ class CotizacionService
             'direccion' => 'dirección',
             'telefono' => 'teléfono',
             'correo' => 'correo',
+            'tipoOperacion_idtipoOperacion' => 'tipo de operación',
             'vigenciaOferta_idvigenciaOferta' => 'vigencia de oferta',
             'formaPago_idformaPago' => 'forma de pago',
             'moneda_idmoneda' => 'moneda',
@@ -1417,6 +1530,7 @@ class CotizacionService
             'direccion' => $this->nullableString($validated['direccion'] ?? null),
             'telefono' => $this->nullableString($validated['telefono'] ?? null),
             'correo' => $this->nullableString($validated['correo'] ?? null),
+            'tipoOperacion_idtipoOperacion' => $this->nullableNumber($validated['tipoOperacion_idtipoOperacion'] ?? null),
             'vigenciaOferta_idvigenciaOferta' => $this->nullableNumber($validated['vigenciaOferta_idvigenciaOferta'] ?? null),
             'formaPago_idformaPago' => $this->nullableNumber($validated['formaPago_idformaPago'] ?? null),
             'moneda_idmoneda' => $this->nullableNumber($validated['moneda_idmoneda'] ?? null),

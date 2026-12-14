@@ -26,6 +26,7 @@ class TicketIndexSearchTest extends TestCase
         Schema::create('cotizacion', function (Blueprint $table): void {
             $table->string('nroCotizacion')->primary();
             $table->string('batch_id')->nullable();
+            $table->unsignedInteger('tipoOperacion_idtipoOperacion')->nullable();
             $table->string('estado');
             $table->string('cliente_idcliente')->nullable();
         });
@@ -107,8 +108,8 @@ class TicketIndexSearchTest extends TestCase
     public function test_search_matches_ticket_detail_client_id_and_current_stage(): void
     {
         $operationId = DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'NP',
-            'detalle' => 'Nuevo Pedido',
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
         ]);
         $ticketId = DB::table('ticket')->insertGetId([
             'pedidoReferencia' => 'GRUPO-1',
@@ -149,7 +150,11 @@ class TicketIndexSearchTest extends TestCase
 
         foreach (['Despacho', 'módem', 'Cliente de prueba', 'CLI-1', 'COT-101'] as $term) {
             $query = clone $baseQuery;
-            $query = $applyFilters->invoke($controller, Request::create('/', 'GET', ['q' => $term]), $query);
+            $query = $applyFilters->invoke(
+                $controller,
+                Request::create('/', 'GET', ['q' => $term, 'pro_interno' => '0']),
+                $query
+            );
 
             $this->assertSame([$ticketId], $query->pluck('t.idticket')->all());
         }
@@ -162,7 +167,7 @@ class TicketIndexSearchTest extends TestCase
         $clientIdSearch = clone $baseQuery;
         $clientIdSearch = $applyFilters->invoke(
             $controller,
-            Request::create('/', 'GET', ['q' => 'CLI-1']),
+            Request::create('/', 'GET', ['q' => 'CLI-1', 'pro_interno' => '0']),
             $clientIdSearch
         );
         $this->assertEqualsCanonicalizing(
@@ -189,8 +194,8 @@ class TicketIndexSearchTest extends TestCase
             ['dniPersonal' => '2', 'nombre' => 'Sin', 'apellido' => 'Ticket'],
         ]);
         $operationId = DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'NP',
-            'detalle' => 'Nuevo Pedido',
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
         ]);
         DB::table('ticket')->insert([
             [
@@ -291,10 +296,23 @@ class TicketIndexSearchTest extends TestCase
 
         $request = Request::create('/modulos/tickets/' . $ticketId . '/flujo-estado', 'GET');
         $session = app('session')->driver();
-        $session->put('erp_auth', ['roles' => ['admin']]);
+        $session->put('erp_auth', [
+            'usuario' => 'operador',
+            'roles' => ['operador'],
+            'permissions' => ['tickets' => ['ver', 'regresar']],
+            'allowed_vistas' => [$thirdViewId],
+        ]);
         $request->setLaravelSession($session);
 
         $response = app(TicketsController::class)->flowStatus($request, $ticketId);
+        $vistas = $response->getData(true)['vistas'];
+        $this->assertTrue($response->getData(true)['canRegresar']);
+        $this->assertTrue($vistas[0]['puedeRegresar']);
+        $this->assertStringContainsString('/vistas/1/regresar', $vistas[0]['regresarUrl']);
+        foreach ($vistas as &$vista) {
+            unset($vista['regresarUrl'], $vista['puedeRegresar'], $vista['motivoRegreso']);
+        }
+        unset($vista);
         $this->assertSame([
             [
                 'orden' => 1,
@@ -320,7 +338,7 @@ class TicketIndexSearchTest extends TestCase
                 'estado' => 'No resuelto',
                 'usuario' => null,
             ],
-        ], $response->getData(true)['vistas']);
+        ], $vistas);
 
         $displayInfo = app(\App\Services\TicketsService::class)->resolveTicketListDisplayInfo((object) [
             'idticket' => $ticketId,
@@ -337,8 +355,8 @@ class TicketIndexSearchTest extends TestCase
     public function test_ticket_list_tracks_the_latest_cohort_stage_after_an_older_unit_completed_the_flow(): void
     {
         $operationId = DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'NP',
-            'detalle' => 'Nuevo Pedido',
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
         ]);
         $flowId = DB::table('flujo')->insertGetId([
             'tipoOperacion_idtipoOperacion' => $operationId,
@@ -395,7 +413,7 @@ class TicketIndexSearchTest extends TestCase
         $this->assertSame('Avance: 4 de 7', $displayInfo['fase_texto']);
     }
 
-    public function test_flow_status_marks_partially_completed_equipment_stages_unresolved_until_every_unit_is_saved(): void
+    public function test_flow_status_marks_reentered_unit_partial_until_later_view_reconfirms_it(): void
     {
         Schema::table('ticket', function (Blueprint $table): void {
             $table->text('temp_data')->nullable();
@@ -417,8 +435,8 @@ class TicketIndexSearchTest extends TestCase
         });
 
         $operationId = DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'NP',
-            'detalle' => 'Nuevo Pedido',
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
         ]);
         $flowId = DB::table('flujo')->insertGetId([
             'tipoOperacion_idtipoOperacion' => $operationId,
@@ -439,7 +457,13 @@ class TicketIndexSearchTest extends TestCase
             'tipoOperacion_idtipoOperacion' => $operationId,
             'estado' => 'En proceso',
             'temp_data' => json_encode([
-                'persisted_units' => ['100:0' => '2026-12-04 12:00:00'],
+                'persisted_units' => [
+                    '100:0' => '2026-12-04 12:00:00',
+                    '100:1' => '2026-12-04 12:00:00',
+                    '100:2' => '2026-12-04 12:00:00',
+                    '100:3' => '2026-12-04 12:00:00',
+                    '100:4' => '2026-12-04 12:00:00',
+                ],
             ]),
         ]);
         DB::table('cotizacion')->insert([
@@ -456,11 +480,20 @@ class TicketIndexSearchTest extends TestCase
         $equipmentDetailId = DB::table('detallecotizacion')->insertGetId([
             'cotizacion_nroCotizacion' => 'COT-PARTIAL',
             'almacen_idalmacen' => $warehouseId,
-            'cantidad' => 2,
+            'cantidad' => 6,
         ]);
         DB::table('ticket')->where('idticket', $ticketId)->update([
             'temp_data' => json_encode([
-                'persisted_units' => [$equipmentDetailId . ':0' => '2026-12-04 12:00:00'],
+                'persisted_units' => [
+                    $equipmentDetailId . ':0' => '2026-12-04 12:00:00',
+                    $equipmentDetailId . ':1' => '2026-12-04 12:00:00',
+                    $equipmentDetailId . ':2' => '2026-12-04 12:00:00',
+                    $equipmentDetailId . ':3' => '2026-12-04 12:00:00',
+                    $equipmentDetailId . ':4' => '2026-12-04 12:00:00',
+                ],
+                'returned_equipment_units' => [
+                    $equipmentDetailId . ':5' => ['status' => 'reingresado'],
+                ],
             ]),
         ]);
         foreach ($ruleIds as $index => $ruleId) {
@@ -485,9 +518,14 @@ class TicketIndexSearchTest extends TestCase
         $this->assertSame('Realizado', $vistas[1]['estado']);
         $this->assertFalse($vistas[2]['resuelta']);
         $this->assertTrue($vistas[2]['pendiente']);
-        $this->assertSame('Pendiente', $vistas[2]['estado']);
+        $this->assertSame('Parcial', $vistas[2]['estado']);
         $this->assertSame(1, $vistas[2]['faltan']);
         $this->assertSame('test-user', $vistas[2]['usuario']);
+
+        $availableViews = app(TicketsController::class)->availableViews($request, $ticketId)->getData(true)['vistas'];
+        $this->assertSame('Parcial', $availableViews[2]['estado']);
+        $this->assertFalse($availableViews[2]['completada']);
+        $this->assertTrue($availableViews[2]['disponible']);
     }
 
     public function test_pending_unit_count_ignores_non_mobile_equipment_lines(): void
@@ -508,7 +546,7 @@ class TicketIndexSearchTest extends TestCase
             $table->unsignedInteger('cantidad');
         });
 
-        $operationId = DB::table('tipooperacion')->insertGetId(['nomenclatura' => 'NP']);
+        $operationId = DB::table('tipooperacion')->insertGetId(['nomenclatura' => 'NI']);
         $ticketId = DB::table('ticket')->insertGetId([
             'pedidoReferencia' => 'COT-UNIT-COUNT',
             'tipoOperacion_idtipoOperacion' => $operationId,
@@ -569,6 +607,22 @@ class TicketIndexSearchTest extends TestCase
             [10 => 'completado'],
             collect([$rule]),
             [3 => ['saved' => true, 'total' => 3, 'completed' => 1, 'missing' => 2]]
+        );
+
+        $this->assertSame('parcial', $progress[10]);
+    }
+
+    public function test_unconfirmed_later_view_uses_default_completed_rows_to_detect_partial_progress(): void
+    {
+        $rule = (object) ['idflujoregla' => 10, 'vista_idvista' => 3];
+        $method = new \ReflectionMethod(TicketsController::class, 'applyRowCompletionProgress');
+        $method->setAccessible(true);
+
+        $progress = $method->invoke(
+            app(TicketsController::class),
+            [10 => 'completado'],
+            collect([$rule]),
+            [3 => ['saved' => false, 'total' => 5, 'completed' => 3, 'missing' => 2]]
         );
 
         $this->assertSame('parcial', $progress[10]);
@@ -655,12 +709,12 @@ class TicketIndexSearchTest extends TestCase
         Schema::table('ticket', function (Blueprint $table): void {
             $table->text('temp_data')->nullable();
         });
-        $operationId = DB::table('tipooperacion')->insertGetId(['nomenclatura' => 'NP']);
+        $operationId = DB::table('tipooperacion')->insertGetId(['nomenclatura' => 'NI']);
         $ticketId = DB::table('ticket')->insertGetId([
             'tipoOperacion_idtipoOperacion' => $operationId,
             'estado' => 'En proceso',
         ]);
-        $request = Request::create('/modulos/tickets/' . $ticketId . '/avanzar', 'POST', [
+        $request = Request::create('/modulos/tickets/' . $ticketId . '/avanzar?return_to=dispatch', 'POST', [
             'action' => 'save_progress',
             'row_completion_present' => '1',
             'row_completion' => [3 => ['100:0']],
@@ -696,7 +750,7 @@ class TicketIndexSearchTest extends TestCase
         });
         config(['locks.enabled' => false]);
 
-        $operationId = DB::table('tipooperacion')->insertGetId(['nomenclatura' => 'NP']);
+        $operationId = DB::table('tipooperacion')->insertGetId(['nomenclatura' => 'NI']);
         $ticketId = DB::table('ticket')->insertGetId([
             'pedidoReferencia' => 'COT-PARTIAL',
             'tipoOperacion_idtipoOperacion' => $operationId,
@@ -755,7 +809,7 @@ class TicketIndexSearchTest extends TestCase
         $clienteService->shouldReceive('getAllowedContactTypes')->andReturn(['*']);
         $this->app->instance(\App\Services\ClienteService::class, $clienteService);
 
-        $request = Request::create('/modulos/tickets/' . $ticketId . '/avanzar', 'POST', [
+        $request = Request::create('/modulos/tickets/' . $ticketId . '/avanzar?return_to=dispatch', 'POST', [
             'action' => 'complete',
             'current_vista_id' => $viewId,
             'row_completion_present' => '1',
@@ -780,7 +834,7 @@ class TicketIndexSearchTest extends TestCase
         );
 
         $this->assertSame(
-            route('modules.tickets.show.vista', ['ticketId' => $ticketId, 'vistaId' => $viewId]),
+            route('modules.almacen.despacho.index'),
             $firstResponse->getTargetUrl()
         );
         $this->assertSame('En proceso', DB::table('ticket')->where('idticket', $ticketId)->value('estado'));
@@ -849,7 +903,7 @@ class TicketIndexSearchTest extends TestCase
         Schema::table('ticket', function (Blueprint $table): void {
             $table->text('temp_data')->nullable();
         });
-        $operationId = DB::table('tipooperacion')->insertGetId(['nomenclatura' => 'NP']);
+        $operationId = DB::table('tipooperacion')->insertGetId(['nomenclatura' => 'NI']);
         $ticketId = DB::table('ticket')->insertGetId([
             'tipoOperacion_idtipoOperacion' => $operationId,
             'estado' => 'En proceso',
@@ -880,7 +934,7 @@ class TicketIndexSearchTest extends TestCase
         });
         config(['locks.enabled' => false]);
 
-        $operationId = DB::table('tipooperacion')->insertGetId(['nomenclatura' => 'NP']);
+        $operationId = DB::table('tipooperacion')->insertGetId(['nomenclatura' => 'NI']);
         $ticketId = DB::table('ticket')->insertGetId([
             'pedidoReferencia' => 'COT-RETURN',
             'tipoOperacion_idtipoOperacion' => $operationId,
@@ -897,6 +951,12 @@ class TicketIndexSearchTest extends TestCase
                     4 => ['100:0'],
                 ],
                 'row_completion_saved' => [1 => true, 2 => true, 3 => true, 4 => true],
+                'row_completion_users' => [
+                    1 => 'view-one-user',
+                    2 => 'view-two-user',
+                    3 => 'view-three-user',
+                    4 => 'view-four-user',
+                ],
                 'comentario_vista4' => 'Comentario previo',
             ]),
         ]);
@@ -973,6 +1033,9 @@ class TicketIndexSearchTest extends TestCase
         $this->assertSame(['100:0'], $tempData['row_completion'][4]);
         $this->assertSame(['100:0'], $tempData['row_completion'][2]);
         $this->assertSame(['100:0'], $tempData['row_completion'][3]);
+        $this->assertSame('view-two-user', $tempData['row_completion_users'][2]);
+        $this->assertSame('view-three-user', $tempData['row_completion_users'][3]);
+        $this->assertSame('view-four-user', $tempData['row_completion_users'][4]);
         $this->assertSame('returned', $tempData['returned_equipment_units']['100:1']['status']);
         $this->assertSame('La fila 2 requiere corregir el IMEI.', $tempData['returned_equipment_units']['100:1']['comment']);
         $this->assertSame('Comentario previo', $tempData['comentario_vista4']);
@@ -986,6 +1049,8 @@ class TicketIndexSearchTest extends TestCase
         $tempData['row_completion'][2] = ['100:0', '100:1'];
         $tempData['row_completion'][3] = ['100:0', '100:1'];
         $tempData['row_completion'][4] = ['100:0', '100:1'];
+        $tempData['row_completion'][5] = ['100:0', '100:1'];
+        $tempData['row_completion'][6] = ['100:0', '100:1'];
         $tempData['returned_equipment_units']['100:1']['status'] = 'reingresado';
         DB::table('ticket')->where('idticket', $ticketId)->update([
             'temp_data' => json_encode($tempData),
@@ -1013,13 +1078,50 @@ class TicketIndexSearchTest extends TestCase
 
         $tempData = json_decode((string) DB::table('ticket')->where('idticket', $ticketId)->value('temp_data'), true);
         $this->assertSame(['100:0'], $tempData['row_completion'][4]);
+        $this->assertSame(['100:0'], $tempData['row_completion'][5]);
+        $this->assertSame(['100:0'], $tempData['row_completion'][6]);
         $this->assertSame('returned', $tempData['returned_equipment_units']['100:1']['status']);
         $this->assertSame('Revisar nuevamente el conector de la fila 2.', $tempData['returned_equipment_units']['100:1']['comment']);
+
+        foreach ([2, 3, 4, 5, 6] as $vistaId) {
+            $tempData['row_completion'][$vistaId] = ['100:0', '100:1'];
+            $tempData['row_completion_saved'][$vistaId] = true;
+        }
+        $tempData['returned_equipment_units']['100:1']['status'] = 'reingresado';
+        DB::table('ticket')->where('idticket', $ticketId)->update([
+            'temp_data' => json_encode($tempData),
+        ]);
+        $editRequest = Request::create('/modulos/tickets/' . $ticketId . '/avanzar', 'POST', [
+            'action' => 'edit_save',
+            'current_vista_id' => 4,
+            'row_completion_present' => '1',
+            'row_completion' => [4 => ['100:0']],
+            'comentario' => 'Devolver para corregir el IMEI.',
+        ]);
+        $editRequest->setLaravelSession($session);
+        $this->app->instance('request', $editRequest);
+        $editResponse = app(TicketsController::class)->advance(
+            $editRequest,
+            $ticketId,
+            app(\App\Services\OperacionesProgramacionService::class)
+        );
+
+        $this->assertSame(
+            route('modules.tickets'),
+            $editResponse->getTargetUrl(),
+            (string) session('error')
+        );
+        $tempData = json_decode((string) DB::table('ticket')->where('idticket', $ticketId)->value('temp_data'), true);
+        $this->assertSame(['100:0'], $tempData['row_completion'][4]);
+        $this->assertSame(['100:0'], $tempData['row_completion'][5]);
+        $this->assertSame(['100:0'], $tempData['row_completion'][6]);
+        $this->assertSame('returned', $tempData['returned_equipment_units']['100:1']['status']);
+        $this->assertSame('Devolver para corregir el IMEI.', $tempData['returned_equipment_units']['100:1']['comment']);
     }
 
     public function test_partial_progress_is_shown_as_the_last_stage_without_counting_as_completed(): void
     {
-        $operationId = DB::table('tipooperacion')->insertGetId(['nomenclatura' => 'NP']);
+        $operationId = DB::table('tipooperacion')->insertGetId(['nomenclatura' => 'NI']);
         $ticketId = DB::table('ticket')->insertGetId([
             'tipoOperacion_idtipoOperacion' => $operationId,
             'estado' => 'En proceso',
@@ -1061,8 +1163,8 @@ class TicketIndexSearchTest extends TestCase
     public function test_opening_a_stage_without_saving_keeps_it_unresolved(): void
     {
         $operationId = DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'NP',
-            'detalle' => 'Nuevo Pedido',
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
         ]);
         $ticketId = DB::table('ticket')->insertGetId([
             'tipoOperacion_idtipoOperacion' => $operationId,
@@ -1098,6 +1200,267 @@ class TicketIndexSearchTest extends TestCase
         $this->assertSame(['No resuelto', 'No resuelto', 'Realizado'], array_column($vistas, 'estado'));
         $this->assertSame([false, false, false], array_column($vistas, 'pendiente'));
         $this->assertSame([false, false, true], array_column($vistas, 'resuelta'));
+    }
+
+    public function test_regressing_to_a_completed_stage_clears_later_progress_and_preserves_audit_history(): void
+    {
+        Schema::table('ticket', function (Blueprint $table): void {
+            $table->text('temp_data')->nullable();
+        });
+
+        $operationId = DB::table('tipooperacion')->insertGetId([
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
+        ]);
+        $ticketId = DB::table('ticket')->insertGetId([
+            'tipoOperacion_idtipoOperacion' => $operationId,
+            'estado' => 'En proceso',
+            'temp_data' => json_encode([
+                'row_completion' => [2 => ['unit-2'], 3 => ['unit-3'], 5 => ['unit-5']],
+                'row_completion_saved' => [2 => true, 3 => true, 5 => true],
+                'row_completion_users' => [2 => 'operador', 3 => 'operador', 5 => 'operador'],
+                'comentario' => 'Comentario de vista 2',
+                'comentarios' => [1 => 'Vista 2', 2 => 'Vista 5', 3 => 'Vista 6'],
+                'comentario_vista3' => 'Vista 3',
+                'comentario_vista4' => 'Vista 4',
+                'credenciales' => ['10' => ['usuario' => 'cliente']],
+                'returned_equipment_units' => ['10:0' => ['status' => 'returned']],
+            ]),
+        ]);
+        $flowId = DB::table('flujo')->insertGetId([
+            'tipoOperacion_idtipoOperacion' => $operationId,
+        ]);
+
+        $ruleIds = [];
+        foreach (range(1, 6) as $viewId) {
+            DB::table('vista')->insert(['idvista' => $viewId, 'nombre' => 'Vista ' . $viewId]);
+            $ruleIds[$viewId] = DB::table('flujoregla')->insertGetId([
+                'flujo_idflujo' => $flowId,
+                'vista_idvista' => $viewId,
+                'orden' => $viewId,
+            ]);
+        }
+        foreach ([2, 3, 4, 5] as $viewId) {
+            DB::table('historialflujo')->insert([
+                'ticket_idticket' => $ticketId,
+                'vista_idvista' => $viewId,
+                'flujoregla_idflujoregla' => $ruleIds[$viewId],
+                'usuario_usuario' => 'operador',
+                'resultado' => 'completado',
+            ]);
+        }
+
+        $request = Request::create('/modulos/tickets/' . $ticketId . '/vistas/2/regresar', 'POST');
+        $session = app('session')->driver();
+        $session->put('erp_auth', [
+            'usuario' => 'operador',
+            'roles' => ['operador'],
+            'permissions' => ['tickets' => ['ver', 'regresar']],
+            'allowed_vistas' => [5],
+        ]);
+        $request->setLaravelSession($session);
+        app()->instance('request', $request);
+        config(['locks.enabled' => false]);
+
+        $response = app(TicketsController::class)->regressToView($request, $ticketId, 2);
+
+        $this->assertSame(route('modules.tickets'), $response->getData(true)['url']);
+        $savedData = json_decode((string) DB::table('ticket')->where('idticket', $ticketId)->value('temp_data'), true);
+        $this->assertSame(['unit-2'], $savedData['row_completion'][2]);
+        $this->assertArrayNotHasKey(3, $savedData['row_completion']);
+        $this->assertArrayNotHasKey(5, $savedData['row_completion_saved']);
+        $this->assertSame('Comentario de vista 2', $savedData['comentario']);
+        $this->assertSame([1 => 'Vista 2'], $savedData['comentarios']);
+        $this->assertArrayNotHasKey('comentario_vista3', $savedData);
+        $this->assertArrayNotHasKey('comentario_vista4', $savedData);
+        $this->assertArrayNotHasKey('credenciales', $savedData);
+        $this->assertArrayNotHasKey('returned_equipment_units', $savedData);
+        $this->assertSame(8, DB::table('historialflujo')->where('ticket_idticket', $ticketId)->count());
+        foreach ([3, 4, 5, 6] as $viewId) {
+            $this->assertDatabaseHas('historialflujo', [
+                'ticket_idticket' => $ticketId,
+                'vista_idvista' => $viewId,
+                'resultado' => 'pendiente',
+                'detalle' => 'Etapa reiniciada desde Vista 2',
+            ]);
+        }
+
+        try {
+            app(TicketsController::class)->regressToView($request, $ticketId, 2);
+            $this->fail('A second regression should not be available without new later progress.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+            $this->assertSame(409, $exception->getStatusCode());
+        }
+        $this->assertSame(8, DB::table('historialflujo')->where('ticket_idticket', $ticketId)->count());
+    }
+
+    public function test_regression_clears_only_pending_units_and_preserves_units_already_sent(): void
+    {
+        Schema::table('ticket', function (Blueprint $table): void {
+            $table->text('temp_data')->nullable();
+        });
+
+        $operationId = DB::table('tipooperacion')->insertGetId([
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
+        ]);
+        $ticketId = DB::table('ticket')->insertGetId([
+            'tipoOperacion_idtipoOperacion' => $operationId,
+            'estado' => 'En proceso',
+            'temp_data' => json_encode([
+                'persisted_pedido_id' => 'PED-1',
+                'persisted_units' => ['10:0' => '2026-12-11 12:00:00'],
+                'row_completion' => [
+                    2 => ['10:0', '10:1'],
+                    3 => ['10:0', '10:1'],
+                    4 => ['10:0', '10:1'],
+                    5 => ['10:0', '10:1'],
+                    6 => ['service-20|PLATE-0', 'service-21|PLATE-1'],
+                ],
+                'row_completion_saved' => [2 => true, 3 => true, 4 => true, 5 => true, 6 => true],
+                'row_completion_users' => [2 => 'operador', 3 => 'operador', 4 => 'operador', 5 => 'operador', 6 => 'operador'],
+                'imeis' => [10 => [0 => 'IMEI-0', 1 => 'IMEI-1']],
+                'component_imeis' => [20 => [0 => 'COMP-IMEI-0'], 21 => [0 => 'COMP-IMEI-1']],
+                'placas' => [10 => [0 => 'PLATE-0', 1 => 'PLATE-1']],
+                'numeros' => [10 => [0 => '555-0', 1 => '555-1']],
+                'operadores' => [10 => [0 => 'OP-0', 1 => 'OP-1']],
+                'planes' => [10 => [0 => ['20_0'], 1 => ['21_0']]],
+                'returned_equipment_units' => [
+                    '10:0' => ['status' => 'aprobado'],
+                    '10:1' => ['status' => 'returned'],
+                ],
+                'credenciales' => [
+                    '20' => ['usuario' => 'persistida'],
+                    '21' => ['usuario' => 'pendiente'],
+                ],
+                'comentario' => 'Comentario de Vista 2',
+                'comentarios' => [1 => 'Comentario de Vista 2', 2 => 'Vista 5', 3 => 'Vista 6'],
+                'comentario_vista3' => 'Vista 3',
+                'comentario_vista4' => 'Vista 4',
+            ]),
+        ]);
+        $flowId = DB::table('flujo')->insertGetId([
+            'tipoOperacion_idtipoOperacion' => $operationId,
+        ]);
+        $ruleIds = [];
+        foreach (range(2, 6) as $viewId) {
+            DB::table('vista')->insert(['idvista' => $viewId, 'nombre' => 'Vista ' . $viewId]);
+            $ruleIds[$viewId] = DB::table('flujoregla')->insertGetId([
+                'flujo_idflujo' => $flowId,
+                'vista_idvista' => $viewId,
+                'orden' => $viewId,
+            ]);
+            DB::table('historialflujo')->insert([
+                'ticket_idticket' => $ticketId,
+                'vista_idvista' => $viewId,
+                'flujoregla_idflujoregla' => $ruleIds[$viewId],
+                'usuario_usuario' => 'operador',
+                'resultado' => 'completado',
+            ]);
+        }
+
+        $request = Request::create('/modulos/tickets/' . $ticketId . '/vistas/2/regresar', 'POST');
+        $session = app('session')->driver();
+        $session->put('erp_auth', [
+            'usuario' => 'operador',
+            'roles' => ['operador'],
+            'permissions' => ['tickets' => ['ver', 'regresar']],
+            'allowed_vistas' => [2, 3],
+        ]);
+        $request->setLaravelSession($session);
+        app()->instance('request', $request);
+        config(['locks.enabled' => false]);
+
+        $response = app(TicketsController::class)->regressToView($request, $ticketId, 2);
+        $this->assertStringContainsString('/modulos/tickets/' . $ticketId . '/vistas/2', $response->getData(true)['url']);
+
+        $savedData = json_decode((string) DB::table('ticket')->where('idticket', $ticketId)->value('temp_data'), true);
+        $this->assertSame('PED-1', $savedData['persisted_pedido_id']);
+        $this->assertSame(['10:0' => '2026-12-11 12:00:00'], $savedData['persisted_units']);
+        $this->assertSame(['10:0', '10:1'], $savedData['row_completion'][2]);
+        foreach ([3, 4, 5, 6] as $viewId) {
+            $this->assertArrayNotHasKey($viewId, $savedData['row_completion']);
+            $this->assertArrayNotHasKey($viewId, $savedData['row_completion_saved']);
+        }
+        $this->assertSame([0 => 'IMEI-0', 1 => 'IMEI-1'], $savedData['imeis'][10]);
+        $this->assertSame([
+            20 => [0 => 'COMP-IMEI-0'],
+            21 => [0 => 'COMP-IMEI-1'],
+        ], $savedData['component_imeis']);
+        $this->assertSame([0 => 'PLATE-0', 1 => 'PLATE-1'], $savedData['placas'][10]);
+        $this->assertSame(['10:0' => ['status' => 'aprobado']], $savedData['returned_equipment_units']);
+        $this->assertSame(['20' => ['usuario' => 'persistida']], $savedData['credenciales']);
+        $this->assertSame('Comentario de Vista 2', $savedData['comentario']);
+        $this->assertSame([1 => 'Comentario de Vista 2'], $savedData['comentarios']);
+        $this->assertArrayNotHasKey('comentario_vista3', $savedData);
+        $this->assertArrayNotHasKey('comentario_vista4', $savedData);
+        $this->assertSame(9, DB::table('historialflujo')->where('ticket_idticket', $ticketId)->count());
+        foreach ([3, 4, 5, 6] as $viewId) {
+            $this->assertDatabaseHas('historialflujo', [
+                'ticket_idticket' => $ticketId,
+                'vista_idvista' => $viewId,
+                'resultado' => 'pendiente',
+                'detalle' => 'Etapa reiniciada desde Vista 2',
+            ]);
+        }
+    }
+
+    public function test_regression_is_blocked_when_all_units_have_already_been_sent(): void
+    {
+        Schema::table('ticket', function (Blueprint $table): void {
+            $table->text('temp_data')->nullable();
+        });
+
+        $operationId = DB::table('tipooperacion')->insertGetId([
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
+        ]);
+        $ticketId = DB::table('ticket')->insertGetId([
+            'tipoOperacion_idtipoOperacion' => $operationId,
+            'estado' => 'En proceso',
+            'temp_data' => json_encode([
+                'persisted_units' => ['10:0' => 'now', '10:1' => 'now'],
+                'row_completion' => [2 => ['10:0', '10:1']],
+            ]),
+        ]);
+        $flowId = DB::table('flujo')->insertGetId([
+            'tipoOperacion_idtipoOperacion' => $operationId,
+        ]);
+        foreach ([2, 3] as $viewId) {
+            DB::table('vista')->insert(['idvista' => $viewId, 'nombre' => 'Vista ' . $viewId]);
+            $ruleId = DB::table('flujoregla')->insertGetId([
+                'flujo_idflujo' => $flowId,
+                'vista_idvista' => $viewId,
+                'orden' => $viewId,
+            ]);
+            DB::table('historialflujo')->insert([
+                'ticket_idticket' => $ticketId,
+                'vista_idvista' => $viewId,
+                'flujoregla_idflujoregla' => $ruleId,
+                'resultado' => 'completado',
+            ]);
+        }
+
+        $request = Request::create('/modulos/tickets/' . $ticketId . '/vistas/2/regresar', 'POST');
+        $session = app('session')->driver();
+        $session->put('erp_auth', [
+            'usuario' => 'operador',
+            'roles' => ['operador'],
+            'permissions' => ['tickets' => ['ver', 'regresar']],
+            'allowed_vistas' => [2, 3],
+        ]);
+        $request->setLaravelSession($session);
+        app()->instance('request', $request);
+        config(['locks.enabled' => false]);
+
+        try {
+            app(TicketsController::class)->regressToView($request, $ticketId, 2);
+            $this->fail('Expected regression to be blocked when no pending units remain.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+            $this->assertSame(409, $exception->getStatusCode());
+        }
+
+        $this->assertSame(2, DB::table('historialflujo')->where('ticket_idticket', $ticketId)->count());
     }
 
     public function test_partial_button_only_checks_assignments_belonging_to_the_current_view(): void
@@ -1181,9 +1544,9 @@ class TicketIndexSearchTest extends TestCase
         $this->assertSame(['100:3', '100:4'], $snapshots[1]['keys']);
         $this->assertSame(['100:3', '100:4'], $snapshots[2]['keys']);
         $this->assertSame(['100:3'], $snapshots[2]['selected']);
-        $this->assertSame(['100:3'], $snapshots[3]['keys']);
-        $this->assertSame(['100:3'], $snapshots[4]['keys']);
-        $this->assertSame(['100:3'], $snapshots[5]['keys']);
+        $this->assertSame(['100:3', '100:4'], $snapshots[3]['keys']);
+        $this->assertSame(['100:3', '100:4'], $snapshots[4]['keys']);
+        $this->assertSame(['100:3', '100:4'], $snapshots[5]['keys']);
 
         $applyProgressMethod = new \ReflectionMethod(TicketsController::class, 'applyRowCompletionProgress');
         $applyProgressMethod->setAccessible(true);
@@ -1194,9 +1557,9 @@ class TicketIndexSearchTest extends TestCase
             $snapshots
         );
         $this->assertSame('parcial', $progress[2]);
-        $this->assertSame('completado', $progress[3]);
-        $this->assertSame('completado', $progress[4]);
-        $this->assertSame('completado', $progress[5]);
+        $this->assertSame('parcial', $progress[3]);
+        $this->assertSame('parcial', $progress[4]);
+        $this->assertSame('parcial', $progress[5]);
     }
 
     public function test_partial_save_accepts_a_new_row_selection_without_new_assignment_values(): void
@@ -1353,6 +1716,36 @@ class TicketIndexSearchTest extends TestCase
         $this->assertContains('placas', $viewFieldsMethod->invoke($controller, 3, $rules, $progress));
     }
 
+    public function test_returned_rows_enable_corrections_in_the_current_partial_view(): void
+    {
+        $method = new \ReflectionMethod(TicketsController::class, 'partialEditableFieldsForVista');
+        $method->setAccessible(true);
+        $rules = new \Illuminate\Support\Collection([
+            (object) ['idflujoregla' => 1, 'vista_idvista' => 1],
+            (object) ['idflujoregla' => 2, 'vista_idvista' => 2],
+            (object) ['idflujoregla' => 3, 'vista_idvista' => 3],
+        ]);
+        $tempData = [
+            'returned_equipment_units' => [
+                '100:3' => ['status' => 'returned'],
+                '100:4' => ['status' => 'returned'],
+            ],
+        ];
+
+        $fields = $method->invoke(
+            app(TicketsController::class),
+            2,
+            $rules,
+            [1 => 'completado', 2 => 'parcial', 3 => 'completado'],
+            $tempData
+        );
+
+        $this->assertContains('imeis', $fields);
+        $this->assertContains('numeros', $fields);
+        $this->assertContains('operadores', $fields);
+        $this->assertNotContains('placas', $fields);
+    }
+
     public function test_vista_six_partial_save_only_includes_selected_ready_units_and_skips_persisted_units(): void
     {
         $controller = app(TicketsController::class);
@@ -1418,8 +1811,8 @@ class TicketIndexSearchTest extends TestCase
     public function test_user_with_only_view_one_sees_the_active_ticket_after_completing_it(): void
     {
         $operationId = DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'NP',
-            'detalle' => 'Nuevo Pedido',
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
         ]);
         $flowId = DB::table('flujo')->insertGetId([
             'tipoOperacion_idtipoOperacion' => $operationId,
@@ -1456,8 +1849,8 @@ class TicketIndexSearchTest extends TestCase
     public function test_user_sees_tickets_with_an_unresolved_or_completed_authorized_view(): void
     {
         $allowedOperationType = DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'NP',
-            'detalle' => 'Nuevo Pedido',
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
         ]);
         $otherOperationType = DB::table('tipooperacion')->insertGetId([
             'nomenclatura' => 'CT',
@@ -1573,11 +1966,121 @@ class TicketIndexSearchTest extends TestCase
         );
     }
 
+    public function test_default_pro_interno_filter_shows_tickets_with_an_unresolved_authorized_view(): void
+    {
+        $operationId = DB::table('tipooperacion')->insertGetId([
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
+        ]);
+        $flowId = DB::table('flujo')->insertGetId([
+            'tipoOperacion_idtipoOperacion' => $operationId,
+        ]);
+        $allowedViewOne = DB::table('vista')->insertGetId(['nombre' => 'Vista permitida 1']);
+        $otherView = DB::table('vista')->insertGetId(['nombre' => 'Vista no permitida']);
+        $allowedViewThree = DB::table('vista')->insertGetId(['nombre' => 'Vista permitida 3']);
+        $rules = [];
+        foreach ([$allowedViewOne, $otherView, $allowedViewThree] as $index => $viewId) {
+            $rules[$viewId] = DB::table('flujoregla')->insertGetId([
+                'flujo_idflujo' => $flowId,
+                'vista_idvista' => $viewId,
+                'orden' => $index + 1,
+            ]);
+        }
+
+        $pendingTicketId = DB::table('ticket')->insertGetId([
+            'tipoOperacion_idtipoOperacion' => $operationId,
+            'estado' => 'En proceso',
+        ]);
+        $completedTicketId = DB::table('ticket')->insertGetId([
+            'tipoOperacion_idtipoOperacion' => $operationId,
+            'estado' => 'En proceso',
+        ]);
+        $partialTicketId = DB::table('ticket')->insertGetId([
+            'tipoOperacion_idtipoOperacion' => $operationId,
+            'estado' => 'En proceso',
+        ]);
+
+        DB::table('historialflujo')->insert([
+            [
+                'ticket_idticket' => $pendingTicketId,
+                'vista_idvista' => $allowedViewOne,
+                'flujoregla_idflujoregla' => $rules[$allowedViewOne],
+                'resultado' => 'completado',
+                'detalle' => null,
+                'usuario_usuario' => 'ana',
+            ],
+            [
+                'ticket_idticket' => $completedTicketId,
+                'vista_idvista' => $allowedViewOne,
+                'flujoregla_idflujoregla' => $rules[$allowedViewOne],
+                'resultado' => 'completado',
+                'detalle' => null,
+                'usuario_usuario' => 'ana',
+            ],
+            [
+                'ticket_idticket' => $completedTicketId,
+                'vista_idvista' => $allowedViewThree,
+                'flujoregla_idflujoregla' => $rules[$allowedViewThree],
+                'resultado' => 'finalizado',
+                'detalle' => null,
+                'usuario_usuario' => 'ana',
+            ],
+            [
+                'ticket_idticket' => $partialTicketId,
+                'vista_idvista' => $allowedViewOne,
+                'flujoregla_idflujoregla' => $rules[$allowedViewOne],
+                'resultado' => 'completado',
+                'detalle' => null,
+                'usuario_usuario' => 'ana',
+            ],
+            [
+                'ticket_idticket' => $partialTicketId,
+                'vista_idvista' => $allowedViewThree,
+                'flujoregla_idflujaregla' => $rules[$allowedViewThree],
+                'resultado' => 'pendiente',
+                'detalle' => 'Avance parcial: 1 de 2',
+                'usuario_usuario' => 'ana',
+            ],
+        ]);
+
+        $context = [
+            'currentUser' => 'ana',
+            'isAdmin' => false,
+            'allowedVistaIds' => [$allowedViewOne, $allowedViewThree],
+        ];
+        $controller = app(TicketsController::class);
+        $buildQuery = new \ReflectionMethod(TicketsController::class, 'buildTicketIndexQuery');
+        $applyFilters = new \ReflectionMethod(TicketsController::class, 'applyTicketIndexFilters');
+        $baseQuery = $buildQuery->invoke($controller, $context, true);
+
+        $pendingOnlyQuery = $applyFilters->invoke(
+            $controller,
+            Request::create('/', 'GET'),
+            clone $baseQuery,
+            $context
+        );
+        $this->assertSame(
+            [$pendingTicketId, $partialTicketId],
+            $pendingOnlyQuery->orderBy('t.idticket')->pluck('t.idticket')->all()
+        );
+
+        $allViewsQuery = $applyFilters->invoke(
+            $controller,
+            Request::create('/', 'GET', ['pro_interno' => '0']),
+            clone $baseQuery,
+            $context
+        );
+        $this->assertSame(
+            [$pendingTicketId, $completedTicketId, $partialTicketId],
+            $allViewsQuery->orderBy('t.idticket')->pluck('t.idticket')->all()
+        );
+    }
+
     public function test_filters_include_closed_tickets_when_user_completed_an_authorized_stage(): void
     {
         $operationId = DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'NP',
-            'detalle' => 'Nuevo Pedido',
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
         ]);
         $flowId = DB::table('flujo')->insertGetId([
             'tipoOperacion_idtipoOperacion' => $operationId,
@@ -1631,16 +2134,19 @@ class TicketIndexSearchTest extends TestCase
         $applyFilters = new \ReflectionMethod(TicketsController::class, 'applyTicketIndexFilters');
         $shouldIncludeCompletedStages = new \ReflectionMethod(TicketsController::class, 'shouldIncludeCompletedStages');
 
-        $defaultRequest = Request::create('/', 'GET');
-        $this->assertFalse($shouldIncludeCompletedStages->invoke($controller, $defaultRequest));
+        $defaultRequest = Request::create('/', 'GET', ['pro_interno' => '0']);
+        $this->assertTrue($shouldIncludeCompletedStages->invoke($controller, $defaultRequest));
         $defaultQuery = $buildQuery->invoke(
             $controller,
             $context,
             $shouldIncludeCompletedStages->invoke($controller, $defaultRequest)
         );
-        $this->assertSame([], $defaultQuery->pluck('t.idticket')->all());
+        $this->assertSame([$completedByUserId], $defaultQuery->pluck('t.idticket')->all());
 
-        $stageRequest = Request::create('/', 'GET', ['etapa' => (string) $allowedViewId]);
+        $stageRequest = Request::create('/', 'GET', [
+            'etapa' => (string) $allowedViewId,
+            'pro_interno' => '0',
+        ]);
         $this->assertTrue($shouldIncludeCompletedStages->invoke($controller, $stageRequest));
         $filteredQuery = $buildQuery->invoke(
             $controller,
@@ -1656,7 +2162,7 @@ class TicketIndexSearchTest extends TestCase
 
         $this->assertSame([$completedByUserId], $filteredQuery->pluck('t.idticket')->all());
 
-        $resolvedRequest = Request::create('/', 'GET', ['estado' => 'Resuelto']);
+        $resolvedRequest = Request::create('/', 'GET', ['estado' => 'Resuelto', 'pro_interno' => '0']);
         $this->assertTrue($shouldIncludeCompletedStages->invoke($controller, $resolvedRequest));
         $resolvedQuery = $buildQuery->invoke(
             $controller,
@@ -1675,8 +2181,8 @@ class TicketIndexSearchTest extends TestCase
             ['dniPersonal' => '200', 'nombre' => 'Beto', 'apellido' => 'Personal'],
         ]);
         $operationId = DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'NP',
-            'detalle' => 'Nuevo Pedido',
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
         ]);
         DB::table('ticket')->insert([
             [
@@ -1719,8 +2225,8 @@ class TicketIndexSearchTest extends TestCase
     public function test_ticket_index_includes_operation_nomenclature_and_detail_column(): void
     {
         $operationId = DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'NP',
-            'detalle' => 'Nuevo Pedido',
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
         ]);
         $ticketId = DB::table('ticket')->insertGetId([
             'tipoOperacion_idtipoOperacion' => $operationId,
@@ -1741,7 +2247,7 @@ class TicketIndexSearchTest extends TestCase
         $columnsMethod = new \ReflectionMethod(TicketsController::class, 'getTicketIndexColumns');
         $columns = $columnsMethod->invoke($controller);
 
-        $this->assertSame('NP', $row->tipo_operacion);
+        $this->assertSame('NI', $row->tipo_operacion);
         $this->assertContains(
             ['key' => 'tipo_operacion', 'label' => 'Tipo Op.', 'type' => 'text'],
             $columns
@@ -1757,12 +2263,13 @@ class TicketIndexSearchTest extends TestCase
             route('modules.tickets', [
                 'q' => 'cliente',
                 'estado' => 'Pendiente',
+                'pro_interno' => '0',
                 'unexpected' => 'ignored',
             ])
         );
 
         $this->assertSame(
-            ['q' => 'cliente', 'estado' => 'Pendiente'],
+            ['q' => 'cliente', 'estado' => 'Pendiente', 'pro_interno' => '0'],
             (function () use ($returnUrl): array {
                 parse_str((string) parse_url($returnUrl, PHP_URL_QUERY), $query);
                 return $query;
@@ -1777,8 +2284,8 @@ class TicketIndexSearchTest extends TestCase
     public function test_ticket_view_links_keep_the_active_list_filters(): void
     {
         $operationId = DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'NP',
-            'detalle' => 'Nuevo Pedido',
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
         ]);
         $ticketId = DB::table('ticket')->insertGetId([
             'tipoOperacion_idtipoOperacion' => $operationId,
@@ -1809,11 +2316,11 @@ class TicketIndexSearchTest extends TestCase
         $this->assertSame(['q' => 'cliente', 'estado' => 'En proceso'], $query);
     }
 
-    public function test_fourth_stage_visual_state_uses_whether_the_third_stage_was_started(): void
+    public function test_fourth_stage_visual_state_requires_the_third_stage_to_be_completed_or_partial(): void
     {
         $operationId = DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'NP',
-            'detalle' => 'Nuevo Pedido',
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
         ]);
         $ticketId = DB::table('ticket')->insertGetId([
             'tipoOperacion_idtipoOperacion' => $operationId,
@@ -1844,7 +2351,7 @@ class TicketIndexSearchTest extends TestCase
         $request->setLaravelSession($session);
         $controller = app(TicketsController::class);
 
-        $this->assertFalse($controller->availableViews($request, $ticketId)->getData(true)['vista3Iniciada']);
+        $this->assertFalse($controller->availableViews($request, $ticketId)->getData(true)['vista3RealizadaOParcial']);
 
         DB::table('historialflujo')->insert([
             'ticket_idticket' => $ticketId,
@@ -1853,14 +2360,28 @@ class TicketIndexSearchTest extends TestCase
             'resultado' => 'atendiendo',
         ]);
 
-        $this->assertTrue($controller->availableViews($request, $ticketId)->getData(true)['vista3Iniciada']);
+        $this->assertFalse($controller->availableViews($request, $ticketId)->getData(true)['vista3RealizadaOParcial']);
+
+        DB::table('historialflujo')
+            ->where('ticket_idticket', $ticketId)
+            ->where('flujoregla_idflujoregla', $thirdRuleId)
+            ->update(['resultado' => 'parcial']);
+
+        $this->assertTrue($controller->availableViews($request, $ticketId)->getData(true)['vista3RealizadaOParcial']);
+
+        DB::table('historialflujo')
+            ->where('ticket_idticket', $ticketId)
+            ->where('flujoregla_idflujoregla', $thirdRuleId)
+            ->update(['resultado' => 'completado']);
+
+        $this->assertTrue($controller->availableViews($request, $ticketId)->getData(true)['vista3RealizadaOParcial']);
     }
 
     public function test_ticket_show_returns_to_the_list_with_the_active_filters(): void
     {
         $operationId = DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'NP',
-            'detalle' => 'Nuevo Pedido',
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
         ]);
         $ticketId = DB::table('ticket')->insertGetId([
             'tipoOperacion_idtipoOperacion' => $operationId,

@@ -618,6 +618,7 @@ class ErpPermission
             'crear', 'create', 'store', 'new' => 'crear',
             'editar', 'edit', 'update', 'actualizar' => 'editar',
             'eliminar', 'delete', 'destroy', 'remove' => 'eliminar',
+            'regresar', 'regress', 'return' => 'regresar',
             'dar de baja', 'dar_de_baja', 'dar-de-baja', 'baja' => 'dar_de_baja',
             'atender', 'attend', 'attend-selected', 'atender-seleccionadas' => 'atender',
             'aprobar', 'approve' => 'aprobar',
@@ -661,6 +662,10 @@ class ErpPermission
 
         if (in_array($last, ['attend', 'attend-selected', 'atender', 'atender-seleccionadas'], true)) {
             return 'atender';
+        }
+
+        if (in_array($last, ['regresar', 'regress'], true)) {
+            return 'regresar';
         }
 
         if (str_starts_with($routeNameLower, 'modules.tickets.vehiculos.')) {

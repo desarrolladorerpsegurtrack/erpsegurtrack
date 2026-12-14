@@ -569,9 +569,34 @@ class VehiculosController extends Controller
             return redirect()->route('modules.vehiculos')->with('error', 'No se encontró el vehículo solicitado.');
         }
 
-        $dispositivos = DB::table('dispositivocliente')
-            ->where('vehiculo_placa', $placa)
-            ->select('iddispositivoCliente', 'marcaDispositivo', 'modeloDispositivo', 'fechaInstalacion', 'fechaBaja', 'estado')
+        $dispositivos = DB::table('dispositivocliente as dc')
+            ->where('dc.vehiculo_placa', $placa)
+            ->whereExists(function ($query) {
+                $query->select(DB::raw(1))
+                    ->from('elementoalmacen as ea')
+                    ->join('almacen as a', 'a.idalmacen', '=', 'ea.dispositivo_iddispositivo')
+                    ->whereColumn('ea.imei', 'dc.iddispositivoCliente')
+                    ->whereIn(
+                        DB::raw("LOWER(TRIM(COALESCE(a.usaRedMovil, '')))"),
+                        ['s', 'si', 'sí', '1', 'y', 'yes']
+                    );
+            })
+            ->select(
+                'dc.iddispositivoCliente',
+                'dc.marcaDispositivo',
+                'dc.modeloDispositivo',
+                'dc.fechaInstalacion',
+                'dc.fechaBaja',
+                'dc.estado'
+            )
+            ->addSelect([
+                'numeroTelefonico_numeroTelefonico' => DB::table('detnumerosdispositivo as n')
+                    ->selectRaw("NULLIF(TRIM(n.numeroTelefonico_numeroTelefonico), '')")
+                    ->whereColumn('n.dispositivoCliente_iddispositivoCliente', 'dc.iddispositivoCliente')
+                    ->orderByDesc('n.fechaAsignacion')
+                    ->orderByDesc('n.iddetNumerosDispositivo')
+                    ->limit(1),
+            ])
             ->get();
         $componentesVehiculo = app(VehicleComponentService::class)->forVehicle($placa);
         $clienteCambioBloqueado = $this->getOwnershipChangeBlockReason($placa);
@@ -734,17 +759,15 @@ class VehiculosController extends Controller
         $imei = trim($validated['imei']);
 
         $deviceAction = DB::transaction(function () use ($placa, $imei, $validated) {
-            $component = DB::table('elementoalmacen as ea')
+            $componentQuery = DB::table('elementoalmacen as ea')
                 ->join('almacen as a', 'a.idalmacen', '=', 'ea.dispositivo_iddispositivo')
                 ->join('tipoelemento as te', 'te.idtipoElemento', '=', 'a.tipoElemento_idtipoElemento')
                 ->leftJoin('modelo as mo', 'mo.idmodelo', '=', 'a.modelo_idmodelo')
                 ->leftJoin('marca as ma', 'ma.idmarca', '=', 'mo.marca_idmarca')
                 ->where('ea.imei', $imei)
-                ->whereIn('ea.estado', [1, 2])
-                ->where(function ($query) {
-                    $query->whereRaw('LOWER(te.nombre) like ?', ['%sensor%'])
-                        ->orWhereRaw('LOWER(te.nombre) like ?', ['%accesorio%']);
-                })
+                ->whereIn('ea.estado', [1, 2]);
+            app(VehicleComponentService::class)->applyVehicleComponentFilter($componentQuery);
+            $component = $componentQuery
                 ->select([
                     'ea.estado as estado_almacen',
                     'ma.nombreMarca as marcaDispositivo',
@@ -755,7 +778,7 @@ class VehiculosController extends Controller
 
             if (!$component) {
                 throw ValidationException::withMessages([
-                    'imei' => 'El IMEI ya no está disponible en almacén o no corresponde a un accesorio o sensor.',
+                    'imei' => 'El IMEI ya no está disponible en almacén o no corresponde a un accesorio, sensor o dispositivo sin red móvil.',
                 ]);
             }
 
@@ -803,7 +826,7 @@ class VehiculosController extends Controller
         $this->publishResourceEvent('almacen.elemento_almacen', $imei, 'updated');
         $this->publishResourceEvent(self::LOCK_RESOURCE, $placa, 'updated', ['component_imei' => $imei]);
 
-        return response()->json(['message' => 'Accesorio o sensor agregado correctamente.']);
+        return response()->json(['message' => 'Dispositivo agregado correctamente.']);
     }
 
     public function deactivateComponent(Request $request, string $placa): JsonResponse
@@ -819,24 +842,22 @@ class VehiculosController extends Controller
         $imei = trim($validated['imei']);
 
         DB::transaction(function () use ($placa, $imei) {
-            $component = DB::table('dispositivocliente as dc')
+            $componentQuery = DB::table('dispositivocliente as dc')
                 ->join('elementoalmacen as ea', 'ea.imei', '=', 'dc.iddispositivoCliente')
                 ->join('almacen as a', 'a.idalmacen', '=', 'ea.dispositivo_iddispositivo')
                 ->join('tipoelemento as te', 'te.idtipoElemento', '=', 'a.tipoElemento_idtipoElemento')
                 ->where('dc.iddispositivoCliente', $imei)
                 ->where('dc.vehiculo_placa', $placa)
-                ->where('dc.estado', '1')
-                ->where(function ($query) {
-                    $query->whereRaw('LOWER(te.nombre) like ?', ['%sensor%'])
-                        ->orWhereRaw('LOWER(te.nombre) like ?', ['%accesorio%']);
-                })
+                ->where('dc.estado', '1');
+            app(VehicleComponentService::class)->applyVehicleComponentFilter($componentQuery);
+            $component = $componentQuery
                 ->select('dc.iddispositivoCliente')
                 ->lockForUpdate()
                 ->first();
 
             if (!$component) {
                 throw ValidationException::withMessages([
-                    'imei' => 'El accesorio o sensor ya no está activo en este vehículo.',
+                    'imei' => 'El dispositivo ya no está activo en este vehículo.',
                 ]);
             }
 
@@ -854,7 +875,7 @@ class VehiculosController extends Controller
         $this->publishResourceEvent('dispositivo_cliente', $imei, 'updated');
         $this->publishResourceEvent(self::LOCK_RESOURCE, $placa, 'updated', ['component_imei' => $imei]);
 
-        return response()->json(['message' => 'Accesorio o sensor desactivado correctamente.']);
+        return response()->json(['message' => 'Dispositivo desactivado correctamente.']);
     }
 
     public function update(Request $request, string $placa): RedirectResponse

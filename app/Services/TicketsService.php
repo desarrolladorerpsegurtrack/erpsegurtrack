@@ -19,7 +19,7 @@ class TicketsService
      * vistas permitidas e indicadores de rol/permiso.
      *
      * @param  array<string,mixed> $authData  Valor de session('erp_auth', [])
-     * @return array{currentUser:string,allowedVistaIds:int[],isAdmin:bool,canSeeFlow:bool,canAttendTickets:bool}
+     * @return array{currentUser:string,allowedVistaIds:int[],isAdmin:bool,canSeeFlow:bool,canAttendTickets:bool,canRegressTickets:bool}
      */
     public function resolveAuthContext(array $authData): array
     {
@@ -49,6 +49,7 @@ class TicketsService
             'isAdmin'          => $isAdmin,
             'canSeeFlow'       => $isAdmin || $currentPermissions->contains('ver_flujo'),
             'canAttendTickets' => $isAdmin || $currentPermissions->contains('ver'),
+            'canRegressTickets' => $isAdmin || $currentPermissions->contains('regresar'),
         ];
     }
 
@@ -1182,15 +1183,17 @@ class TicketsService
             ->where('detail.operacion_idoperacion', $operation->idoperacion)
             ->whereNotNull('detail.detalleCotizacion_iddetalleCotizacion')
             ->whereNotNull('detail.vehiculo_placa')
-            ->orderBy('detail.fechaHoraInicio')
+            ->orderBy('detail.fechaHoraInicioProgramada')
             ->get([
                 'detail.iddetalleOperacion as detailId',
                 'detail.detalleCotizacion_iddetalleCotizacion as serviceId',
                 'detail.vehiculo_placa as plate',
                 'detail.locacion as location',
-                'detail.ubicacionDispositivo as coordinates',
-                'detail.fechaHoraInicio as start',
-                'detail.fechaHoraFin as end',
+                'detail.coordenadas as coordinates',
+                'detail.fechaHoraInicioProgramada as start',
+                'detail.fechaHoraFinProgramada as end',
+                'detail.fechaHoraInicio as actual_start',
+                'detail.fechaHoraFin as actual_end',
                 'detail.estado',
                 'detail.observacion as observation',
                 'service.detalle as serviceName',
@@ -1264,7 +1267,12 @@ class TicketsService
                 $phoneNumbersByServiceAndPlate
             ): array {
                 $first = $details->first();
-                $start = $details->min('start');
+                $actualStart = $details->min('actual_start');
+                $actualEnd = $details->max('actual_end');
+                $hasActualSchedule = trim((string) ($actualStart ?? '')) !== ''
+                    && trim((string) ($actualEnd ?? '')) !== '';
+                $start = $hasActualSchedule ? $actualStart : $details->min('start');
+                $end = $hasActualSchedule ? $actualEnd : $details->max('end');
                 $allFinalized = $details->every(fn (object $detail): bool => (string) $detail->estado === '2');
                 $allScheduled = $details->every(fn (object $detail): bool => (string) $detail->estado === '0');
                 $isFuture = $start !== null
@@ -1301,7 +1309,7 @@ class TicketsService
                     'vehicle_brand' => (string) ($first->vehicleBrand ?? ''),
                     'vehicle_model' => (string) ($first->vehicleModel ?? ''),
                     'start' => $start,
-                    'end' => $details->max('end'),
+                    'end' => $end,
                     'location' => (string) ($first->location ?? ''),
                     'coordinates' => (string) ($first->coordinates ?? ''),
                     'observation' => (string) ($details->first(fn (object $detail): bool => trim((string) ($detail->observation ?? '')) !== '')->observation ?? ''),
@@ -1427,8 +1435,8 @@ class TicketsService
         $isLegacyQuoteOperation = $operationCode === 'CT'
             || mb_strpos($operationDetail, 'cotizaci') !== false;
         $isNewOrderQuoteOperation = (
-            $operationCode === 'NP'
-            || mb_strpos($operationDetail, 'nuevo pedido') !== false
+            $operationCode === 'NI'
+            || mb_strpos($operationDetail, 'nuevo ingreso') !== false
         ) && $isQuoteReference;
 
         if (! $isLegacyQuoteOperation && ! $isNewOrderQuoteOperation) {
@@ -2068,7 +2076,7 @@ class TicketsService
             $ticket = DB::table('ticket')
                 ->where('idticket', $ticketId)
                 ->lockForUpdate()
-                ->first(['idticket', 'pedidoReferencia']);
+                ->first(['idticket', 'pedidoReferencia', 'temp_data']);
 
             if (!$ticket) {
                 throw new \RuntimeException('No se encontró la gestión para crear su operación.');
@@ -2091,12 +2099,19 @@ class TicketsService
                 return null;
             }
 
-            $existingOperationId = DB::table('operacion')
+            $operationDetail = $this->operationDetailSummary($ticket);
+            $existingOperation = DB::table('operacion')
                 ->where('ticket_idticket', $ticketId)
-                ->value('idoperacion');
+                ->first(['idoperacion', 'detalle']);
 
-            if ($existingOperationId !== null) {
-                return (int) $existingOperationId;
+            if ($existingOperation) {
+                if ($operationDetail !== null && $operationDetail !== (string) ($existingOperation->detalle ?? '')) {
+                    DB::table('operacion')
+                        ->where('idoperacion', $existingOperation->idoperacion)
+                        ->update(['detalle' => $operationDetail]);
+                }
+
+                return (int) $existingOperation->idoperacion;
             }
 
             $pedidoReferencia = trim((string) ($ticket->pedidoReferencia ?? ''));
@@ -2111,9 +2126,57 @@ class TicketsService
                 'fechaHoraInicio' => null,
                 'fechaHoraFin' => null,
                 'estado' => '0',
-                'detalle' => null,
+                'detalle' => $operationDetail,
             ]);
         });
+    }
+
+    private function operationDetailSummary(object $ticket): ?string
+    {
+        $reference = trim((string) ($ticket->pedidoReferencia ?? ''));
+        $clientName = '';
+
+        if ($reference !== '') {
+            $clientName = (string) (DB::table('cotizacion as quote')
+                ->leftJoin('cliente as client', 'client.idcliente', '=', 'quote.cliente_idcliente')
+                ->where(function ($query) use ($reference): void {
+                    $query->where('quote.nroCotizacion', $reference)
+                        ->orWhere('quote.batch_id', $reference);
+                })
+                ->orderBy('quote.nroCotizacion')
+                ->get([
+                    'client.razonSocial',
+                    'client.nombreComercial',
+                    'quote.cliente_idcliente',
+                ])
+                ->map(fn (object $quote): string => trim((string) (
+                    $quote->razonSocial
+                    ?: $quote->nombreComercial
+                    ?: $quote->cliente_idcliente
+                    ?: ''
+                )))
+                ->first(fn (string $name): bool => $name !== '') ?? '');
+        }
+
+        $tempData = json_decode((string) ($ticket->temp_data ?? ''), true);
+        $plates = collect(is_array($tempData) ? ($tempData['placas'] ?? []) : [])
+            ->flatMap(fn ($units) => is_array($units) ? $units : [])
+            ->filter(fn ($plate): bool => is_scalar($plate))
+            ->map(fn ($plate): string => trim((string) $plate))
+            ->filter()
+            ->unique(fn (string $plate): string => mb_strtoupper($plate));
+
+        $summary = $clientName;
+        foreach ($plates as $plate) {
+            $candidate = $summary === '' ? $plate : $summary.', '.$plate;
+            if (mb_strlen($candidate) > 200) {
+                break;
+            }
+
+            $summary = $candidate;
+        }
+
+        return $summary !== '' ? $summary : null;
     }
 
     /**
@@ -2181,6 +2244,56 @@ class TicketsService
                     $preserveExisting,
                     $preserveExisting && in_array($field, $editablePartialFields, true)
                 );
+            }
+
+            if ($vistaId === 1 && $request->has('vehiculo_programacion')) {
+                $incomingProgramming = $request->input('vehiculo_programacion', []);
+                $vehicleProgramming = is_array($tempData['vehiculo_programacion'] ?? null)
+                    ? $tempData['vehiculo_programacion']
+                    : [];
+                $allowProgrammingOverwrite = $request->input('action') !== 'partial_save'
+                    || in_array('placas', $editablePartialFields, true);
+                if (is_array($incomingProgramming)) {
+                    foreach ($incomingProgramming as $equipmentId => $units) {
+                        if (!is_array($units)) {
+                            continue;
+                        }
+                        foreach ($units as $unitIndex => $unitData) {
+                            if (!is_array($unitData)) {
+                                continue;
+                            }
+                            $unitKey = (string) $equipmentId.':'.(string) $unitIndex;
+                            if (isset($persistedUnitKeys[$unitKey])) {
+                                continue;
+                            }
+
+                            $normalized = [];
+                            foreach (['fecha_inicio', 'fecha_fin', 'ubicacion', 'latitud', 'longitud', 'contacto_idcontacto'] as $field) {
+                                $value = $unitData[$field] ?? '';
+                                $incomingValue = is_scalar($value) ? trim((string) $value) : '';
+                                $existingValue = trim((string) (
+                                    $vehicleProgramming[(string) $equipmentId][(string) $unitIndex][$field] ?? ''
+                                ));
+                                $normalized[$field] = !$allowProgrammingOverwrite
+                                    && $existingValue !== ''
+                                    && $incomingValue !== $existingValue
+                                        ? $existingValue
+                                        : $incomingValue;
+                            }
+                            $hasOverrides = collect($normalized)
+                                ->contains(fn (string $value): bool => $value !== '');
+                            if ($hasOverrides) {
+                                $vehicleProgramming[(string) $equipmentId][(string) $unitIndex] = $normalized;
+                            } else {
+                                unset($vehicleProgramming[(string) $equipmentId][(string) $unitIndex]);
+                                if (empty($vehicleProgramming[(string) $equipmentId])) {
+                                    unset($vehicleProgramming[(string) $equipmentId]);
+                                }
+                            }
+                        }
+                    }
+                }
+                $tempData['vehiculo_programacion'] = $vehicleProgramming;
             }
 
             if ($request->has('comentario')
@@ -2314,7 +2427,7 @@ class TicketsService
             }
 
             if ($request->has('row_completion_present')
-                && in_array($request->input('action'), ['save_progress', 'complete', 'confirm', 'next', 'save', 'finish', 'partial_save'], true)) {
+                && in_array($request->input('action'), ['save_progress', 'complete', 'confirm', 'next', 'save', 'finish', 'edit_save', 'partial_save'], true)) {
                 $tempData['row_completion'] = is_array($tempData['row_completion'] ?? null)
                     ? $tempData['row_completion']
                     : [];
@@ -2336,6 +2449,7 @@ class TicketsService
                         ? $tempData['returned_equipment_units']
                         : [];
                     foreach ($tempData['row_completion'][$vistaId] as $unitKey) {
+                        $unitKey = (string) $unitKey;
                         if (($tempData['returned_equipment_units'][$unitKey]['status'] ?? '') === 'returned') {
                             $tempData['returned_equipment_units'][$unitKey]['status'] = 'reingresado';
                             $tempData['returned_equipment_units'][$unitKey]['reentered_at'] = now()->format('Y-m-d H:i:s');

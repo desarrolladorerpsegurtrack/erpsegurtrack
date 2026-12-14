@@ -301,7 +301,6 @@
                             No hay equipamiento para confirmar.
                         </div>
                     @endif
-                    @include('vistas._partial_assignment_editor')
                     @include('vistas._previous_comments')
                     <form id="ticket-flow-form" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista" data-allow-empty-row-selection="true" class="mt-6">
                         @csrf
@@ -312,7 +311,7 @@
                                 name="comentario"
                                 rows="3"
                                 @if(($partialMode ?? false) && trim((string) data_get($tempData, 'comentario_vista4', data_get($tempData, 'comentarios.2', ''))) !== '' && empty($canEditPartialCurrentData)) disabled @endif
-                                @unless($partialMode ?? false) required @endunless
+                                required
                                 maxlength="100"
                                 class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
                                 placeholder="Añade un comentario sobre este pedido...">{{ old('comentario', data_get($tempData, 'comentario_vista4', data_get($tempData, 'comentarios.2', ''))) }}</textarea>
@@ -344,6 +343,10 @@
             const form = document.querySelector('form[data-lock-action="ticket.vista"]');
             if (!form) return;
 
+            const rowCompletionCheckboxes = () => Array.from(
+                document.querySelectorAll('input[data-row-completion-item]')
+            ).filter((checkbox) => checkbox.form === form);
+
             form.addEventListener('submit', function (event) {
                 const actionInput = document.getElementById('form-action-input');
                 if (!actionInput || actionInput.name === '' || form.dataset.confirmed === 'true') return;
@@ -353,11 +356,16 @@
                 const submitter = event.submitter;
                 const actionUrl = submitter ? submitter.getAttribute('formaction') : '';
                 const isReturn = Boolean(submitter && submitter.hasAttribute('data-ticket-return'));
-                actionInput.value = isReturn ? 'back_to_2' : @json($actionValue ?? 'complete');
+                const currentAction = actionInput.value;
+                actionInput.value = isReturn
+                    ? 'back_to_2'
+                    : (['edit_save', 'partial_save'].includes(currentAction)
+                        ? currentAction
+                        : @json($actionValue ?? 'complete'));
                 const commentField = form.querySelector('#comentario');
-                const willReturnRows = isReturn || Array.from(
-                    form.querySelectorAll('input[data-row-completion-item]:not(:disabled)')
-                ).some((checkbox) => !checkbox.checked);
+                const selectableRows = rowCompletionCheckboxes()
+                    .filter((checkbox) => !checkbox.disabled);
+                const willReturnRows = isReturn || selectableRows.some((checkbox) => !checkbox.checked);
                 if (commentField) commentField.setCustomValidity('');
                 if (willReturnRows && commentField && commentField.value.trim() === '') {
                     commentField.setCustomValidity('Escribe el motivo de devolución antes de continuar.');
@@ -368,13 +376,8 @@
 
                 if (isReturn) {
                     form.querySelectorAll('[data-return-row-input]').forEach((input) => input.remove());
-                    const selectedRows = Array.from(
-                        form.querySelectorAll('input[data-row-completion-item]:checked:not(:disabled)')
-                    );
+                    const selectedRows = selectableRows.filter((checkbox) => checkbox.checked);
                     if (selectedRows.length === 0) {
-                        const selectableRows = Array.from(
-                            form.querySelectorAll('input[data-row-completion-item]:not(:disabled)')
-                        );
                         if (selectableRows[0]) {
                             selectableRows[0].setCustomValidity('Marca las filas que deseas devolver.');
                             selectableRows[0].reportValidity();

@@ -32,12 +32,13 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             $table->string('detalle', 100)->nullable();
         });
         $this->newOrderTypeId = (int) DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'NP',
-            'detalle' => 'Nuevo pedido',
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo ingreso',
         ]);
         Schema::create('ticket', function (Blueprint $table): void {
             $table->increments('idticket');
             $table->string('pedidoReferencia', 45)->nullable();
+            $table->string('estado', 30)->nullable();
             $table->unsignedInteger('tipoOperacion_idtipoOperacion')->nullable();
             $table->longText('temp_data')->nullable();
             $table->unsignedInteger('contacto_idcontacto')->nullable();
@@ -61,9 +62,12 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             $table->string('tecnico', 20)->nullable();
             $table->unsignedInteger('detNumerosDispositivo_iddetNumerosDispositivo')->nullable();
             $table->string('ubicacionDispositivo', 50)->nullable();
-            $table->dateTime('fechaHoraProgramada')->nullable();
+            $table->dateTime('fechaHoraInicioProgramada')->nullable();
+            $table->dateTime('fechaHoraFinProgramadada')->nullable();
+            $table->dateTime('fechaHoraFinProgramada')->nullable();
             $table->dateTime('fechaHoraInicio')->nullable();
             $table->dateTime('fechaHoraFin')->nullable();
+            $table->string('coordenadas', 25)->nullable();
             $table->string('estado', 1)->nullable();
             $table->string('observacion', 200)->nullable();
         });
@@ -237,6 +241,57 @@ class ProgramacionesOperacionesCrudTest extends TestCase
         ]);
     }
 
+    public function test_operation_detail_saves_customer_and_complete_vehicle_plates_within_limit(): void
+    {
+        DB::table('cliente')->insert([
+            'idcliente' => 'CLIENTE-OP',
+            'razonSocial' => 'Cliente Programaciones',
+        ]);
+        DB::table('cotizacion')->insert([
+            'nroCotizacion' => 'COT-OP',
+            'batch_id' => 'PED-1',
+            'cliente_idcliente' => 'CLIENTE-OP',
+        ]);
+
+        $plates = [];
+        for ($index = 1; $index <= 12; $index++) {
+            $plates[] = \sprintf('PLACA%015d', $index);
+        }
+        DB::table('ticket')->where('idticket', 1)->update([
+            'temp_data' => json_encode([
+                'placas' => [
+                    401 => \array_slice($plates, 0, 2),
+                ],
+            ], JSON_UNESCAPED_UNICODE),
+        ]);
+        DB::table('historialflujo')->insert([
+            'ticket_idticket' => 1,
+            'vista_idvista' => 1,
+            'detalle' => 'Avance parcial: 1 de 2 filas completadas',
+            'resultado' => 'pendiente',
+        ]);
+
+        $service = app(TicketsService::class);
+        $operationId = $service->ensureOperationForCompletedVista1(1);
+        DB::table('ticket')->where('idticket', 1)->update([
+            'temp_data' => json_encode([
+                'placas' => [
+                    401 => $plates,
+                ],
+            ], JSON_UNESCAPED_UNICODE),
+        ]);
+        $this->assertSame($operationId, $service->ensureOperationForCompletedVista1(1));
+
+        $detail = (string) DB::table('operacion')
+            ->where('idoperacion', $operationId)
+            ->value('detalle');
+        $expectedDetail = 'Cliente Programaciones, '.implode(', ', \array_slice($plates, 0, 8));
+
+        $this->assertSame($expectedDetail, $detail);
+        $this->assertLessThanOrEqual(200, mb_strlen($detail));
+        $this->assertStringNotContainsString($plates[8], $detail);
+    }
+
     public function test_operations_list_shows_gestion_quote_customer_and_pending_status(): void
     {
         DB::table('cliente')->insert([
@@ -256,23 +311,33 @@ class ProgramacionesOperacionesCrudTest extends TestCase
         DB::table('detalleOperacion')->insert([
             [
                 'operacion_idoperacion' => $operationId,
-                'fechaHoraInicio' => '2026-11-18 10:00:00',
-                'fechaHoraFin' => '2026-11-18 11:00:00',
+                'fechaHoraInicioProgramada' => '2026-11-18 10:00:00',
+                'fechaHoraFinProgramadada' => '2026-11-18 11:00:00',
             ],
             [
                 'operacion_idoperacion' => $operationId,
-                'fechaHoraInicio' => '2026-11-18 08:00:00',
-                'fechaHoraFin' => '2026-11-18 12:00:00',
+                'fechaHoraInicioProgramada' => '2026-11-18 08:00:00',
+                'fechaHoraFinProgramadada' => '2026-11-18 12:00:00',
             ],
+        ]);
+        DB::table('ticket')->insert([
+            'idticket' => 2,
+            'pedidoReferencia' => 'PED-2',
+            'estado' => 'Anulado',
+        ]);
+        DB::table('operacion')->insert([
+            'ticket_idticket' => 2,
+            'estado' => '0',
         ]);
 
         $this->get(route('modules.programaciones.operaciones.index').'?q=Cliente%20Demo')
             ->assertOk()
             ->assertSee('Gestión')
             ->assertSee('Operación')
-            ->assertSee('Nuevo pedido')
-            ->assertDontSee('NP')
+            ->assertSee('Nuevo ingreso')
+            ->assertDontSee('NI - Nuevo ingreso')
             ->assertSee('#1')
+            ->assertDontSee('#2')
             ->assertSee('Cliente Demo · Cotización: COT-1')
             ->assertSee('2026-11-18 08:00:00')
             ->assertSee('2026-11-18 12:00:00')
@@ -306,8 +371,8 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             ->assertOk()
             ->assertSee('background-color:#dcfce7;color:#166534', false)
             ->assertSee('Programado')
-            ->assertSee('Ver')
-            ->assertSee('data-operation-view="1"', false)
+            ->assertSee('Atender')
+            ->assertSee('data-operation-attend="1"', false)
             ->assertDontSee('data-operation-reprogram="1"', false);
 
         DB::table('operacion')->where('idoperacion', $operationId)->update(['estado' => '2']);
@@ -370,7 +435,7 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             ->assertOk()
             ->assertSee('<option value="'.$this->newOrderTypeId.'" selected>', false)
             ->assertSee('<option value="'.$maintenanceTypeId.'"', false)
-            ->assertSee('Nuevo pedido')
+            ->assertSee('Nuevo ingreso')
             ->assertSee('Mantenimiento')
             ->assertDontSee('#2');
     }
@@ -402,6 +467,72 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             ->assertDontSee('Próximas programaciones');
     }
 
+    public function test_cancelled_gestion_is_hidden_from_operations_list(): void
+    {
+        DB::table('ticket')->insert([
+            'idticket' => 2,
+            'pedidoReferencia' => 'PED-2',
+            'estado' => 'Anulado',
+        ]);
+        DB::table('operacion')->insert([
+            ['ticket_idticket' => 1, 'estado' => '0'],
+            ['ticket_idticket' => 2, 'estado' => '0'],
+        ]);
+
+        $this->get(route('modules.programaciones.operaciones.index'))
+            ->assertOk()
+            ->assertSee('#1')
+            ->assertDontSee('#2');
+    }
+
+    public function test_cancelled_gestion_is_hidden_from_programming_calendar(): void
+    {
+        DB::table('ticket')->insert([
+            'idticket' => 2,
+            'pedidoReferencia' => 'PED-2',
+            'estado' => 'Anulado',
+        ]);
+        $operationIds = [
+            1 => (int) DB::table('operacion')->insertGetId([
+                'ticket_idticket' => 1,
+                'estado' => '0',
+            ]),
+            2 => (int) DB::table('operacion')->insertGetId([
+                'ticket_idticket' => 2,
+                'estado' => '0',
+            ]),
+        ];
+        DB::table('detalleOperacion')->insert([
+            [
+                'operacion_idoperacion' => $operationIds[1],
+                'fechaHoraInicioProgramada' => '2026-12-20 10:00:00',
+                'fechaHoraFinProgramada' => '2026-12-20 11:00:00',
+                'estado' => '0',
+            ],
+            [
+                'operacion_idoperacion' => $operationIds[2],
+                'fechaHoraInicioProgramada' => '2026-12-20 10:00:00',
+                'fechaHoraFinProgramada' => '2026-12-20 11:00:00',
+                'estado' => '0',
+            ],
+        ]);
+
+        $response = $this->withSession([
+            'erp_auth' => [
+                'usuario' => 'operador.programaciones',
+                'roles' => ['operador'],
+                'modules' => ['programaciones.calendario'],
+                'permissions' => ['programaciones.calendario' => ['ver']],
+            ],
+        ])->get(route('modules.programaciones.calendario.index'));
+
+        $response->assertOk();
+        preg_match("/data-events='([^']+)'/", $response->getContent(), $eventDataMatch);
+        $events = json_decode($eventDataMatch[1] ?? '', true);
+        $this->assertCount(1, $events);
+        $this->assertSame(1, $events[0]['extendedProps']['ticket'] ?? null);
+    }
+
     public function test_calendar_filter_lists_only_display_categories_and_event_details(): void
     {
         DB::table('cliente')->insert([
@@ -428,12 +559,30 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             'ticket_idticket' => 1,
             'estado' => '0',
         ]);
-        DB::table('detalleOperacion')->insert([
-            'operacion_idoperacion' => $operationId,
-            'tecnico' => '22222222',
-            'fechaHoraInicio' => '2026-12-03 10:00:00',
-            'fechaHoraFin' => '2026-12-03 11:00:00',
+        DB::table('ticket')->insert([
+            'idticket' => 2,
+            'pedidoReferencia' => 'PED-2',
+            'estado' => 'Anulado',
+        ]);
+        $cancelledOperationId = (int) DB::table('operacion')->insertGetId([
+            'ticket_idticket' => 2,
             'estado' => '0',
+        ]);
+        DB::table('detalleOperacion')->insert([
+            [
+                'operacion_idoperacion' => $operationId,
+                'tecnico' => '22222222',
+                'fechaHoraInicioProgramada' => '2026-12-03 10:00:00',
+                'fechaHoraFinProgramadada' => '2026-12-03 11:00:00',
+                'estado' => '0',
+            ],
+            [
+                'operacion_idoperacion' => $cancelledOperationId,
+                'tecnico' => '22222222',
+                'fechaHoraInicioProgramada' => '2026-12-03 10:00:00',
+                'fechaHoraFinProgramadada' => '2026-12-03 11:00:00',
+                'estado' => '0',
+            ],
         ]);
 
         $calendarResponse = $this->withSession([
@@ -462,11 +611,19 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             ->assertSee('Carlos T\u00e9cnico')
             ->assertSee('Cliente Calendario')
             ->assertSee('timeLabel')
-            ->assertSee('NP - Nuevo pedido')
+            ->assertSee('NI - Nuevo ingreso')
             ->assertSee('<select data-calendar-filter', false);
 
         preg_match("/data-events='([^']+)'/", $calendarResponse->getContent(), $eventDataMatch);
         $calendarEvents = json_decode($eventDataMatch[1] ?? '', true);
+        $this->assertSame(
+            1,
+            count($calendarEvents),
+        );
+        $this->assertSame(
+            1,
+            $calendarEvents[0]['extendedProps']['ticket'] ?? null,
+        );
         $this->assertSame(
             ['programaciones-event--in-progress'],
             $calendarEvents[0]['classNames'] ?? null
@@ -491,6 +648,7 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             'data-event-detail-ticket',
             'data-event-detail-actions',
             'data-event-detail-reprogram',
+            'data-event-detail-copy',
             'data-event-detail-components',
             'data-event-detail-plate',
             'data-event-detail-vehicle',
@@ -640,6 +798,118 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             ], false);
     }
 
+    public function test_individual_vehicle_programming_is_saved_and_used_by_programaciones(): void
+    {
+        $this->seedAttendanceOperation();
+        $programming = [
+            'fecha_inicio' => '2026-12-15T09:00',
+            'fecha_fin' => '2026-12-15T11:00',
+            'ubicacion' => 'Av. Particular 123',
+            'latitud' => '-12.1',
+            'longitud' => '-77.1',
+            'contacto_idcontacto' => '',
+        ];
+
+        $savedData = app(TicketsService::class)->persistTempSession(
+            \Illuminate\Http\Request::create('/', 'POST', [
+                'action' => 'save_progress',
+                'vehiculo_programacion' => ['402' => ['0' => $programming]],
+            ]),
+            1,
+            'ticket_temp_1',
+            1,
+            'operador.programaciones'
+        );
+
+        $this->assertSame($programming, $savedData['vehiculo_programacion']['402'][0]);
+
+        $operationId = (int) DB::table('operacion')->where('ticket_idticket', 1)->value('idoperacion');
+        $savedData['referencia_cliente'] = [
+            'fecha_inicio' => '2026-12-16T08:00',
+            'fecha_fin' => '2026-12-16T17:00',
+            'ubicacion' => 'Av. General 456',
+            'latitud' => '-12.2',
+            'longitud' => '-77.2',
+        ];
+        $savedData['vehiculo_programacion']['402'][0] = array_merge($programming, [
+            'contacto_idcontacto' => '10',
+        ]);
+        $savedData['placas']['402'][1] = 'XYZ-789';
+        $savedData['planes']['402'][1] = ['401_1', '403_1'];
+        DB::table('detallecotizacion')->where('iddetalleCotizacion', 402)->update(['cantidad' => 2]);
+        DB::table('vehiculo')->insert([
+            'placa' => 'XYZ-789',
+            'marca' => 'Toyota',
+            'modelo' => 'Yaris',
+        ]);
+        DB::table('tipocontacto')->insert([
+            'idtipoContacto' => 1,
+            'detalle' => 'Coordinador',
+        ]);
+        DB::table('contacto')->insert([
+            [
+                'idcontacto' => 9,
+                'tipoContacto_idtipoContacto' => 1,
+                'nombreApellido' => 'Contacto General',
+                'numero' => '995890371',
+            ],
+            [
+                'idcontacto' => 10,
+                'tipoContacto_idtipoContacto' => 1,
+                'nombreApellido' => 'Contacto del Vehículo',
+                'numero' => '999111222',
+            ],
+        ]);
+        DB::table('ticket')->where('idticket', 1)->update([
+            'contacto_idcontacto' => 9,
+            'temp_data' => json_encode($savedData),
+        ]);
+
+        $assignments = collect(app(OperacionesProgramacionService::class)->attendanceData($operationId)['assignments'])
+            ->keyBy(fn (array $assignment): string => $assignment['service_id'].'|'.$assignment['plate']);
+
+        $this->assertSame('2026-12-15T09:00', $assignments->get('401|ABC-123')['suggested_schedule']['start']);
+        $this->assertSame('Av. Particular 123', $assignments->get('401|ABC-123')['suggested_schedule']['location']);
+        $this->assertSame('Contacto del Vehículo', $assignments->get('401|ABC-123')['contact']['name']);
+        $this->assertSame('2026-12-16T08:00', $assignments->get('401|XYZ-789')['suggested_schedule']['start']);
+        $this->assertSame('Contacto General', $assignments->get('401|XYZ-789')['contact']['name']);
+
+        DB::table('detalleOperacion')->insert([
+            [
+                'operacion_idoperacion' => $operationId,
+                'detalleCotizacion_iddetalleCotizacion' => 401,
+                'vehiculo_placa' => 'ABC-123',
+                'tecnico' => '22222222',
+                'locacion' => 'Av. Particular 123',
+                'coordenadas' => '-12.1, -77.1',
+                'fechaHoraInicioProgramada' => '2026-12-15 09:00:00',
+                'fechaHoraFinProgramada' => '2026-12-15 11:00:00',
+                'estado' => '0',
+            ],
+            [
+                'operacion_idoperacion' => $operationId,
+                'detalleCotizacion_iddetalleCotizacion' => 401,
+                'vehiculo_placa' => 'XYZ-789',
+                'tecnico' => '22222222',
+                'locacion' => 'Av. General 456',
+                'coordenadas' => '-12.2, -77.2',
+                'fechaHoraInicioProgramada' => '2026-12-16 08:00:00',
+                'fechaHoraFinProgramada' => '2026-12-16 17:00:00',
+                'estado' => '0',
+            ],
+        ]);
+        $calendarRequest = \Illuminate\Http\Request::create('/programaciones/calendario', 'GET');
+        $calendarSession = app('session')->driver();
+        $calendarRequest->setLaravelSession($calendarSession);
+        $calendarEvents = collect(app(\App\Http\Controllers\ProgramacionesController::class)
+            ->calendario($calendarRequest, app(OperacionesProgramacionService::class))
+            ->getData()['events'])
+            ->keyBy(fn (array $event): string => $event['extendedProps']['plate']);
+
+        $this->assertSame('Contacto del Vehículo', $calendarEvents->get('ABC-123')['extendedProps']['contactName']);
+        $this->assertSame('Contacto General', $calendarEvents->get('XYZ-789')['extendedProps']['contactName']);
+    }
+
     public function test_attendance_data_comes_from_ticket_services_devices_and_technical_staff(): void
     {
         $operationId = $this->seedAttendanceOperation();
@@ -679,6 +949,8 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             ->assertOk()
             ->assertJsonPath('operation.ticket', 1)
             ->assertJsonPath('operation.client', 'Cliente Programaciones')
+            ->assertJsonPath('operation.companies.0.id', 'CLIENTE-2')
+            ->assertJsonPath('operation.companies.0.name', 'Cliente Programaciones')
             ->assertJsonPath('operation.contact.name', 'María López')
             ->assertJsonPath('operation.contact.phone', '995890371')
             ->assertJsonPath('operation.contact.type', 'Coordinador')
@@ -708,6 +980,53 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             ->assertJsonPath('devices.0.vehicle', 'ABC-123')
             ->assertJsonPath('devices.1.identifier', 'SENSOR-TEST-1')
             ->assertJsonPath('devices.1.vehicle', 'ABC-123');
+    }
+
+    public function test_ticket_view_six_prefers_complete_actual_schedule_and_falls_back_to_programmed_schedule(): void
+    {
+        $operationId = $this->seedAttendanceOperation();
+
+        DB::table('detalleOperacion')->insert([
+            [
+                'operacion_idoperacion' => $operationId,
+                'detalleCotizacion_iddetalleCotizacion' => 401,
+                'vehiculo_placa' => 'ABC-123',
+                'tecnico' => '22222222',
+                'fechaHoraInicioProgramada' => '2026-12-04 09:00:00',
+                'fechaHoraFinProgramada' => '2026-12-04 11:00:00',
+                'estado' => '2',
+            ],
+            [
+                'operacion_idoperacion' => $operationId,
+                'detalleCotizacion_iddetalleCotizacion' => 403,
+                'vehiculo_placa' => 'ABC-123',
+                'tecnico' => '22222222',
+                'fechaHoraInicioProgramada' => '2026-12-04 12:00:00',
+                'fechaHoraFinProgramada' => '2026-12-04 14:00:00',
+                'estado' => '2',
+            ],
+        ]);
+
+        DB::table('detalleOperacion')
+            ->where('detalleCotizacion_iddetalleCotizacion', 401)
+            ->update([
+                'fechaHoraInicio' => '2026-12-12 10:00:00',
+                'fechaHoraFin' => '2026-12-12 12:00:00',
+            ]);
+        DB::table('detalleOperacion')
+            ->where('detalleCotizacion_iddetalleCotizacion', 403)
+            ->update([
+                'fechaHoraInicio' => '2026-12-13 10:00:00',
+                'fechaHoraFin' => null,
+            ]);
+
+        $assignments = collect(app(TicketsService::class)->programmedAssignmentsForTicket(1)['programmedAssignments'])
+            ->keyBy('service_id');
+
+        $this->assertSame('2026-12-12 10:00:00', $assignments->get(401)['start']);
+        $this->assertSame('2026-12-12 12:00:00', $assignments->get(401)['end']);
+        $this->assertSame('2026-12-04 12:00:00', $assignments->get(403)['start']);
+        $this->assertSame('2026-12-04 14:00:00', $assignments->get(403)['end']);
     }
 
     public function test_new_pending_unit_reopens_finalized_operation_without_unlocking_registered_services(): void
@@ -742,7 +1061,7 @@ class ProgramacionesOperacionesCrudTest extends TestCase
 
         $this->assertDatabaseHas('operacion', [
             'idoperacion' => $operationId,
-            'estado' => '0',
+            'estado' => '1',
         ]);
         $this->assertSame(
             ['2', '2'],
@@ -815,12 +1134,12 @@ class ProgramacionesOperacionesCrudTest extends TestCase
 
         $this->get(route('modules.programaciones.operaciones.index'))
             ->assertOk()
-            ->assertSee('data-operation-status="0"', false)
+            ->assertSee('data-operation-status="1"', false)
             ->assertSee('data-operation-attend="' . $operationId . '"', false)
-            ->assertSee('Sin programar');
+            ->assertSee('Programado');
         $this->assertDatabaseHas('operacion', [
             'idoperacion' => $operationId,
-            'estado' => '0',
+            'estado' => '1',
         ]);
         $this->assertSame(
             ['2', '2'],
@@ -884,7 +1203,8 @@ class ProgramacionesOperacionesCrudTest extends TestCase
         $this->get(route('modules.programaciones.operaciones.index'))
             ->assertOk()
             ->assertSee('data-operation-status="1"', false)
-            ->assertSee('Programado');
+            ->assertSee('Programado')
+            ->assertSee('data-operation-attend="'.$operationId.'"', false);
         $this->assertDatabaseHas('operacion', [
             'idoperacion' => $operationId,
             'estado' => '1',
@@ -946,8 +1266,8 @@ class ProgramacionesOperacionesCrudTest extends TestCase
                 'detalleCotizacion_iddetalleCotizacion' => 401,
                 'vehiculo_placa' => 'XYZ-999',
                 'tecnico' => '22222222',
-                'fechaHoraInicio' => '2026-12-04 12:00:00',
-                'fechaHoraFin' => '2026-12-04 18:00:00',
+                'fechaHoraInicioProgramada' => '2026-12-04 12:00:00',
+                'fechaHoraFinProgramada' => '2026-12-04 18:00:00',
                 'locacion' => 'Av. Arequipa 100',
                 'estado' => '0',
             ],
@@ -956,8 +1276,8 @@ class ProgramacionesOperacionesCrudTest extends TestCase
                 'detalleCotizacion_iddetalleCotizacion' => 403,
                 'vehiculo_placa' => 'ABC-123',
                 'tecnico' => '44444444',
-                'fechaHoraInicio' => '2026-12-04 12:00:00',
-                'fechaHoraFin' => '2026-12-04 18:00:00',
+                'fechaHoraInicioProgramada' => '2026-12-04 12:00:00',
+                'fechaHoraFinProgramada' => '2026-12-04 18:00:00',
                 'locacion' => 'Av. Arequipa 100',
                 'estado' => '0',
             ],
@@ -991,26 +1311,30 @@ class ProgramacionesOperacionesCrudTest extends TestCase
         ]))
             ->assertOk()
             ->assertJsonCount(0, 'unavailable');
+    }
 
+    public function test_technician_availability_ignores_assignment_from_annulled_ticket(): void
+    {
+        $operationId = $this->seedAttendanceOperation();
+        DB::table('ticket')->where('idticket', 1)->update(['estado' => 'Anulado']);
         DB::table('detalleOperacion')->insert([
             'operacion_idoperacion' => $operationId,
-            'detalleCotizacion_iddetalleCotizacion' => 403,
-            'vehiculo_placa' => 'OWN-777',
-            'tecnico' => '44444444',
-            'fechaHoraInicio' => '2026-12-04 12:00:00',
-            'fechaHoraFin' => '2026-12-04 18:00:00',
-            'locacion' => 'Av. Lima 123',
+            'detalleCotizacion_iddetalleCotizacion' => 401,
+            'vehiculo_placa' => 'ABC-123',
+            'tecnico' => '22222222',
+            'fechaHoraInicioProgramada' => '2026-12-04 12:00:00',
+            'fechaHoraFinProgramada' => '2026-12-04 18:00:00',
             'estado' => '0',
         ]);
+
+        $availabilityUrl = route('modules.programaciones.operaciones.technicians.availability');
+
         $this->getJson($availabilityUrl.'?'.http_build_query([
             'fechaHoraInicio' => '2026-12-04T12:00',
             'fechaHoraFin' => '2026-12-04T14:00',
-            'mode' => 'attend',
-            'operation_id' => $operationId,
         ]))
             ->assertOk()
-            ->assertJsonCount(2, 'unavailable')
-            ->assertJsonPath('unavailable.0.dni', '22222222');
+            ->assertJsonCount(0, 'unavailable');
     }
 
     public function test_registering_rejects_a_technician_already_scheduled_in_another_operation(): void
@@ -1037,8 +1361,8 @@ class ProgramacionesOperacionesCrudTest extends TestCase
                 'detalleCotizacion_iddetalleCotizacion' => 401,
                 'vehiculo_placa' => 'XYZ-999',
                 'tecnico' => '22222222',
-                'fechaHoraInicio' => '2026-12-04 12:00:00',
-                'fechaHoraFin' => '2026-12-04 18:00:00',
+                'fechaHoraInicioProgramada' => '2026-12-04 12:00:00',
+                'fechaHoraFinProgramadada' => '2026-12-04 18:00:00',
                 'locacion' => 'Av. Arequipa 100',
                 'estado' => '0',
             ],
@@ -1047,8 +1371,8 @@ class ProgramacionesOperacionesCrudTest extends TestCase
                 'detalleCotizacion_iddetalleCotizacion' => 403,
                 'vehiculo_placa' => 'ABC-123',
                 'tecnico' => '44444444',
-                'fechaHoraInicio' => '2026-12-04 12:00:00',
-                'fechaHoraFin' => '2026-12-04 18:00:00',
+                'fechaHoraInicioProgramada' => '2026-12-04 12:00:00',
+                'fechaHoraFinProgramadada' => '2026-12-04 18:00:00',
                 'locacion' => 'Av. Arequipa 100',
                 'estado' => '0',
             ],
@@ -1224,6 +1548,7 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             ->assertOk()
             ->assertJsonPath('message', 'Se actualizaron los servicios reprogramados.')
             ->assertJsonPath('assignments.0.schedule.location', 'Av. Arequipa 456, Lima')
+            ->assertJsonPath('assignments.0.schedule.coordinates', '-12.2234567 , -77.2234567')
             ->assertJsonPath('assignments.0.technicians.0.dni', '44444444');
 
         $this->assertDatabaseCount('detalleOperacion', 2);
@@ -1232,7 +1557,11 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             'detalleCotizacion_iddetalleCotizacion' => 401,
             'tecnico' => '44444444',
             'locacion' => 'Av. Arequipa 456, Lima',
-            'fechaHoraInicio' => '2026-11-28 09:00:00',
+            'coordenadas' => '-12.2234567 , -77.2234567',
+            'fechaHoraInicioProgramada' => '2026-11-28 09:00:00',
+            'fechaHoraFinProgramadada' => '2026-11-28 18:00:00',
+            'fechaHoraInicio' => null,
+            'fechaHoraFin' => null,
             'observacion' => 'Nueva programación.',
         ]);
         $this->assertDatabaseHas('detalleOperacion', [
@@ -1283,8 +1612,11 @@ class ProgramacionesOperacionesCrudTest extends TestCase
                 'vehiculo_placa' => 'ABC-123',
                 'tecnico' => '22222222',
                 'estado' => '1',
-                'fechaHoraInicio' => '2026-11-27 08:00:00',
-                'fechaHoraFin' => '2026-11-27 17:00:00',
+                'fechaHoraInicioProgramada' => '2026-11-27 08:00:00',
+                'fechaHoraFinProgramadada' => '2026-11-27 17:00:00',
+                'fechaHoraFinProgramadada' => '2026-11-27 17:00:00',
+                'fechaHoraInicio' => '2026-11-27 09:00:00',
+                'fechaHoraFin' => '2026-11-27 13:00:00',
             ],
             [
                 'operacion_idoperacion' => $operationId,
@@ -1292,8 +1624,11 @@ class ProgramacionesOperacionesCrudTest extends TestCase
                 'vehiculo_placa' => 'ABC-123',
                 'tecnico' => '44444444',
                 'estado' => '1',
-                'fechaHoraInicio' => '2026-11-27 08:00:00',
-                'fechaHoraFin' => '2026-11-27 17:00:00',
+                'fechaHoraInicioProgramada' => '2026-11-27 08:00:00',
+                'fechaHoraFinProgramadada' => '2026-11-27 17:00:00',
+                'fechaHoraFinProgramada' => '2026-11-27 17:00:00',
+                'fechaHoraInicio' => '2026-11-27 09:15:00',
+                'fechaHoraFin' => '2026-11-27 13:00:00',
             ],
             [
                 'operacion_idoperacion' => $operationId,
@@ -1301,8 +1636,11 @@ class ProgramacionesOperacionesCrudTest extends TestCase
                 'vehiculo_placa' => 'ABC-123',
                 'tecnico' => '22222222',
                 'estado' => '2',
-                'fechaHoraInicio' => '2026-11-27 08:00:00',
-                'fechaHoraFin' => '2026-11-27 17:00:00',
+                'fechaHoraInicioProgramada' => '2026-11-27 08:00:00',
+                'fechaHoraFinProgramadada' => '2026-11-27 17:00:00',
+                'fechaHoraFinProgramada' => '2026-11-27 17:00:00',
+                'fechaHoraInicio' => null,
+                'fechaHoraFin' => null,
             ],
         ]);
         $this->withSession([
@@ -1314,6 +1652,7 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             ],
         ]);
 
+        Carbon::setTestNow('2026-11-27 15:00:00');
         $this->postJson(route('modules.programaciones.operaciones.service-status.update', $operationId), [
             'service_id' => 401,
             'plate' => 'ABC-123',
@@ -1321,7 +1660,8 @@ class ProgramacionesOperacionesCrudTest extends TestCase
         ])
             ->assertOk()
             ->assertJsonPath('operation_status', '2')
-            ->assertJsonPath('registered.0.status', 'Finalizado');
+            ->assertJsonPath('registered.0.status', 'Finalizado')
+            ->assertJsonPath('registered.0.end', '2026-11-27 15:00:00');
 
         $this->assertDatabaseHas('operacion', [
             'idoperacion' => $operationId,
@@ -1332,6 +1672,24 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             ->where('detalleCotizacion_iddetalleCotizacion', 401)
             ->where('estado', '2')
             ->count());
+        $this->assertSame(
+            ['2026-11-27 09:00:00', '2026-11-27 09:15:00'],
+            DB::table('detalleOperacion')
+                ->where('operacion_idoperacion', $operationId)
+                ->where('detalleCotizacion_iddetalleCotizacion', 401)
+                ->orderBy('iddetalleOperacion')
+                ->pluck('fechaHoraInicio')
+                ->all()
+        );
+        $this->assertSame(
+            ['2026-11-27 15:00:00', '2026-11-27 15:00:00'],
+            DB::table('detalleOperacion')
+                ->where('operacion_idoperacion', $operationId)
+                ->where('detalleCotizacion_iddetalleCotizacion', 401)
+                ->orderBy('iddetalleOperacion')
+                ->pluck('fechaHoraFin')
+                ->all()
+        );
 
         $this->postJson(route('modules.programaciones.operaciones.service-status.update', $operationId), [
             'service_id' => 401,
@@ -1350,6 +1708,42 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             ->where('detalleCotizacion_iddetalleCotizacion', 401)
             ->where('estado', '1')
             ->count());
+        $this->assertSame(
+            [null, null],
+            DB::table('detalleOperacion')
+                ->where('operacion_idoperacion', $operationId)
+                ->where('detalleCotizacion_iddetalleCotizacion', 401)
+                ->orderBy('iddetalleOperacion')
+                ->pluck('fechaHoraFin')
+                ->all()
+        );
+
+        Carbon::setTestNow('2026-11-27 18:00:00');
+        $this->postJson(route('modules.programaciones.operaciones.service-status.update', $operationId), [
+            'service_id' => 401,
+            'plate' => 'ABC-123',
+            'status' => '2',
+        ])->assertOk()
+            ->assertJsonPath('registered.0.end', '2026-11-27 18:00:00');
+        $this->assertSame(
+            ['2026-11-27 18:00:00', '2026-11-27 18:00:00'],
+            DB::table('detalleOperacion')
+                ->where('operacion_idoperacion', $operationId)
+                ->where('detalleCotizacion_iddetalleCotizacion', 401)
+                ->orderBy('iddetalleOperacion')
+                ->pluck('fechaHoraFin')
+                ->all()
+        );
+        $this->assertSame(
+            ['2026-11-27 09:00:00', '2026-11-27 09:15:00'],
+            DB::table('detalleOperacion')
+                ->where('operacion_idoperacion', $operationId)
+                ->where('detalleCotizacion_iddetalleCotizacion', 401)
+                ->orderBy('iddetalleOperacion')
+                ->pluck('fechaHoraInicio')
+                ->all()
+        );
+        Carbon::setTestNow();
     }
 
     public function test_reopening_a_service_checks_technician_availability(): void
@@ -1361,8 +1755,8 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             'detalleCotizacion_iddetalleCotizacion' => 401,
             'vehiculo_placa' => 'ABC-123',
             'tecnico' => '22222222',
-            'fechaHoraInicio' => '2026-11-27 08:00:00',
-            'fechaHoraFin' => '2026-11-27 17:00:00',
+            'fechaHoraInicioProgramada' => '2026-11-27 08:00:00',
+            'fechaHoraFinProgramada' => '2026-11-27 17:00:00',
             'estado' => '2',
         ]);
         DB::table('ticket')->insert([
@@ -1378,8 +1772,8 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             'detalleCotizacion_iddetalleCotizacion' => 999,
             'vehiculo_placa' => 'XYZ-999',
             'tecnico' => '22222222',
-            'fechaHoraInicio' => '2026-11-27 10:00:00',
-            'fechaHoraFin' => '2026-11-27 12:00:00',
+            'fechaHoraInicioProgramada' => '2026-11-27 10:00:00',
+            'fechaHoraFinProgramada' => '2026-11-27 12:00:00',
             'estado' => '0',
         ]);
         $this->withSession([
@@ -1403,6 +1797,21 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             'operacion_idoperacion' => $operationId,
             'detalleCotizacion_iddetalleCotizacion' => 401,
             'estado' => '2',
+        ]);
+
+        app(OperacionesProgramacionService::class)->updateServiceAssignmentStatus(
+            $operationId,
+            401,
+            'ABC-123',
+            '1',
+            false
+        );
+
+        $this->assertDatabaseHas('detalleOperacion', [
+            'operacion_idoperacion' => $operationId,
+            'detalleCotizacion_iddetalleCotizacion' => 401,
+            'estado' => '1',
+            'fechaHoraFin' => null,
         ]);
     }
 
@@ -1526,6 +1935,7 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             ->assertJsonPath('operation_status', '1')
             ->assertJsonPath('assignments.0.registered', true)
             ->assertJsonPath('registered.0.plate', 'ABC-123')
+            ->assertJsonPath('registered.0.coordinates', '-12.1234567 , -77.1234567')
             ->assertJsonCount(2, 'registered')
             ->assertJsonCount(2, 'registered.0.technicians');
 
@@ -1543,9 +1953,12 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             'vehiculo_placa' => 'ABC-123',
             'tecnico' => '22222222',
             'locacion' => 'Av. Lima 123, Lima',
-            'ubicacionDispositivo' => '-12.1234567 , -77.1234567',
-            'fechaHoraInicio' => '2026-11-27 08:00:00',
-            'fechaHoraFin' => '2026-11-27 17:00:00',
+            'coordenadas' => '-12.1234567 , -77.1234567',
+            'fechaHoraInicioProgramada' => '2026-11-27 08:00:00',
+            'fechaHoraFinProgramadada' => '2026-11-27 17:00:00',
+            'fechaHoraInicio' => null,
+            'fechaHoraFin' => null,
+            'ubicacionDispositivo' => null,
             'estado' => '1',
             'observacion' => 'Instalar y probar los dispositivos.',
         ]);
@@ -1555,7 +1968,8 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             'vehiculo_placa' => 'ABC-123',
             'tecnico' => '44444444',
             'locacion' => 'Av. Lima 123, Lima',
-            'ubicacionDispositivo' => '-12.1234567 , -77.1234567',
+            'coordenadas' => '-12.1234567 , -77.1234567',
+            'ubicacionDispositivo' => null,
         ]);
         $this->assertDatabaseCount('complementoOperacion', 6);
         $this->assertTrue(Schema::hasColumn('detalleOperacion', 'detalleCotizacion_iddetalleCotizacion'));
@@ -1569,7 +1983,8 @@ class ProgramacionesOperacionesCrudTest extends TestCase
         $this->assertDatabaseHas('complementoOperacion', [
             'identificador' => 'SENSOR-TEST-1',
         ]);
-        $this->assertNotNull(DB::table('detalleOperacion')->value('fechaHoraProgramada'));
+        $this->assertNull(DB::table('detalleOperacion')->value('fechaHoraInicio'));
+        $this->assertNull(DB::table('detalleOperacion')->value('fechaHoraFin'));
 
         $firstDetailId = (int) DB::table('detalleOperacion')
             ->where('operacion_idoperacion', $operationId)
@@ -1618,7 +2033,7 @@ class ProgramacionesOperacionesCrudTest extends TestCase
         DB::table('detalleOperacion')
             ->where('operacion_idoperacion', $operationId)
             ->where('detalleCotizacion_iddetalleCotizacion', 401)
-            ->update(['fechaHoraFin' => '2026-11-28 17:00:00']);
+            ->update(['fechaHoraFinProgramadada' => '2026-11-28 17:00:00']);
         DB::table('tipocontacto')->insert([
             'idtipoContacto' => 1,
             'detalle' => 'Administrativo',
@@ -1692,14 +2107,14 @@ class ProgramacionesOperacionesCrudTest extends TestCase
         DB::table('detalleOperacion')->insert([
             [
                 'operacion_idoperacion' => $operationId,
-                'fechaHoraInicio' => $today->copy()->setTime(23, 59)->format('Y-m-d H:i:s'),
-                'fechaHoraFin' => $today->copy()->setTime(23, 59)->addHour()->format('Y-m-d H:i:s'),
+                'fechaHoraInicioProgramada' => $today->copy()->setTime(23, 59)->format('Y-m-d H:i:s'),
+                'fechaHoraFinProgramadada' => $today->copy()->setTime(23, 59)->addHour()->format('Y-m-d H:i:s'),
                 'estado' => '1',
             ],
             [
                 'operacion_idoperacion' => $operationId,
-                'fechaHoraInicio' => $today->copy()->addDay()->setTime(8, 0)->format('Y-m-d H:i:s'),
-                'fechaHoraFin' => $today->copy()->addDay()->setTime(9, 0)->format('Y-m-d H:i:s'),
+                'fechaHoraInicioProgramada' => $today->copy()->addDay()->setTime(8, 0)->format('Y-m-d H:i:s'),
+                'fechaHoraFinProgramadada' => $today->copy()->addDay()->setTime(9, 0)->format('Y-m-d H:i:s'),
                 'estado' => '0',
             ],
         ]);
@@ -1782,7 +2197,7 @@ class ProgramacionesOperacionesCrudTest extends TestCase
         $this->assertDatabaseHas('detalleOperacion', [
             'operacion_idoperacion' => $operationId,
             'estado' => '1',
-            'fechaHoraInicio' => $todayLateStart->format('Y-m-d H:i:s'),
+            'fechaHoraInicioProgramada' => $todayLateStart->format('Y-m-d H:i:s'),
         ]);
     }
 
@@ -1813,13 +2228,14 @@ class ProgramacionesOperacionesCrudTest extends TestCase
         $this->postJson(route('modules.programaciones.operaciones.attend'), $payload)
             ->assertOk()
             ->assertJsonPath('completed', false)
+            ->assertJsonPath('operation_status', '1')
             ->assertJsonPath('assignments.0.registered', true)
             ->assertJsonPath('assignments.1.registered', false)
             ->assertJsonCount(1, 'registered');
 
         $this->assertDatabaseHas('operacion', [
             'idoperacion' => $operationId,
-            'estado' => '0',
+            'estado' => '1',
         ]);
         $this->assertDatabaseHas('detalleOperacion', [
             'operacion_idoperacion' => $operationId,
@@ -1847,7 +2263,7 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             'operacion_idoperacion' => $operationId,
             'detalleCotizacion_iddetalleCotizacion' => 401,
             'tecnico' => '44444444',
-            'fechaHoraInicio' => '2026-11-28 08:00:00',
+            'fechaHoraInicioProgramada' => '2026-11-28 08:00:00',
         ]);
 
         $this->postJson(route('modules.programaciones.operaciones.attend'), $payload)

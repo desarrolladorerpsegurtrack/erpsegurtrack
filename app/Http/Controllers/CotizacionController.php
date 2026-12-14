@@ -1668,9 +1668,9 @@ class CotizacionController extends Controller
         return $this->cotizacionService->baseQuery($request);
     }
 
-    private function buildFields(?string $id = null): array
+    private function buildFields(): array
     {
-        return $this->cotizacionService->buildFields($id);
+        return $this->cotizacionService->buildFields();
     }
 
     private function validateCotizacion(Request $request, string $mode, ?string $id = null): array
@@ -1698,12 +1698,18 @@ class CotizacionController extends Controller
         return $this->cotizacionService->extractCorrelativoFromFormattedNro($formatted, $tipoId);
     }
 
-    private function createTicketForApprovedCotizacion(string $nroCotizacion, string $currentUser): ?int
+    private function createTicketForApprovedCotizacion(
+        string $nroCotizacion,
+        string $currentUser,
+        ?int $tipoOperacionId = null
+    ): ?int
     {
-        $tipoOperacionId = DB::table('tipooperacion')
-            ->where('nomenclatura', 'NP')
-            ->orWhere('detalle', 'like', '%Nuevo Pedido%')
-            ->value('idtipoOperacion');
+        if ($tipoOperacionId === null || $tipoOperacionId <= 0) {
+            $tipoOperacionId = DB::table('tipooperacion')
+                ->where('nomenclatura', 'NI')
+                ->orWhere('detalle', 'like', '%Nuevo Ingreso%')
+                ->value('idtipoOperacion');
+        }
 
         if (! $tipoOperacionId) {
             return null;
@@ -1721,7 +1727,7 @@ class CotizacionController extends Controller
         $usuarioEmisor = $this->ticketsService->resolveUserDisplayNameFromUsername($currentUser);
 
         $ticketId = DB::table('ticket')->insertGetId([
-            'tipoOperacion_idtipoOperacion' => (int) $tipoOperacionId,
+            'tipoOperacion_idtipoOperacion' => $tipoOperacionId,
             'pedidoReferencia' => $nroCotizacion,
             'usuarioEmisor' => $usuarioEmisor,
             'usuarioReceptor' => null,
@@ -1831,7 +1837,14 @@ class CotizacionController extends Controller
                         ->update(['fechaRegistro' => now()->format('Y-m-d H:i:s')]);
                 }
 
-                $ticketId = $this->createTicketForApprovedCotizacion($referenciaToUse, $currentUser);
+                $selectedOperationId = isset($record->tipoOperacion_idtipoOperacion)
+                    ? (int) $record->tipoOperacion_idtipoOperacion
+                    : null;
+                $ticketId = $this->createTicketForApprovedCotizacion(
+                    $referenciaToUse,
+                    $currentUser,
+                    $selectedOperationId
+                );
             });
         } catch (\Throwable $exception) {
             if ($storedReferencePath !== null) {

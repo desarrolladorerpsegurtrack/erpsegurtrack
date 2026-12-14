@@ -1222,9 +1222,9 @@ class ServicioClienteController extends Controller
 
                 $oldVehicle = $oldRecord->vehiculo_placa ?? null;
                 $oldDevice = $oldRecord->dispositivoCliente_iddispositivoCliente ?? null;
-                $oldServiceWasActive = ($oldRecord->estado ?? null) === 'activo';
+                $oldServiceWasActive = $this->serviceStatusIsActive($oldRecord->estado ?? null);
                 $isServiceReactivation = $validated['estado'] === 'activo'
-                    && mb_strtolower(trim((string) ($oldRecord->estado ?? '')), 'UTF-8') === 'inactivo';
+                    && $this->serviceStatusIsInactive($oldRecord->estado ?? null);
                 $oldNumero = $oldServiceWasActive ? ($oldRecord->numeroTelefonico_numeroTelefonico ?? null) : null;
                 $isImmediateDeactivation = $validated['estado'] === 'inactivo' && $oldServiceWasActive;
                 $deviceChanged = $oldDevice !== $deviceId;
@@ -2156,6 +2156,24 @@ class ServicioClienteController extends Controller
             2, 4 => $state,
             default => 0,
         };
+    }
+
+    private function serviceStatusIsActive(mixed $status): bool
+    {
+        return in_array(
+            mb_strtolower(trim((string) $status), 'UTF-8'),
+            ['activo', '1', 'true'],
+            true
+        );
+    }
+
+    private function serviceStatusIsInactive(mixed $status): bool
+    {
+        return in_array(
+            mb_strtolower(trim((string) $status), 'UTF-8'),
+            ['inactivo', '0', 'false'],
+            true
+        );
     }
 
     private function servicioOptions(): array

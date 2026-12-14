@@ -97,7 +97,7 @@
                         <i data-lucide="package" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
                         Asignación de Equipo
                     </h2>
-                    <form id="imei-form" class="w-full min-w-0" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista" @if($partialMode ?? false) novalidate @endif>
+                    <form id="imei-form" class="w-full min-w-0" method="POST" action="{{ $advanceUrl ?? '#' }}" data-options-refresh-url="{{ route('modules.tickets.assignment-options', ['ticketId' => $ticket->idticket, 'vistaId' => 2]) }}" data-lock-action="ticket.vista" @if($partialMode ?? false) novalidate @endif>
                         @csrf
                         @if(isset($equipamiento) && count($equipamiento) > 0)
                         @php
@@ -240,10 +240,7 @@
                                                     <td class="break-words px-4 py-4 text-slate-900">
                                                         <div>{{ $item->producto }}</div>
                                                         @if($isReturnedUnit)
-                                                            <span class="mt-1 inline-flex rounded-full bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-800">Devuelto desde Vista 4</span>
-                                                            @if(trim((string) ($returnInfo['comment'] ?? '')) !== '')
-                                                                <p class="mt-1 whitespace-pre-line text-xs text-amber-900">Motivo: {{ $returnInfo['comment'] }}</p>
-                                                            @endif
+                                                            <span class="mt-1 inline-flex rounded-full bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-800">Devuelto</span>
                                                         @endif
                                                     </td>
                                                     <td class="px-4 py-3 text-slate-900">
@@ -258,6 +255,7 @@
                                                     <td class="px-4 py-3">
                                                         <select name="operadores[{{ $item->iddetalleCotizacion }}][{{ $i }}]"
                                                             class="operator-select tom-select tom-select--compact form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
+                                                            data-refresh-list="operators"
                                                             data-placeholder="Selecciona operador"
                                                             data-phone-options='@json($operatorOptionsForRow)'
                                                             data-operator-label="operator-label-{{ $item->iddetalleCotizacion }}-{{ $i }}" @if($isPersistedUnit || (($partialMode ?? false) && !$isReturnedUnit && $operatorId !== '' && empty($canCorrectVista2Assignments))) disabled @endif>
@@ -278,6 +276,7 @@
                                                         <select name="numeros[{{ $item->iddetalleCotizacion }}][{{ $i }}]"
                                                             data-valid-numeros='@json($validNumeroValues)'
                                                             class="numero-input numero-select tom-select tom-select--compact form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
+                                                            data-refresh-list="numbers"
                                                             data-placeholder="Selecciona número"
                                                             {{ $isMultiOperator || $operatorName === '' || $isPersistedUnit || (($partialMode ?? false) && !$isReturnedUnit && trim((string) $currentNumero) !== '' && empty($canCorrectVista2Assignments)) ? 'disabled' : '' }}>
                                                             <option value="">Selecciona número telefónico</option>
@@ -304,6 +303,8 @@
                                                         @endphp
                                                         <select name="imeis[{{ $item->iddetalleCotizacion }}][{{ $i }}]"
                                                             data-valid-imeis='@json($rowAvailableImeis)'
+                                                            data-refresh-list="imeis"
+                                                            data-refresh-device-id="{{ $item->almacen_idalmacen ?? '' }}"
                                                             class="imei-input tom-select tom-select--compact form-control w-full rounded-lg border {{ $isInvalid ? 'border-danger  text-danger' : 'border-slate-300' }} px-3 py-2 text-sm text-slate-900 transition duration-200 ease-in-out focus:border-primary focus:ring-1 focus:ring-primary" @if($isPersistedUnit || (($partialMode ?? false) && !$isReturnedUnit && trim((string) $currentImei) !== '' && empty($canCorrectVista2Assignments))) disabled @endif>
                                                             <option value="">{{ 'Selecciona IMEI ' . ($i + 1) }}</option>
                                                             @foreach($rowAvailableImeis as $avImei)
@@ -345,6 +346,9 @@
                                                             <td class="px-4 py-3">
                                                                 <select name="component_imeis[{{ $product['detailId'] }}][{{ $product['unitIndex'] }}]"
                                                                     data-valid-imeis='@json($productImeis)'
+                                                                    data-component-category="Producto"
+                                                                    data-refresh-list="imeis"
+                                                                    data-refresh-device-id="{{ $product['almacen_idalmacen'] ?? '' }}"
                                                                     class="imei-input component-imei-input tom-select tom-select--compact form-control w-full rounded-lg border {{ $componentInvalid ? 'border-danger text-danger' : 'border-slate-300' }} px-3 py-2 text-sm text-slate-900 transition duration-200 ease-in-out focus:border-primary focus:ring-1 focus:ring-primary"
                                                                     style="min-width: 240px; width: 100%;" @if($isPersistedUnit || (($partialMode ?? false) && !$isReturnedUnit && trim((string) $componentImei) !== '' && empty($canCorrectVista2Assignments))) disabled @endif>
                                                                     <option value="">Selecciona IMEI</option>
@@ -377,6 +381,9 @@
                                                             <td class="px-4 py-3">
                                                                 <select name="component_imeis[{{ $sensor['detailId'] }}][{{ $sensor['unitIndex'] }}]"
                                                                     data-valid-imeis='@json($sensorImeis)'
+                                                                    data-component-category="Sensor"
+                                                                    data-refresh-list="imeis"
+                                                                    data-refresh-device-id="{{ $sensor['almacen_idalmacen'] ?? '' }}"
                                                                     class="imei-input component-imei-input tom-select tom-select--compact form-control w-full rounded-lg border {{ $componentInvalid ? 'border-danger text-danger' : 'border-slate-300' }} px-3 py-2 text-sm text-slate-900 transition duration-200 ease-in-out focus:border-primary focus:ring-1 focus:ring-primary"
                                                                     style="min-width: 240px; width: 100%;" @if($isPersistedUnit || (($partialMode ?? false) && !$isReturnedUnit && trim((string) $componentImei) !== '' && empty($canCorrectVista2Assignments))) disabled @endif>
                                                                     <option value="">Selecciona IMEI</option>
@@ -409,6 +416,9 @@
                                                             <td class="px-4 py-3">
                                                                 <select name="component_imeis[{{ $accessory['detailId'] }}][{{ $accessory['unitIndex'] }}]"
                                                                     data-valid-imeis='@json($accessoryImeis)'
+                                                                    data-component-category="Accesorio"
+                                                                    data-refresh-list="imeis"
+                                                                    data-refresh-device-id="{{ $accessory['almacen_idalmacen'] ?? '' }}"
                                                                     class="imei-input component-imei-input tom-select tom-select--compact form-control w-full rounded-lg border {{ $componentInvalid ? 'border-danger text-danger' : 'border-slate-300' }} px-3 py-2 text-sm text-slate-900 transition duration-200 ease-in-out focus:border-primary focus:ring-1 focus:ring-primary"
                                                                     style="min-width: 240px; width: 100%;" @if($isPersistedUnit || (($partialMode ?? false) && !$isReturnedUnit && trim((string) $componentImei) !== '' && empty($canCorrectVista2Assignments))) disabled @endif>
                                                                     <option value="">Selecciona IMEI</option>
@@ -439,10 +449,13 @@
                         @include('vistas._previous_comments')
 
                         <div class="mt-6">
-                            <label for="comentario" class="inline-block mb-2 text-slate-600 font-medium">Comentario / Observaciones</label>
-                            <textarea id="comentario" name="comentario" rows="3" @if(($partialMode ?? false) && trim((string) data_get($tempData, 'comentarios.1', data_get($tempData, 'comentario', ''))) !== '' && empty($canEditPartialCurrentData)) disabled @endif
+                            <label for="comentario" class="inline-block mb-2 text-slate-600 font-medium">Comentario / Observaciones *</label>
+                            <textarea id="comentario" name="comentario" rows="3" required @if(($partialMode ?? false) && trim((string) data_get($tempData, 'comentarios.1', data_get($tempData, 'comentario', ''))) !== '' && empty($canEditPartialCurrentData)) disabled @endif
                                 class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
                                 placeholder="Añade un comentario sobre este pedido...">{{ old('comentario', $tempData['comentario'] ?? '') }}</textarea>
+                            @if(isset($errors) && $errors->has('comentario'))
+                                <p class="mt-1 text-xs text-danger">{{ $errors->first('comentario') }}</p>
+                            @endif
                         </div>
 
                         @if(trim((string) ($tempData['comentario_devolucion'] ?? '')) !== '')
@@ -467,8 +480,130 @@
 
 @push('scripts')
     <script>
+        let assignmentOptionsRequest = null;
+
+        function reopenDropdownAfterRefresh(select, instance, wasOpen) {
+            if (!wasOpen || instance.isOpen) return;
+            select._skipAssignmentOptionsRefresh = true;
+            instance.open();
+            select._skipAssignmentOptionsRefresh = false;
+        }
+
+        function replaceSelectOptions(select, values, placeholder, validValues = values) {
+            const instance = select.tomselect;
+            const wasOpen = Boolean(instance?.isOpen);
+            const currentValue = String(instance ? instance.getValue() : select.value);
+            const currentOption = instance?.options[currentValue];
+            const currentText = currentOption?.text || select.selectedOptions[0]?.textContent || currentValue;
+            const normalizedValues = values.map(option => typeof option === 'object'
+                ? { value: String(option.value), text: String(option.text) }
+                : { value: String(option), text: String(option) });
+
+            if (currentValue && !normalizedValues.some(option => option.value === currentValue)) {
+                normalizedValues.push({ value: currentValue, text: currentText });
+            }
+
+            if (instance) {
+                instance.clearOptions();
+                instance.addOption({ value: '', text: placeholder });
+                normalizedValues.forEach(option => instance.addOption(option));
+                instance.refreshOptions(false);
+                instance.setValue(currentValue, true);
+                reopenDropdownAfterRefresh(select, instance, wasOpen);
+            } else {
+                select.replaceChildren(new Option(placeholder, ''));
+                normalizedValues.forEach(option => select.add(new Option(option.text, option.value)));
+                select.value = currentValue;
+            }
+
+            if (select.matches('.imei-input')) {
+                const validImeis = validValues.map(value => String(value));
+                if (currentValue && !validImeis.includes(currentValue)) validImeis.push(currentValue);
+                select.dataset.validImeis = JSON.stringify(validImeis);
+            }
+        }
+
+        function showOptionsRefreshError(select, error) {
+            console.error('No se pudieron actualizar las opciones de asignación.', error);
+            const container = select.closest('td') || select.parentElement;
+            if (!container) return;
+
+            let message = container.querySelector('.list-refresh-error');
+            if (!message) {
+                message = document.createElement('div');
+                message.className = 'list-refresh-error mt-1 text-xs text-danger';
+                message.setAttribute('role', 'status');
+                container.appendChild(message);
+            }
+            message.textContent = 'No se pudo actualizar este listado. Intenta abrirlo nuevamente.';
+        }
+
+        function refreshAssignmentOptions(select) {
+            const form = document.getElementById('imei-form');
+            const url = form?.dataset.optionsRefreshUrl;
+            if (!url) return;
+            if (assignmentOptionsRequest) return assignmentOptionsRequest;
+
+            assignmentOptionsRequest = fetch(url, {
+                cache: 'no-store',
+                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            }).then(response => {
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                return response.json();
+            }).then(data => {
+                if (
+                    !data.imeisByDevice ||
+                    typeof data.imeisByDevice !== 'object' ||
+                    !data.phoneOptionsByOperator ||
+                    typeof data.phoneOptionsByOperator !== 'object' ||
+                    !Array.isArray(data.operators)
+                ) {
+                    throw new Error('La respuesta de opciones de asignación no tiene el formato esperado.');
+                }
+
+                document.querySelectorAll('select[data-refresh-list="operators"]').forEach(operatorSelect => {
+                    replaceSelectOptions(
+                        operatorSelect,
+                        data.operators.map(operator => ({ value: operator.id, text: operator.name })),
+                        operatorSelect.dataset.placeholder || 'Selecciona operador'
+                    );
+                    operatorSelect.dataset.phoneOptions = JSON.stringify(data.phoneOptionsByOperator);
+                });
+
+                document.querySelectorAll('select[data-refresh-list="imeis"]').forEach(imeiSelect => {
+                    const deviceId = String(imeiSelect.dataset.refreshDeviceId || '');
+                    if (!deviceId) return;
+                    if (!Object.prototype.hasOwnProperty.call(data.imeisByDevice, deviceId)) {
+                        throw new Error(`No se recibieron los IMEI para el equipo ${deviceId}.`);
+                    }
+                    const imeis = data.imeisByDevice[deviceId];
+                    if (!Array.isArray(imeis)) {
+                        throw new Error(`El listado de IMEI del equipo ${deviceId} no es válido.`);
+                    }
+                    const placeholder = imeiSelect.options[0]?.textContent || 'Selecciona IMEI';
+                    replaceSelectOptions(imeiSelect, imeis, placeholder, imeis);
+                });
+                if (select.matches('.operator-select, .numero-select')) {
+                    const rowOperatorSelect = select.closest('tr')?.querySelector('.operator-select');
+                    if (rowOperatorSelect) updateOperatorPhoneOptions(rowOperatorSelect, false);
+                }
+                document.querySelectorAll('.list-refresh-error').forEach(message => message.remove());
+            }).catch(error => {
+                showOptionsRefreshError(select, error);
+            }).finally(() => {
+                assignmentOptionsRequest = null;
+            });
+
+            return assignmentOptionsRequest;
+        }
+
         function initTomSelects() {
-            if (typeof window.TomSelect !== 'function') return;
+            if (typeof window.TomSelect !== 'function') {
+                document.querySelectorAll('select[data-refresh-list]').forEach(select => {
+                    select.addEventListener('focus', () => refreshAssignmentOptions(select));
+                });
+                return;
+            }
 
             document.querySelectorAll('select.tom-select').forEach(select => {
                 const isAssignmentTableSelect = Boolean(select.closest('.assignment-table-scroll'));
@@ -507,6 +642,11 @@
 
                     const instance = new TomSelect(select, settings);
                     if (select.matches(':disabled')) instance.disable();
+                    if (select.dataset.refreshList) {
+                        instance.on('dropdown_open', () => {
+                            if (!select._skipAssignmentOptionsRefresh) refreshAssignmentOptions(select);
+                        });
+                    }
 
                     if (isAssignmentTableSelect) {
                         instance.dropdown.classList.add('assignment-table-dropdown');
@@ -574,6 +714,7 @@
             const validPhones = new Set(phoneOptions.map(phone => String(phone)));
 
             if (phoneInstance) {
+                const phoneDropdownWasOpen = Boolean(phoneInstance.isOpen);
                 phoneInstance.clear(true);
                 phoneInstance.clearOptions();
                 phoneInstance.addOption({ value: '', text: 'Selecciona número telefónico' });
@@ -585,6 +726,7 @@
                 phoneInstance.setValue(validPhones.has(previousValue) ? previousValue : '', true);
                 if (isMultiOperator || operatorId === '' || phoneOptions.length === 0) phoneInstance.disable();
                 else phoneInstance.enable();
+                reopenDropdownAfterRefresh(phoneSelect, phoneInstance, phoneDropdownWasOpen);
             } else {
                 phoneSelect.replaceChildren(new Option('Selecciona número telefónico', ''));
                 phoneOptions.forEach(phone => phoneSelect.add(new Option(String(phone), String(phone))));
@@ -651,10 +793,29 @@
                 }
 
                 let hasErrors = false;
-                let isComplete = true; // asume que todos los IMEIs están llenos
-                const imeiInputs = document.querySelectorAll('select.imei-input');
+                let isComplete = true;
+                const selectedRowKeys = new Set(
+                    Array.from(form.querySelectorAll('[data-row-completion-item]:checked'))
+                        .map(input => input.value)
+                        .filter(value => value !== '')
+                );
+                const selectedRows = Array.from(form.querySelectorAll('tr'))
+                    .filter(row => {
+                        const checkbox = row.querySelector('[data-row-completion-item]');
+                        return checkbox && checkbox.checked;
+                    });
+                const missingSelectedMessages = [];
+                const imeiInputs = Array.from(document.querySelectorAll('select.imei-input')).filter(input => {
+                    const row = input.closest('tr');
+                    const checkbox = row?.querySelector('[data-row-completion-item]');
+                    return checkbox && checkbox.checked && !input.disabled;
+                });
                 const imeiValues = [];
-                const numeroInputs = document.querySelectorAll('select.numero-select');
+                const numeroInputs = Array.from(document.querySelectorAll('select.numero-select')).filter(input => {
+                    const row = input.closest('tr');
+                    const checkbox = row?.querySelector('[data-row-completion-item]');
+                    return checkbox && checkbox.checked && !input.disabled;
+                });
                 const numeroValues = [];
 
                 imeiInputs.forEach(input => {
@@ -684,6 +845,13 @@
                     } else {
                         // Si el campo está vacío, entonces está incompleto
                         isComplete = false;
+                        const category = input.dataset.componentCategory;
+                        if (category) {
+                            missingSelectedMessages.push(`Falta completar el IMEI del ${category.toLowerCase()}.`);
+                        } else {
+                            missingSelectedMessages.push('Falta completar el IMEI del vehículo.');
+                        }
+                        input.classList.add('border-danger');
                     }
                 });
 
@@ -695,6 +863,7 @@
                     if (val === '') {
                         isComplete = false;
                         if (errorDiv) errorDiv.classList.remove('hidden');
+                        missingSelectedMessages.push('Falta seleccionar el número telefónico.');
                         return;
                     }
 
@@ -756,6 +925,19 @@
                     return;
                 }
 
+                if (missingSelectedMessages.length > 0) {
+                    e.preventDefault();
+                    const uniqueMessages = [...new Set(missingSelectedMessages)];
+                    showConfirmModal(
+                        'IMEI o asignación incompleta',
+                        uniqueMessages.join(' '),
+                        'Entendido',
+                        () => {},
+                        false
+                    );
+                    return;
+                }
+
                 // 2. MOSTRAR MODAL SEGÚN ESTADO (Completo o Incompleto)
                 e.preventDefault(); // Detenemos el submit real para mostrar modal
 
@@ -791,7 +973,7 @@
         });
             
         // Función utilitaria para crear el modal dinámico
-        function showConfirmModal(title, text, confirmText, onConfirm) {
+        function showConfirmModal(title, text, confirmText, onConfirm, allowConfirm = true) {
             const isWarning = title.toLowerCase().includes('advertencia') || title.toLowerCase().includes('incompleto');
             const iconColor = isWarning ? '#f59e0b' : '#3b82f6';
             const iconBg = isWarning ? '#fffbeb' : '#eff6ff';
@@ -813,7 +995,7 @@
                             <p style="margin-top:12px;color:#6b7280;font-size:15px;line-height:1.6;">${text}</p>
                             <div style="margin-top:32px;display:flex;gap:12px;justify-content:center;flex-wrap:wrap;align-items:center;">
                                 <button type="button" id="btn-cancel-modal" style="min-width:120px;padding:10px 18px;border-radius:10px;border:1px solid #000000;background:#ffffff;color:#374151;font-weight:600;cursor:pointer;">Cancelar</button>
-                                <button type="button" id="btn-confirm-modal" style="min-width:120px;padding:10px 18px;border-radius:10px;background:#c71010;color:#ffffff;font-weight:600;border:none;cursor:pointer;">${confirmText}</button>
+                                <button type="button" id="btn-confirm-modal" style="${allowConfirm ? '' : 'display:none;'}min-width:120px;padding:10px 18px;border-radius:10px;background:#c71010;color:#ffffff;font-weight:600;border:none;cursor:pointer;">${confirmText}</button>
                             </div>
                         </div>
                     </div>

@@ -60,16 +60,20 @@ class OperacionesProgramacionService
                     $this->serviceAssignmentKey($assignment['service_id'], $assignment['plate'])
                 )
             );
+            $hasRegisteredAssignments = $assignments->contains(
+                fn (array $assignment): bool => $registered->has(
+                    $this->serviceAssignmentKey($assignment['service_id'], $assignment['plate'])
+                )
+            );
             $allAssignmentsFinalized = !$hasPendingAssignments
+                && !$hasUnassignedSelectedUnits
                 && $assignments->every(fn (array $assignment): bool => (
                     $registered->get($this->serviceAssignmentKey(
                         $assignment['service_id'],
                         $assignment['plate']
                     ))['status'] ?? ''
                 ) === 'Finalizado');
-            $targetStatus = ($hasPendingAssignments || $hasUnassignedSelectedUnits)
-                ? '0'
-                : ($allAssignmentsFinalized ? '2' : '1');
+            $targetStatus = $allAssignmentsFinalized ? '2' : ($hasRegisteredAssignments ? '1' : '0');
 
             if ((string) $operation->estado !== $targetStatus) {
                 DB::table('operacion')
@@ -137,6 +141,7 @@ class OperacionesProgramacionService
                 't.idticket',
                 't.pedidoReferencia',
                 't.temp_data',
+                't.contacto_idcontacto',
                 'contact.nombreApellido as contact_name',
                 'contact.numero as contact_phone',
                 'contactType.detalle as contact_type',
@@ -167,6 +172,24 @@ class OperacionesProgramacionService
                 ->leftJoin('cliente as c', 'c.idcliente', '=', 'q.cliente_idcliente')
                 ->whereIn('q.nroCotizacion', $quoteNumbers)
                 ->value(DB::raw("COALESCE(NULLIF(TRIM(c.razonSocial), ''), NULLIF(TRIM(c.nombreComercial), ''))")) ?? '');
+        $companies = $quoteNumbers->isEmpty()
+            ? []
+            : DB::table('cotizacion as quote')
+                ->leftJoin('cliente as client', 'client.idcliente', '=', 'quote.cliente_idcliente')
+                ->whereIn('quote.nroCotizacion', $quoteNumbers)
+                ->get([
+                    'quote.cliente_idcliente as id',
+                    'client.razonSocial',
+                    'client.nombreComercial',
+                ])
+                ->map(fn (object $company): array => [
+                    'id' => (string) ($company->id ?? ''),
+                    'name' => trim((string) ($company->razonSocial ?: $company->nombreComercial)),
+                ])
+                ->filter(fn (array $company): bool => $company['id'] !== '' && $company['name'] !== '')
+                ->unique('id')
+                ->values()
+                ->all();
 
         return [
             'operation' => [
@@ -175,6 +198,7 @@ class OperacionesProgramacionService
                 'status' => (string) $operation->estado,
                 'reference' => (string) ($operation->pedidoReferencia ?? ''),
                 'client' => $clientName,
+                'companies' => $companies,
                 'contact' => [
                     'name' => trim((string) ($operation->contact_name ?? '')),
                     'phone' => trim((string) ($operation->contact_phone ?? '')),
@@ -210,15 +234,18 @@ class OperacionesProgramacionService
         }
 
         $query = DB::table('detalleOperacion as detail')
+            ->join('operacion as operation', 'operation.idoperacion', '=', 'detail.operacion_idoperacion')
+            ->join('ticket as ticket', 'ticket.idticket', '=', 'operation.ticket_idticket')
             ->whereIn('detail.tecnico', $staff->keys())
-            ->whereNotNull('detail.fechaHoraInicio')
-            ->whereNotNull('detail.fechaHoraFin')
-            ->where('detail.fechaHoraInicio', '<', $endAt->format('Y-m-d H:i:s'))
-            ->where('detail.fechaHoraFin', '>', $startAt->format('Y-m-d H:i:s'))
+            ->whereNotNull('detail.fechaHoraInicioProgramada')
+            ->whereNotNull('detail.fechaHoraFinProgramada')
+            ->where('detail.fechaHoraInicioProgramada', '<', $endAt->format('Y-m-d H:i:s'))
+            ->where('detail.fechaHoraFinProgramada', '>', $startAt->format('Y-m-d H:i:s'))
             ->where(function ($statusQuery): void {
                 $statusQuery->whereNull('detail.estado')
                     ->orWhere('detail.estado', '!=', '2');
-            });
+            })
+            ->whereRaw("LOWER(TRIM(COALESCE(ticket.estado, ''))) NOT IN (?, ?)", ['anulado', 'cancelado']);
 
         if ($exceptOperationId !== null) {
             $query->where('detail.operacion_idoperacion', '!=', $exceptOperationId);
@@ -231,16 +258,16 @@ class OperacionesProgramacionService
         $occupied = $query->get([
             'detail.tecnico',
             'detail.vehiculo_placa',
-            'detail.fechaHoraInicio',
-            'detail.fechaHoraFin',
+            'detail.fechaHoraInicioProgramada',
+            'detail.fechaHoraFinProgramada',
         ]);
 
         return $occupied
             ->groupBy('tecnico')
             ->map(function (Collection $details, string $dni) use ($staff): array {
                 $detail = $details->first();
-                $start = Carbon::parse($detail->fechaHoraInicio)->format('d/m H:i');
-                $end = Carbon::parse($detail->fechaHoraFin)->format('d/m H:i');
+                $start = Carbon::parse($detail->fechaHoraInicioProgramada)->format('d/m H:i');
+                $end = Carbon::parse($detail->fechaHoraFinProgramada)->format('d/m H:i');
 
                 return [
                     'dni' => $dni,
@@ -265,7 +292,7 @@ class OperacionesProgramacionService
         $ticket = DB::table('operacion as o')
             ->join('ticket as t', 't.idticket', '=', 'o.ticket_idticket')
             ->where('o.idoperacion', $operationId)
-            ->first(['t.pedidoReferencia', 't.temp_data']);
+            ->first(['t.pedidoReferencia', 't.temp_data', 't.contacto_idcontacto']);
 
         if (! $ticket) {
             abort(404, 'No se encontró el ticket asociado a la programación.');
@@ -290,7 +317,7 @@ class OperacionesProgramacionService
                 ->lockForUpdate()
                 ->first();
 
-            if (! $operation || (string) $operation->estado !== '0') {
+            if (! $operation || ! \in_array((string) $operation->estado, ['0', '1'], true)) {
                 throw ValidationException::withMessages([
                     'operation_id' => 'Esta gestión ya no está disponible para programar.',
                 ]);
@@ -386,10 +413,12 @@ class OperacionesProgramacionService
                         'locacion' => trim((string) $request['location_name']),
                         'tecnico' => $dni,
                         'detNumerosDispositivo_iddetNumerosDispositivo' => null,
-                        'ubicacionDispositivo' => number_format((float) $request['latitude'], 7, '.', '').' , '.number_format((float) $request['longitude'], 7, '.', ''),
-                        'fechaHoraProgramada' => now()->format('Y-m-d H:i:s'),
-                        'fechaHoraInicio' => $startAt->format('Y-m-d H:i:s'),
-                        'fechaHoraFin' => $endAt->format('Y-m-d H:i:s'),
+                        'ubicacionDispositivo' => null,
+                        'coordenadas' => number_format((float) $request['latitude'], 7, '.', '').' , '.number_format((float) $request['longitude'], 7, '.', ''),
+                        'fechaHoraInicioProgramada' => $startAt->format('Y-m-d H:i:s'),
+                        'fechaHoraFinProgramada' => $endAt->format('Y-m-d H:i:s'),
+                        'fechaHoraInicio' => null,
+                        'fechaHoraFin' => null,
                         'estado' => $this->detailStatusForStartDate($startAt),
                         'observacion' => trim((string) $request['observacion']),
                     ]);
@@ -400,7 +429,7 @@ class OperacionesProgramacionService
 
             $dateRange = DB::table('detalleOperacion')
                 ->where('operacion_idoperacion', $operationId)
-                ->selectRaw('MIN(fechaHoraInicio) as fechaHoraInicio, MAX(fechaHoraFin) as fechaHoraFin')
+                ->selectRaw('MIN(fechaHoraInicioProgramada) as fechaHoraInicio, MAX(fechaHoraFinProgramada) as fechaHoraFin')
                 ->first();
             $registeredKeys = DB::table('detalleOperacion')
                 ->where('operacion_idoperacion', $operationId)
@@ -418,6 +447,10 @@ class OperacionesProgramacionService
                 }
             }
             $allRegistered = $allRegistered && !$this->hasSelectedUnpersistedUnitWithoutPlate($ticket);
+            $hasRegisteredAssignments = $assignments->keys()->contains(
+                fn (string $assignmentKey): bool => $registeredKeys->has($assignmentKey)
+            );
+            $operationStatus = $hasRegisteredAssignments ? '1' : '0';
 
             DB::table('operacion')
                 ->where('idoperacion', $operationId)
@@ -425,7 +458,7 @@ class OperacionesProgramacionService
                     'coordinador' => $coordinator,
                     'fechaHoraInicio' => $dateRange->fechaHoraInicio,
                     'fechaHoraFin' => $dateRange->fechaHoraFin,
-                    'estado' => $allRegistered ? '1' : '0',
+                    'estado' => $operationStatus,
                 ]);
 
             return [
@@ -433,7 +466,7 @@ class OperacionesProgramacionService
                     ? 'Se registraron los servicios. La gestión quedó programada.'
                     : 'Se registraron los servicios seleccionados.',
                 'completed' => $allRegistered,
-                'operation_status' => $allRegistered ? '1' : '0',
+                'operation_status' => $operationStatus,
                 'assignments' => $this->publicServiceAssignments(
                     $this->serviceAssignmentsForTicket($ticket, $quoteNumbers),
                     $this->registeredServiceRows($operationId)
@@ -544,9 +577,9 @@ class OperacionesProgramacionService
                     $detailValues = [
                         'tecnico' => $dni,
                         'locacion' => trim((string) $request['location_name']),
-                        'ubicacionDispositivo' => number_format((float) $request['latitude'], 7, '.', '').' , '.number_format((float) $request['longitude'], 7, '.', ''),
-                        'fechaHoraInicio' => $startAt->format('Y-m-d H:i:s'),
-                        'fechaHoraFin' => $endAt->format('Y-m-d H:i:s'),
+                        'coordenadas' => number_format((float) $request['latitude'], 7, '.', '').' , '.number_format((float) $request['longitude'], 7, '.', ''),
+                        'fechaHoraInicioProgramada' => $startAt->format('Y-m-d H:i:s'),
+                        'fechaHoraFinProgramada' => $endAt->format('Y-m-d H:i:s'),
                         'estado' => $this->detailStatusForStartDate($startAt),
                         'observacion' => trim((string) $request['observacion']),
                     ];
@@ -564,7 +597,9 @@ class OperacionesProgramacionService
                         'vehiculo_placa' => $plate,
                     ], $detailValues, [
                         'detNumerosDispositivo_iddetNumerosDispositivo' => null,
-                        'fechaHoraProgramada' => now()->format('Y-m-d H:i:s'),
+                        'ubicacionDispositivo' => null,
+                        'fechaHoraInicio' => null,
+                        'fechaHoraFin' => null,
                         'estado' => $this->detailStatusForStartDate($startAt),
                     ]));
                     $this->insertAssignmentDevices((int) $detailId, $assignment);
@@ -585,7 +620,7 @@ class OperacionesProgramacionService
                 ->where('operacion_idoperacion', $operationId)
                 ->whereNotNull('detalleCotizacion_iddetalleCotizacion')
                 ->whereNotNull('vehiculo_placa')
-                ->selectRaw('MIN(fechaHoraInicio) as fechaHoraInicio, MAX(fechaHoraFin) as fechaHoraFin')
+                ->selectRaw('MIN(fechaHoraInicioProgramada) as fechaHoraInicio, MAX(fechaHoraFinProgramada) as fechaHoraFin')
                 ->first();
             DB::table('operacion')
                 ->where('idoperacion', $operationId)
@@ -649,7 +684,7 @@ class OperacionesProgramacionService
                 ->update(['estado' => '1']);
             DB::table('detalleOperacion')
                 ->whereIn('iddetalleOperacion', $finalizedDetailIds)
-                ->whereDate('fechaHoraInicio', '>', Carbon::today()->toDateString())
+                ->whereDate('fechaHoraInicioProgramada', '>', Carbon::today()->toDateString())
                 ->update(['estado' => '0']);
             DB::table('operacion')
                 ->where('idoperacion', $operationId)
@@ -666,9 +701,16 @@ class OperacionesProgramacionService
         int $operationId,
         int $serviceId,
         string $plate,
-        string $status
+        string $status,
+        bool $validateTechnicianAvailability = true
     ): array {
-        return DB::transaction(function () use ($operationId, $serviceId, $plate, $status): array {
+        return DB::transaction(function () use (
+            $operationId,
+            $serviceId,
+            $plate,
+            $status,
+            $validateTechnicianAvailability
+        ): array {
             $operation = DB::table('operacion')
                 ->where('idoperacion', $operationId)
                 ->lockForUpdate()
@@ -723,8 +765,8 @@ class OperacionesProgramacionService
                 ->get([
                     'iddetalleOperacion',
                     'tecnico',
-                    'fechaHoraInicio',
-                    'fechaHoraFin',
+                    'fechaHoraInicioProgramada',
+                    'fechaHoraFinProgramada',
                     'estado',
                 ]);
 
@@ -734,9 +776,9 @@ class OperacionesProgramacionService
                 ]);
             }
 
-            if ($status === '0' || $status === '1') {
-                $startAt = $detailIds->min('fechaHoraInicio');
-                $endAt = $detailIds->max('fechaHoraFin');
+            if ($status === '0' || ($status === '1' && $validateTechnicianAvailability)) {
+                $startAt = $detailIds->min('fechaHoraInicioProgramada');
+                $endAt = $detailIds->max('fechaHoraFinProgramada');
                 if ($startAt === null || $endAt === null || Carbon::parse($endAt)->lessThanOrEqualTo(Carbon::parse($startAt))) {
                     throw ValidationException::withMessages([
                         'status' => 'No se puede actualizar el estado porque el servicio no tiene un horario válido.',
@@ -757,9 +799,17 @@ class OperacionesProgramacionService
                 );
             }
 
+            $wasFinalized = $detailIds->every(fn (object $detail): bool => (string) $detail->estado === '2');
+            $detailUpdates = ['estado' => $status];
+            if ($status === '2' && !$wasFinalized) {
+                $detailUpdates['fechaHoraFin'] = now()->format('Y-m-d H:i:s');
+            } elseif ($status !== '2') {
+                $detailUpdates['fechaHoraFin'] = null;
+            }
+
             DB::table('detalleOperacion')
                 ->whereIn('iddetalleOperacion', $detailIds->pluck('iddetalleOperacion'))
-                ->update(['estado' => $status]);
+                ->update($detailUpdates);
 
             $registered = $this->registeredServiceRows($operationId);
             $registeredByKey = collect($registered)->keyBy(
@@ -775,10 +825,12 @@ class OperacionesProgramacionService
                 && $expectedKeys->every(fn (string $key): bool => $registeredByKey->has($key));
             $hasUnassignedSelectedUnits = $this->hasSelectedUnpersistedUnitWithoutPlate($ticket);
             $allFinalized = $allRegistered
+                && !$hasUnassignedSelectedUnits
                 && collect($registered)->every(fn (array $row): bool => $row['status'] === 'Finalizado');
-            $operationStatus = $hasUnassignedSelectedUnits
-                ? '0'
-                : ($allFinalized ? '2' : ($allRegistered ? '1' : '0'));
+            $hasRegisteredAssignments = $expectedKeys->contains(
+                fn (string $key): bool => $registeredByKey->has($key)
+            );
+            $operationStatus = $allFinalized ? '2' : ($hasRegisteredAssignments ? '1' : '0');
 
             DB::table('operacion')
                 ->where('idoperacion', $operationId)
@@ -1006,6 +1058,12 @@ class OperacionesProgramacionService
         ));
         $tempData = json_decode((string) ($ticket->temp_data ?? ''), true);
         $tempData = is_array($tempData) ? $tempData : [];
+        $reference = is_array($tempData['referencia_cliente'] ?? null)
+            ? $tempData['referencia_cliente']
+            : [];
+        $vehicleProgramming = is_array($tempData['vehiculo_programacion'] ?? null)
+            ? $tempData['vehiculo_programacion']
+            : [];
         $planAssignments = is_array($tempData['planes'] ?? null) ? $tempData['planes'] : [];
         $operatorAssignments = is_array($tempData['operadores'] ?? null) ? $tempData['operadores'] : [];
         $operatorIds = collect($operatorAssignments)
@@ -1017,6 +1075,25 @@ class OperacionesProgramacionService
         $operatorNames = $operatorIds->isNotEmpty() && Schema::hasTable('operador')
             ? DB::table('operador')->whereIn('idoperador', $operatorIds)->pluck('nombre', 'idoperador')
             : collect();
+        $contactIds = collect([(string) ($ticket->contacto_idcontacto ?? '')])
+            ->merge(collect($vehicleProgramming)
+                ->flatMap(fn ($units) => is_array($units) ? $units : [])
+                ->map(fn ($unit) => is_array($unit) ? (string) ($unit['contacto_idcontacto'] ?? '') : ''))
+            ->filter(fn (string $id): bool => ctype_digit($id) && (int) $id > 0)
+            ->unique()
+            ->values();
+        $contactDetails = $contactIds->isEmpty()
+            ? collect()
+            : DB::table('contacto as contact')
+                ->leftJoin('tipocontacto as contactType', 'contactType.idtipoContacto', '=', 'contact.tipoContacto_idtipoContacto')
+                ->whereIn('contact.idcontacto', $contactIds)
+                ->get([
+                    'contact.idcontacto as id',
+                    'contact.nombreApellido as name',
+                    'contact.numero as phone',
+                    'contactType.detalle as type',
+                ])
+                ->keyBy(fn (object $contact): string => (string) $contact->id);
 
         if ($planAssignments === []) {
             $equipmentSlots = [];
@@ -1077,6 +1154,22 @@ class OperacionesProgramacionService
                         continue;
                     }
 
+                    $unitProgramming = is_array($vehicleProgramming[$equipmentId][$unitIndex] ?? null)
+                        ? $vehicleProgramming[$equipmentId][$unitIndex]
+                        : [];
+                    $start = trim((string) ($unitProgramming['fecha_inicio'] ?? ''))
+                        ?: trim((string) ($reference['fecha_inicio'] ?? ''));
+                    $end = trim((string) ($unitProgramming['fecha_fin'] ?? ''))
+                        ?: trim((string) ($reference['fecha_fin'] ?? ''));
+                    $location = trim((string) ($unitProgramming['ubicacion'] ?? ''))
+                        ?: trim((string) ($reference['ubicacion'] ?? ''));
+                    $latitude = trim((string) ($unitProgramming['latitud'] ?? ''))
+                        ?: trim((string) ($reference['latitud'] ?? ''));
+                    $longitude = trim((string) ($unitProgramming['longitud'] ?? ''))
+                        ?: trim((string) ($reference['longitud'] ?? ''));
+                    $contactId = trim((string) ($unitProgramming['contacto_idcontacto'] ?? ''))
+                        ?: (string) ($ticket->contacto_idcontacto ?? '');
+                    $contact = $contactDetails->get($contactId);
                     $imeiValues = $tempData['imeis'][$equipmentId][$unitIndex] ?? [];
                     $plateDevices = $devicesByPlate->get(mb_strtoupper($plate), collect())->values()->all();
                     $components = collect($plateDevices)
@@ -1099,6 +1192,20 @@ class OperacionesProgramacionService
                         'vehicle_model' => '',
                         'devices' => $plateDevices,
                         'components' => $components,
+                        'contact' => $contact ? [
+                            'id' => (string) ($contact->id ?? ''),
+                            'name' => trim((string) ($contact->name ?? '')),
+                            'phone' => trim((string) ($contact->phone ?? '')),
+                            'type' => trim((string) ($contact->type ?? '')),
+                        ] : null,
+                        'suggested_schedule' => [
+                            'start' => $start,
+                            'end' => $end,
+                            'location' => $location,
+                            'coordinates' => $latitude !== '' && $longitude !== ''
+                                ? $latitude.', '.$longitude
+                                : '',
+                        ],
                     ];
                 }
             }
@@ -1180,6 +1287,8 @@ class OperacionesProgramacionService
                 'vehicle_model' => $assignment['vehicle_model'],
                 'devices' => $assignment['devices'],
                 'components' => $assignment['components'],
+                'contact' => $assignment['contact'],
+                'suggested_schedule' => $assignment['suggested_schedule'],
                 'registered' => $saved !== null,
                 'technicians' => $saved['technicians'] ?? [],
                 'schedule' => $saved === null ? null : [
@@ -1221,14 +1330,16 @@ class OperacionesProgramacionService
             ->where('d.operacion_idoperacion', $operationId)
             ->whereNotNull('d.detalleCotizacion_iddetalleCotizacion')
             ->whereNotNull('d.vehiculo_placa')
-            ->orderBy('d.fechaHoraInicio')
+            ->orderBy('d.fechaHoraInicioProgramada')
             ->get([
                 'd.detalleCotizacion_iddetalleCotizacion as service_id',
                 'd.vehiculo_placa as plate',
                 'd.locacion as location',
-                'd.ubicacionDispositivo as coordinates',
-                'd.fechaHoraInicio as start',
-                'd.fechaHoraFin as end',
+                'd.coordenadas as coordinates',
+                'd.fechaHoraInicioProgramada as start',
+                'd.fechaHoraFinProgramada as end',
+                'd.fechaHoraInicio as actual_start',
+                'd.fechaHoraFin as actual_end',
                 'd.estado',
                 'd.observacion as observation',
                 'a.detalle as service_name',
@@ -1240,7 +1351,18 @@ class OperacionesProgramacionService
         return $rows->groupBy(fn (object $row): string => $this->serviceAssignmentKey($row->service_id, $row->plate))
             ->map(function (Collection $details): array {
                 $first = $details->first();
-                $start = $details->min('start');
+                $start = $details
+                    ->map(fn (object $detail): ?string => trim((string) ($detail->actual_start ?? '')) !== ''
+                        ? (string) $detail->actual_start
+                        : ($detail->start !== null ? (string) $detail->start : null))
+                    ->filter()
+                    ->min();
+                $end = $details
+                    ->map(fn (object $detail): ?string => trim((string) ($detail->actual_end ?? '')) !== ''
+                        ? (string) $detail->actual_end
+                        : ($detail->end !== null ? (string) $detail->end : null))
+                    ->filter()
+                    ->max();
                 $allFinalized = $details->every(fn (object $detail): bool => (string) $detail->estado === '2');
                 $allScheduled = $details->every(fn (object $detail): bool => (string) $detail->estado === '0');
                 $isFuture = $start !== null
@@ -1255,7 +1377,7 @@ class OperacionesProgramacionService
                     'location' => (string) ($first->location ?? ''),
                     'coordinates' => (string) ($first->coordinates ?? ''),
                     'start' => $start,
-                    'end' => $details->max('end'),
+                    'end' => $end,
                     'observation' => (string) ($first->observation ?? ''),
                     'status' => $status,
                     'status_code' => $statusCode,

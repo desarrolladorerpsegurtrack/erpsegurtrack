@@ -12,7 +12,7 @@
             @if($vehicleComponentsView && ($canAddVehicleComponent ?? false) && !($lockBlocked ?? false))
                 <button type="button" id="vehicle-components-add-open" class="rounded-md bg-primary px-3 py-2 text-sm font-medium text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 inline-flex items-center gap-1 " disabled>
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" /></svg>
-                    Agregar Accesorio o sensor
+                    Agregar dispositivo
                 </button>
             @endif
         </div>
@@ -56,7 +56,7 @@
             @endif
             @if($componentesVehiculo->isEmpty())
                 <p class="rounded-md border border-slate-200 bg-slate-100 px-4 py-3 text-sm text-slate-700">
-                    No hay accesorios o sensores activos vinculados a este vehículo.
+                    No hay accesorios, sensores ni dispositivos sin red móvil activos vinculados a este vehículo.
                 </p>
             @else
                 <div class="overflow-x-auto rounded-md border border-slate-200 bg-slate-100 p-3 shadow-sm">
@@ -111,7 +111,7 @@
                 >
                     <div class="vehicle-component-modal-dialog">
                         <div class="mb-4 flex items-center justify-between gap-4">
-                            <h2 id="vehicle-components-add-title" class="text-left text-lg font-semibold text-slate-800">Agregar accesorio o sensor</h2>
+                            <h2 id="vehicle-components-add-title" class="text-left text-lg font-semibold text-slate-800">Agregar dispositivo</h2>
                             <button type="button" data-close-add-dialog aria-label="Cerrar" class="ml-auto flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-50 hover:text-slate-700">
                                 <i data-lucide="x" class="h-4 w-4"></i>
                             </button>
@@ -160,7 +160,7 @@
                             </button>
                         </div>
                         <p id="vehicle-components-deactivate-message" class="mt-2 text-sm leading-5 text-slate-500"></p>
-                        <p class="mt-2 text-sm leading-5 text-slate-500">El dispositivo dejará de mostrarse entre los accesorios y sensores activos del vehículo.</p>
+                        <p class="mt-2 text-sm leading-5 text-slate-500">El dispositivo dejará de mostrarse entre los dispositivos activos del vehículo.</p>
                         <p id="vehicle-components-deactivate-error" class="mt-3 hidden rounded-md border border-danger/20 bg-danger/5 px-3 py-2 text-sm text-danger" role="alert"></p>
                         <div class="mt-4 flex justify-end gap-3 border-t border-slate-200 pt-3">
                             <button type="button" id="vehicle-components-deactivate-no" class="min-w-[120px] rounded-md border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50">No</button>

@@ -25,6 +25,11 @@
         </span>
         @include('vistas._reader_mode_action')
     </div>
+    @if(session('error'))
+        <div class="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800" role="alert">
+            {{ session('error') }}
+        </div>
+    @endif
     @if($readerMode ?? false)
         <fieldset disabled class="contents">
     @endif
@@ -96,7 +101,7 @@
                     @include('vistas._ticket-contacto')
 
                     <section class="mb-6" aria-labelledby="programmed-assignments-title">
-                        <div class="mb-3 flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+                        <div class="mb-2 flex flex-wrap items-center justify-between gap-2 border-b">
                             <h2 id="programmed-assignments-title" class="flex items-center gap-2 text-base font-semibold text-slate-800">
                                 <i data-lucide="calendar-check-2" class="h-4 w-4 text-slate-500" aria-hidden="true"></i>
                                 Servicios programados
@@ -104,20 +109,20 @@
                         </div>
 
                         @if(!empty($showCompletedViewHistory))
-                            <div class="mb-4 flex items-start gap-2 rounded-lg bg-white px-2 py-2 text-sm text-slate-600" role="status">
+                            <div class="mb-2 flex items-start gap-2 rounded-lg bg-white px-2 py-2 text-sm text-slate-600" role="status">
                                 <span>Historial de servicios registrados en esta gestión.</span>
                             </div>
                         @elseif(!empty($readyEquipmentUnitKeys))
-                            <div class="mb-4 flex items-start gap-2 rounded-lg  px-4 py-3 text-sm text-danger" role="status">
+                            <div class="mb-2 flex items-start gap-2 rounded-lg  px-2 py-2 text-sm text-danger" role="status">
                                 <span>Los servicios seleccionados se guardarán al confirmar la gestion. Los demás permanecerán pendientes.</span>
                             </div>
                         @else
-                            <div class="mb-4 flex items-start gap-2 rounded-lg bg-white px-2 py-2 text-sm text-danger" role="status">
-                                <span>La programación está pendiente; si quiere continuar, debe estar finalizada.</span>
+                            <div class="mb-2 flex items-start gap-2 rounded-lg bg-white px-2 py-2 text-sm text-danger" role="status">
+                                <span>La programación está pendiente; si quiere continuar, debe estar programada.</span>
                             </div>
                         @endif
 
-                        @if((!empty($showCompletedViewHistory) || !empty($readyEquipmentUnitKeys)) && count($programmedAssignments ?? []) > 0)
+                        @if((!empty($showCompletedViewHistory) || !empty($readyEquipmentUnitKeys) || !empty($activeProgrammedAssignmentKeys)) && count($programmedAssignments ?? []) > 0)
                             @php
                                 $hasSensorColumn = false;
                                 $hasAccessoryColumn = false;
@@ -139,10 +144,11 @@
                                             <col style="width: 135px;">
                                             <col style="width: 210px;">
                                             <col style="width: 160px;">
-                                            <col style="width: 250px;">
+                                            <col style="width: 200px;">
+                                            <col style="width: 85px;">
                                             <col style="width: 120px;">
                                             <col style="width: 120px;">
-                                            <col style="width: 120px;">
+                                            <col style="width: 160px;">
                                             <col style="width: 220px;">
                                             <col style="width: 220px;">
                                             @if($hasSensorColumn)
@@ -151,7 +157,6 @@
                                             @if($hasAccessoryColumn)
                                                 <col style="width: 220px;">
                                             @endif
-                                            <col style="width: 100px;">
                                         </colgroup>
                                         <thead class="text-[11px] uppercase tracking-wide text-slate-700">
                                             <tr>
@@ -165,6 +170,7 @@
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Equipo / IMEI</th>
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Número Telefónico</th>
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Servicio</th>
+                                                <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Estado</th>
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Fecha</th>
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Horario / duración</th>
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Técnicos</th>
@@ -176,7 +182,6 @@
                                                 @if($hasAccessoryColumn)
                                                     <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Accesorio</th>
                                                 @endif
-                                                <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Estado</th>
                                             </tr>
                                         </thead>
                                         <tbody class="divide-y divide-slate-200 bg-white">
@@ -202,7 +207,23 @@
                                                     $startAt = !empty($assignment['start']) ? \Illuminate\Support\Carbon::parse($assignment['start']) : null;
                                                     $endAt = !empty($assignment['end']) ? \Illuminate\Support\Carbon::parse($assignment['end']) : null;
                                                     $durationMinutes = $startAt && $endAt ? $startAt->diffInMinutes($endAt) : null;
-                                                    $isAssignmentFinished = ($assignment['status'] ?? '') === 'Finalizado';
+                                                    $originalAssignmentStatus = ($assignment['status'] ?? '') === 'Finalizado' ? '2' : '1';
+                                                    $isAssignmentFinished = $originalAssignmentStatus === '2';
+                                                    $assignmentKey = (string) ($assignment['completion_key'] ?? '');
+                                                    $selectedAssignmentKeys = old('row_completion.6', $rowCompletionSelected ?? []);
+                                                    $selectedAssignmentKeys = is_array($selectedAssignmentKeys) ? $selectedAssignmentKeys : [];
+                                                    $isAssignmentEditable = !($readerMode ?? false)
+                                                        && $assignmentKey !== ''
+                                                        && in_array($assignmentKey, $activeProgrammedAssignmentKeys ?? [], true)
+                                                        && !isset($persistedProgrammedAssignmentLookup[$assignmentKey]);
+                                                    $oldAssignmentStatus = old(
+                                                        'assignment_status.'.$assignmentKey,
+                                                        $originalAssignmentStatus
+                                                    );
+                                                    $assignmentStatus = $isAssignmentEditable && is_scalar($oldAssignmentStatus)
+                                                        ? (string) $oldAssignmentStatus
+                                                        : ($isAssignmentFinished ? '2' : '1');
+                                                    $isAssignmentFinished = $assignmentStatus === '2';
                                                 @endphp
                                                 @continue(isset($activeProgrammedAssignmentKeys)
                                                     && !in_array((string) $assignment['completion_key'], $activeProgrammedAssignmentKeys, true)
@@ -212,8 +233,8 @@
                                                         <input type="checkbox" data-row-completion-item form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $assignment['completion_key'] }}"
                                                             class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
                                                             aria-label="Marcar servicio de {{ $assignment['plate'] }} como completado"
-                                                            @checked(isset($persistedProgrammedAssignmentLookup[(string) $assignment['completion_key']]) || in_array((string) $assignment['completion_key'], $rowCompletionSelected ?? [], true))
-                                                            @disabled(isset($persistedProgrammedAssignmentLookup[(string) $assignment['completion_key']]))>
+                                                            @checked(isset($persistedProgrammedAssignmentLookup[$assignmentKey]) || ($isAssignmentFinished && in_array($assignmentKey, $selectedAssignmentKeys, true)))
+                                                            @disabled(isset($persistedProgrammedAssignmentLookup[(string) $assignment['completion_key']]) || !$isAssignmentFinished)>
                                                     </td>
                                                     <td class="break-words px-3 py-3 font-bold text-slate-900">{{ $assignment['plate'] }}</td>
                                                     <td class="break-words px-3 py-3 font-medium text-slate-800">{{ $vehicleName !== '' ? $vehicleName : 'Sin datos del vehículo' }}</td>
@@ -231,6 +252,28 @@
                                                     </td>
                                                     <td class="break-words px-3 py-3 text-slate-800">@include('vistas._copyable_value', ['value' => trim((string) ($assignment['phone_number'] ?? '')) ?: '—', 'label' => 'número telefónico'])</td>
                                                     <td class="break-words px-3 py-3 text-xs text-slate-700">{{ $assignment['service_name'] }}</td>
+                                                    <td class="px-3 py-3">
+                                                        @if($isAssignmentEditable)
+                                                            <span class="relative inline-flex">
+                                                                <select
+                                                                    form="ticket-flow-form"
+                                                                    name="assignment_status[{{ $assignmentKey }}]"
+                                                                    data-assignment-status-select
+                                                                    data-initial-status="{{ $originalAssignmentStatus }}"
+                                                                    class="appearance-none cursor-pointer rounded-lg border-2 border-slate-300 bg-white px-3 py-1.5 pr-8 text-sm font-bold text-slate-800 shadow-sm transition hover:shadow-md"
+                                                                    style="{{ $isAssignmentFinished ? 'background-color: #dcfce7; color: #166534; border-color: #059669;' : 'background-color: #fef3c7; color: #92400e; border-color: #d97706;' }}"
+                                                                    aria-label="Estado del servicio {{ $assignment['service_name'] }} para la placa {{ $assignment['plate'] }}">
+                                                                    <option value="1" style="background-color: #fef3c7; color: #92400e;" @selected(!$isAssignmentFinished)>En proceso</option>
+                                                                    <option value="2" style="background-color: #dcfce7; color: #166534;" @selected($isAssignmentFinished)>Finalizado</option>
+                                                                </select>
+                                                            </span>
+                                                        @else
+                                                            <span class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold {{ $isAssignmentFinished ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800' }}"
+                                                                style="{{ $isAssignmentFinished ? 'background-color: #dcfce7; color: #166534;' : 'background-color: #fef3c7; color: #92400e;' }}">
+                                                                {{ $assignment['status'] }}
+                                                            </span>
+                                                        @endif
+                                                    </td>
                                                     <td class="px-3 py-3">
                                                         @if($startAt && $endAt)
                                                             <div class="font-semibold text-slate-800">{{ $startAt->format('d/m/Y') }}</div>
@@ -288,12 +331,6 @@
                                                             @endforelse
                                                         </td>
                                                     @endif
-                                                    <td class="px-3 py-3">
-                                                        <span class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold {{ $isAssignmentFinished ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800' }}"
-                                                            style="{{ $isAssignmentFinished ? 'background-color: #dcfce7; color: #166534;' : 'background-color: #fef3c7; color: #92400e;' }}">
-                                                            {{ $assignment['status'] }}
-                                                        </span>
-                                                    </td>
                                                 </tr>
                                             @endforeach
                                         </tbody>
@@ -324,7 +361,7 @@
                                 name="comentario"
                                 rows="3"
                                 required
-                                maxlength="100"
+                                maxlength="200"
                                 class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
                                 placeholder="Añade un comentario sobre esta etapa...">{{ old('comentario', data_get($tempData, 'comentarios.3', '')) }}</textarea>
                             @if($errors->has('comentario'))
@@ -358,9 +395,14 @@
             form.submit();
         }
 
-        document.addEventListener('DOMContentLoaded', function () {
+        const initializeVistaSix = function () {
             const form = document.getElementById('ticket-flow-form');
             if (!form) return;
+
+            const statusSelects = Array.from(form.querySelectorAll('[data-assignment-status-select]'));
+            const hasStatusChanges = () => statusSelects.some(
+                (select) => select.value !== select.dataset.initialStatus
+            );
 
             form.addEventListener('submit', function (e) {
                 const actionInput = document.getElementById('form-action-input');
@@ -380,6 +422,9 @@
                 const submitter = e.submitter;
                 const actionUrl = submitter ? submitter.getAttribute('formaction') : '';
                 const actionLabel = submitter ? submitter.textContent.trim() : 'Confirmar';
+                const confirmationText = hasStatusChanges()
+                    ? '¿Confirmas la actualización de los estados? Los servicios En proceso seguirán pendientes y no se avanzará a otra vista.'
+                    : '¿Estás seguro que deseas guardar y continuar con el proceso?';
 
                 function onModalConfirm() {
                     form.dataset.confirmed = 'true';
@@ -389,12 +434,18 @@
 
                 showConfirmModal(
                     'Confirmación',
-                    '¿Estás seguro que deseas guardar y continuar con el proceso?',
+                    confirmationText,
                     actionLabel,
                     onModalConfirm
                 );
             });
-        });
+        };
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initializeVistaSix, { once: true });
+        } else {
+            initializeVistaSix();
+        }
 
         function showConfirmModal(title, text, confirmText, onConfirm) {
             const isWarning = title.toLowerCase().includes('advertencia') || title.toLowerCase().includes('incompleto');

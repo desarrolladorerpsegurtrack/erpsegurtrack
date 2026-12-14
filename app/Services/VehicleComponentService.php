@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -21,8 +22,7 @@ class VehicleComponentService
             ->where('dc.vehiculo_placa', $plate)
             ->where('dc.estado', '1')
             ->where(function ($query) {
-                $query->whereRaw('LOWER(te.nombre) like ?', ['%sensor%'])
-                    ->orWhereRaw('LOWER(te.nombre) like ?', ['%accesorio%']);
+                $this->applyVehicleComponentFilter($query);
             })
             ->orderByRaw("CASE WHEN LOWER(te.nombre) like '%sensor%' THEN 0 ELSE 1 END")
             ->orderBy('a.detalle')
@@ -47,8 +47,7 @@ class VehicleComponentService
             ->leftJoin('marca as ma', 'ma.idmarca', '=', 'mo.marca_idmarca')
             ->whereIn('ea.estado', [1, 2])
             ->where(function ($query) {
-                $query->whereRaw('LOWER(te.nombre) like ?', ['%sensor%'])
-                    ->orWhereRaw('LOWER(te.nombre) like ?', ['%accesorio%']);
+                $this->applyVehicleComponentFilter($query);
             })
             ->whereNotExists(function ($query) {
                 $query->select(DB::raw(1))
@@ -72,10 +71,25 @@ class VehicleComponentService
             ->values();
     }
 
+    public function applyVehicleComponentFilter(Builder $query): Builder
+    {
+        return $query->where(function (Builder $query) {
+            $query->whereRaw('LOWER(te.nombre) like ?', ['%sensor%'])
+                ->orWhereRaw('LOWER(te.nombre) like ?', ['%accesorio%'])
+                ->orWhereIn(
+                    DB::raw("LOWER(TRIM(COALESCE(a.usaRedMovil, '')))"),
+                    ['n', 'no', '0']
+                );
+        });
+    }
+
     private function formatComponent(object $component): object
     {
-        $category = mb_strtolower(trim((string) ($component->categoria ?? '')), 'UTF-8');
-        $component->categoria = str_contains($category, 'sensor') ? 'Sensor' : 'Accesorio';
+        $category = trim((string) ($component->categoria ?? ''));
+        $normalizedCategory = mb_strtolower($category, 'UTF-8');
+        $component->categoria = str_contains($normalizedCategory, 'sensor')
+            ? 'Sensor'
+            : (str_contains($normalizedCategory, 'accesorio') ? 'Accesorio' : $category);
 
         if (property_exists($component, 'usaRedMovil')) {
             $network = mb_strtolower(trim((string) ($component->usaRedMovil ?? '')), 'UTF-8');

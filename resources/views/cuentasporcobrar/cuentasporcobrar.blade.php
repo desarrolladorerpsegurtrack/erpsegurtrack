@@ -3701,6 +3701,13 @@
                 loadCxcResults(`${url.pathname}?${params.toString()}`, tab, options);
             }
 
+            function clearCxcAddress(tab) {
+                const url = new URL(window.location.href);
+                url.search = '';
+                url.searchParams.set('tab', tab);
+                window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+            }
+
             function submitQuoteFilters(options = {}) {
                 ['quote_q', 'quote_group', 'quote_currency', 'quote_month', 'quote_year', 'quote_document', 'quote_expiration_date'].forEach((name) => cxcQuery.delete(name));
                 const filters = [
@@ -3816,15 +3823,24 @@
                         field.dataset.disabledBeforePaymentView = field.disabled ? '1' : '0';
                     }
                     field.dataset.disabledForPaymentView = '1';
-                    const canEdit = isEditing && ['payment-description', 'payment-comprobante', 'payment-remove-comprobante'].includes(field.id);
+                    const canEdit = isEditing && [
+                        'payment-description',
+                        'payment-reference',
+                        'payment-comprobante',
+                        'payment-remove-comprobante'
+                    ].includes(field.id);
                     field.disabled = !canEdit;
 
-                    if (field.id === 'payment-date' || field.id === 'payment-period-end') {
+                    if (
+                        field.id === 'payment-date'
+                        || field.id === 'payment-period-end'
+                        || field.id === 'payment-reference'
+                    ) {
                         if (field.dataset.readonlyForPaymentView !== '1') {
                             field.dataset.readonlyBeforePaymentView = field.readOnly ? '1' : '0';
                         }
                         field.dataset.readonlyForPaymentView = '1';
-                        field.readOnly = true;
+                        field.readOnly = field.id !== 'payment-reference' || !isEditing;
                     }
                     if (field.id === 'payment-comprobante') {
                         if (field.dataset.requiredForPaymentView !== '1') {
@@ -4113,7 +4129,8 @@
                     const grossAmount = Number(servicePaymentModal?.dataset.grossAmount || 0);
                     const cashDue = Number(servicePaymentModal?.dataset.expectedCashDue || getPaymentBaseAmount());
                     const deduction = Number(servicePaymentModal?.dataset.deductionAmount || 0);
-                    const baseGross = grossAmount > 0 ? grossAmount : cashDue;
+                    const amountAfterCredits = Number(servicePaymentModal?.dataset.amountAfterCredits || grossAmount || cashDue);
+                    const baseGross = amountAfterCredits > 0 ? amountAfterCredits : cashDue;
                     const isOtherCurrency = document.querySelector('#service-payment-modal input[name="payment_currency_mode"][value="other"]')?.checked;
                     if (isOtherCurrency) {
                         const exchangeRate = Number(paymentExchangeRateInput?.value || 0);
@@ -4639,7 +4656,11 @@
                     const isPartial = event.target.value === 'parcial' && event.target.checked;
                     partialPaymentField?.classList.toggle('hidden', !isPartial);
                     if (paymentAmount) paymentAmount.required = isPartial;
-                    const gross = Number(servicePaymentModal?.dataset.grossAmount || 0);
+                    const gross = Number(
+                        servicePaymentModal?.dataset.amountAfterCredits
+                        || servicePaymentModal?.dataset.grossAmount
+                        || 0
+                    );
                     const net = Number(servicePaymentModal?.dataset.expectedCashDue || getPaymentBaseAmount());
                     const deduction = Number(servicePaymentModal?.dataset.deductionAmount || 0);
                     const baseGross = gross > 0 ? gross : net;
@@ -4705,9 +4726,10 @@
                 const grossAmount = Number(servicePaymentModal?.dataset.grossAmount || 0);
                 const cashDue = Number(servicePaymentModal?.dataset.expectedCashDue || getPaymentBaseAmount());
                 const deduction = Number(servicePaymentModal?.dataset.deductionAmount || 0);
-                const baseGross = grossAmount > 0 ? grossAmount : cashDue;
-                const hasWithholding = grossAmount > 0 && Math.abs(grossAmount - cashDue) > 0.01;
-                const fullThreshold = hasWithholding ? grossAmount : cashDue;
+                const amountAfterCredits = Number(servicePaymentModal?.dataset.amountAfterCredits || grossAmount || cashDue);
+                const baseGross = amountAfterCredits > 0 ? amountAfterCredits : cashDue;
+                const hasWithholding = deduction > 0;
+                const fullThreshold = hasWithholding ? amountAfterCredits : cashDue;
                 const isPartial = paid + 0.01 < fullThreshold;
 
                 const totalRadio = document.querySelector('#service-payment-modal input[name="modo_pago"][value="total"]');
@@ -5183,6 +5205,12 @@
                             }
                             await loadPaymentDetails(servicePaymentModal.dataset.paymentCxcId);
                             setPaymentViewMode(true, false);
+                            const params = new URLSearchParams(cxcQuery);
+                            params.set('tab', 'servicios');
+                            await loadCxcResults(
+                                `${window.location.pathname}?${params.toString()}`,
+                                'servicios'
+                            );
                         })
                         .catch((error) => showServiceMessage(error.message || 'No se pudieron actualizar los datos del pago.'))
                         .finally(() => {
@@ -5244,8 +5272,10 @@
                     const baseTotal = Number(
                         !usesOtherPaymentCurrency && paymentAmountWasEdited
                             ? getPaymentBaseAmount()
-                            : !usesOtherPaymentCurrency && servicePaymentModal?.dataset.expectedCashDue
-                                ? servicePaymentModal.dataset.expectedCashDue
+                            : !usesOtherPaymentCurrency && servicePaymentModal?.dataset.amountAfterCredits
+                                ? servicePaymentModal.dataset.amountAfterCredits
+                                : !usesOtherPaymentCurrency && servicePaymentModal?.dataset.expectedCashDue
+                                    ? servicePaymentModal.dataset.expectedCashDue
                                 : (paymentOriginal?.value || '').replace(/[^0-9.-]+/g, '') || 0
                     );
                     paymentAmount.value = Number.isFinite(baseTotal) ? baseTotal.toFixed(2) : (paymentAmount.value || '0.00');
@@ -5267,14 +5297,15 @@
                     showServiceMessage('Se requiere un tipo de cambio activo de hoy para validar el umbral de detracción. Actualízalo e intenta nuevamente.');
                     return;
                 }
+                const selectedNotesAmount = selectedCreditNotesAmount('payment');
+                const deductionBase = Math.max(gross - Math.min(gross, selectedNotesAmount), 0);
                 const serviceDeduction = currentServiceDeductionAmount(
-                    gross,
+                    deductionBase,
                     currentVencidosState.esRetencion
                 );
                 if (!usesOtherPaymentCurrency && serviceDeduction > 0 && !paymentDecision?.value) {
                     const paymentTotal = Number(paymentAmount?.value || 0);
                     const isTotal = document.querySelector('#service-payment-modal input[name="modo_pago"][value="total"]')?.checked;
-                    const selectedNotesAmount = selectedCreditNotesAmount('payment');
                     const bankCreditAmount = selectedBankCreditAmount('payment', currentVencidosState.saldoFavorDisponible);
                     const creditApplied = Math.min(
                         Math.max(0, gross - serviceDeduction),
@@ -5987,6 +6018,7 @@
                     if (prefix === 'gestion') {
                         updateGestionCreditNoteApplication();
                     } else {
+                        if (prefix === 'factura') facturaAmountWasEdited = false;
                         applyDeductionLogic();
                     }
                 } catch (error) {
@@ -6244,6 +6276,12 @@
                 if (!selectedInput) return;
                 const selectedRadio = document.querySelector('input[name="credit-note-selector-choice"]:checked');
                 const selectedId = selectedRadio?.value || '';
+                const enteredFullAmount = prefix === 'factura'
+                    && facturaAmountWasEdited
+                    && Math.abs(
+                        Number(facturaAmountDisplay?.value || 0)
+                        - Number(facturaModal?.dataset.amountAfterCredits || facturaModal?.dataset.grossAmount || 0)
+                    ) < 0.01;
                 selectedInput.value = selectedId;
                 selectedInput.disabled = !selectedId;
                 currentVencidosState.notaCreditoSeleccionadaId = selectedId;
@@ -6260,7 +6298,16 @@
                 if (prefix === 'gestion') {
                     updateGestionCreditNoteApplication();
                 } else {
+                    if (prefix === 'factura') facturaAmountWasEdited = false;
                     applyDeductionLogic();
+                    if (prefix === 'factura' && selectedId && enteredFullAmount) {
+                        const amountAfterCredits = Number(facturaModal?.dataset.amountAfterCredits || 0);
+                        if (facturaAmountDisplay && amountAfterCredits > 0) {
+                            facturaAmountWasEdited = true;
+                            facturaAmountDisplay.value = amountAfterCredits.toFixed(2);
+                            syncFacturaAdvanceAmount();
+                        }
+                    }
                 }
             }
 
@@ -6381,6 +6428,9 @@
                 }
 
                 const parts = [`Total: ${formatMoney(grossTotal, symbol)}`];
+                if (noteCreditApplied > 0) {
+                    parts.push(`Nuevo total: ${formatMoney(Math.max(0, grossTotal - noteCreditApplied), symbol)}`);
+                }
                 if (deductionAmount > 0) {
                     const deductionName = isRetencion ? 'Retención (3%)' : 'Detracción (12%)';
                     parts.push(`${deductionName}: ${formatMoney(deductionAmount, symbol)}`);
@@ -6468,13 +6518,17 @@
                     + monthlyServiceAmount * Math.max(0, advancePeriods - 1);
                 const grossTotal = selectedAmount + invoiceAdvanceTotal;
                 const isRetencion = !!currentVencidosState.esRetencion;
+                const prefix = currentVencidosState.targetModal === 'pay' ? 'payment' : 'factura';
+                const selectedNotesAmount = selectedCreditNotesAmount(prefix);
+                const noteCreditForDeduction = Math.min(grossTotal, selectedNotesAmount);
+                const deductionBase = Math.max(grossTotal - noteCreditForDeduction, 0);
                 const isOtherCurrency = isFacturaTarget
                     ? document.querySelector('input[name="factura_payment_currency_mode"]:checked')?.value === 'other'
                     : document.querySelector('input[name="payment_currency_mode"]:checked')?.value === 'other';
                 const isUsdService = isDollarServiceDetraction();
-                const eligibleUsdDetraction = usdServiceDetractionEligible(grossTotal, isRetencion);
+                const eligibleUsdDetraction = usdServiceDetractionEligible(deductionBase, isRetencion);
                 const deductionAmount = isOtherCurrency ? 0 : calculateDeduction(
-                    grossTotal,
+                    deductionBase,
                     isRetencion,
                     false,
                     eligibleUsdDetraction,
@@ -6483,19 +6537,10 @@
                 );
                 const afterDeduction = isOtherCurrency
                     ? grossTotal
-                    : calculateNetPayable(
-                        grossTotal,
-                        isRetencion,
-                        false,
-                        eligibleUsdDetraction,
-                        eligibleUsdDetraction,
-                        !isUsdService
-                    );
+                    : Math.max(grossTotal - deductionAmount, 0);
                 const symbol = currentVencidosState.currencySymbol || 'S/';
                 const useCreditCheckbox = document.getElementById(currentVencidosState.targetModal === 'pay' ? 'payment-use-credit' : 'factura-use-credit');
-                const prefix = currentVencidosState.targetModal === 'pay' ? 'payment' : 'factura';
                 const bankCreditSelected = !!useCreditCheckbox?.checked;
-                const selectedNotesAmount = selectedCreditNotesAmount(prefix);
                 const availableBankCredit = bankCreditSelected
                     ? selectedBankCreditAmount(prefix, currentVencidosState.saldoFavorDisponible)
                     : 0;
@@ -6503,6 +6548,7 @@
                 const noteCreditApplied = Math.min(creditApplied, selectedNotesAmount);
                 const bankCreditApplied = Math.max(0, creditApplied - noteCreditApplied);
                 const cashDue = Math.max(afterDeduction - creditApplied, 0);
+                const amountAfterCredits = Math.max(grossTotal - creditApplied, 0);
 
                 if (currentVencidosState.targetModal === 'pay') {
                     renderPreviousDebtSummary(
@@ -6514,6 +6560,7 @@
                     );
                     if (servicePaymentModal) {
                         servicePaymentModal.dataset.grossAmount = String(grossTotal);
+                        servicePaymentModal.dataset.amountAfterCredits = String(amountAfterCredits);
                         servicePaymentModal.dataset.deductionAmount = String(deductionAmount);
                     }
                     renderDeductionSummary('payment-amount-summary', grossTotal, deductionAmount, noteCreditApplied, bankCreditApplied, isRetencion, symbol);
@@ -6528,7 +6575,7 @@
                     const shouldRefreshAmount = totalRadio?.checked || !paymentAmount?.value || Math.abs(enteredAmount - expectedBefore) < 0.01;
                     const manualAmount = paymentAmountWasEdited ? Number(paymentOriginal?.value || 0) : null;
                     const hasWithholding = deductionAmount > 0;
-                    const fullPaymentThreshold = hasWithholding ? grossTotal : cashDue;
+                    const fullPaymentThreshold = hasWithholding ? amountAfterCredits : cashDue;
                     const isManualPartial = advancePeriods <= 1 && (
                         manualAmount !== null
                             ? manualAmount + 0.01 < fullPaymentThreshold
@@ -6567,9 +6614,10 @@
                     if (servicePaymentModal) {
                         servicePaymentModal.dataset.expectedCashDue = String(cashDue);
                         servicePaymentModal.dataset.grossAmount = String(grossTotal);
+                        servicePaymentModal.dataset.amountAfterCredits = String(amountAfterCredits);
                         servicePaymentModal.dataset.deductionAmount = String(deductionAmount);
                     }
-                    const paymentGross = grossTotal > 0 ? grossTotal : cashDue;
+                    const paymentGross = amountAfterCredits > 0 ? amountAfterCredits : cashDue;
                     const paymentPaidVal = totalRadio?.checked ? paymentGross : (Number(paymentAmount?.value) || 0);
                     updateBalanceAndCreditDisplay(paymentGross, paymentPaidVal, 'payment-balance', 'payment-credit-summary', symbol, cashDue, deductionAmount);
                     if (document.querySelector('input[name="payment_currency_mode"]:checked')?.value === 'other') {
@@ -6607,12 +6655,13 @@
                         ? Number(facturaAmountDisplay?.value || 0)
                         : null;
                     const hasWithholding = deductionAmount > 0;
-                    const fullPaymentThreshold = hasWithholding ? grossTotal : cashDue;
+                    const grossDue = Math.max(grossTotal - creditApplied, 0);
+                    const fullPaymentThreshold = grossDue;
                     const visibleDue = advancePeriods > 1 || manualAmount === null ? cashDue : manualAmount;
                     const isPartialPayment = hasCreditInstallmentPlan || (advancePeriods <= 1 && (
                         manualAmount !== null
                             ? manualAmount + 0.01 < fullPaymentThreshold
-                            : (hasWithholding ? cashDue + 0.01 < fullPaymentThreshold : false)
+                            : (hasWithholding && cashDue + 0.01 < fullPaymentThreshold)
                     ));
                     if (totalRadio) totalRadio.checked = !isPartialPayment;
                     if (partialRadio) partialRadio.checked = isPartialPayment;
@@ -6635,6 +6684,7 @@
                     if (facturaModal) {
                         facturaModal.dataset.expectedCashDue = String(cashDue);
                         facturaModal.dataset.grossAmount = String(grossTotal);
+                        facturaModal.dataset.amountAfterCredits = String(grossDue);
                         facturaModal.dataset.deductionAmount = String(deductionAmount);
                     }
                     const facturaAdvanceSummary = document.getElementById('factura-advance-summary');
@@ -6644,7 +6694,7 @@
                             : '';
                         facturaAdvanceSummary.classList.toggle('hidden', advancePeriods <= 1);
                     }
-                    const facturaGross = grossTotal > 0 ? grossTotal : cashDue;
+                    const facturaGross = grossDue > 0 ? grossDue : cashDue;
                     const facturaPaidVal = hasCreditInstallmentPlan
                         ? firstCreditInstallment
                         : advancePeriods > 0
@@ -6724,7 +6774,7 @@
                     if (partialRadio) partialRadio.checked = false;
                     partialField?.classList.add('hidden');
                 } else {
-                    const grossAmount = Number(facturaModal?.dataset.grossAmount || 0);
+                    const grossAmount = Number(facturaModal?.dataset.amountAfterCredits || facturaModal?.dataset.grossAmount || 0);
                     const cashDue = Number(facturaModal?.dataset.expectedCashDue || 0);
                     const hasWithholding = grossAmount > 0 && Math.abs(grossAmount - cashDue) > 0.01;
                     const amountToPayInFull = hasWithholding ? grossAmount : (cashDue || grossAmount);
@@ -6857,7 +6907,11 @@
                     return;
                 }
 
-                const grossAmount = Number(servicePaymentModal?.dataset.grossAmount || 0);
+                const grossAmount = Number(
+                    servicePaymentModal?.dataset.amountAfterCredits
+                    || servicePaymentModal?.dataset.grossAmount
+                    || 0
+                );
                 const cashDue = Number(servicePaymentModal?.dataset.expectedCashDue || currentVencidosState.baseAmount || 0);
                 const hasWithholding = grossAmount > 0 && Math.abs(grossAmount - cashDue) > 0.01;
                 const fullThreshold = hasWithholding ? grossAmount : cashDue;
@@ -7607,7 +7661,8 @@
                         } else if (this.value === 'parcial') {
                             partialAmount.value = cashDue > 0 ? cashDue.toFixed(2) : '';
                         } else if (this.value === 'total') {
-                            partialAmount.value = grossAmount > 0 ? grossAmount.toFixed(2) : (cashDue > 0 ? cashDue.toFixed(2) : '');
+                            const amountAfterCredits = Number(facturaModal?.dataset.amountAfterCredits || grossAmount);
+                            partialAmount.value = amountAfterCredits > 0 ? amountAfterCredits.toFixed(2) : (cashDue > 0 ? cashDue.toFixed(2) : '');
                         }
                     }
                     if (this.checked) {
@@ -7969,9 +8024,11 @@
                             return;
                         }
 
+                        const selectedNotesAmount = selectedCreditNotesAmount('factura');
+                        const deductionBase = Math.max(invoiceAmount - selectedNotesAmount, 0);
                         const invoiceDeduction = usesOtherPaymentCurrency
                             ? 0
-                            : currentServiceDeductionAmount(invoiceAmount, currentVencidosState.esRetencion);
+                            : currentServiceDeductionAmount(deductionBase, currentVencidosState.esRetencion);
                         if (invoiceDeduction > 0 && !facturaDecision?.value) {
                             event.preventDefault();
                             const totalMode = document.querySelector('input[name="factura_modo_pago"][value="total"]')?.checked;
@@ -7981,7 +8038,6 @@
                                 && facturaModal.dataset.payableAmount !== '';
                             const configuredAmount = Number(facturaModal?.dataset.payableAmount || 0);
                             const cashEntered = totalMode && hasConfiguredAmount ? configuredAmount : partialAmount;
-                            const selectedNotesAmount = selectedCreditNotesAmount('factura');
                             const bankCreditAmount = selectedBankCreditAmount('factura', currentVencidosState.saldoFavorDisponible);
                             const netBeforeCredits = Math.max(invoiceAmount - invoiceDeduction, 0);
                             const creditApplied = Math.min(
@@ -9613,6 +9669,7 @@
                 if (yearInput) yearInput.value = currentYear;
                 if (statusInput) statusInput.value = '';
                 submitServiceFilters();
+                clearCxcAddress('servicios');
             });
 
             document.getElementById('service-filter-form')?.addEventListener('keydown', function (event) {
@@ -9675,6 +9732,7 @@
                     if (document.getElementById('quote-filter-date')) document.getElementById('quote-filter-date').value = '';
                     applyCotizacionFilters();
                     submitQuoteFilters({ updateQuoteStats: true });
+                    clearCxcAddress('cotizaciones');
                 });
             }
 
@@ -9806,6 +9864,14 @@
                         receiptPaymentComment.value = '';
                     }
                 }
+                if (receiptInvoiceNumber) {
+                    receiptInvoiceNumber.readOnly = !isEditing;
+                    receiptInvoiceNumber.classList.toggle('bg-slate-50', !isEditing);
+                    receiptInvoiceNumber.classList.toggle('bg-white', isEditing);
+                    if (isEditing && receiptInvoiceNumber.value === '—') {
+                        receiptInvoiceNumber.value = '';
+                    }
+                }
                 quotationReceiptEditFields?.classList.toggle('hidden', !isEditing);
                 quotationReceiptEditButton?.classList.toggle('hidden', isEditing);
                 quotationReceiptCancelButton?.classList.toggle('hidden', !isEditing);
@@ -9820,6 +9886,9 @@
             quotationReceiptCancelButton?.addEventListener('click', () => {
                 if (receiptPaymentComment) {
                     receiptPaymentComment.value = quotationReceiptsModal?.dataset.paymentComment || '—';
+                }
+                if (receiptInvoiceNumber) {
+                    receiptInvoiceNumber.value = quotationReceiptsModal?.dataset.invoiceNumber || '—';
                 }
                 if (quotationReceiptProofInput) quotationReceiptProofInput.value = '';
                 if (quotationReceiptProofName) quotationReceiptProofName.textContent = '';
@@ -9896,6 +9965,7 @@
 
                 const formData = new FormData();
                 formData.append('descripcion', receiptPaymentComment?.value || '');
+                formData.append('docReferencia', receiptInvoiceNumber?.value || '');
                 formData.append('eliminar_comprobante', '0');
                 if (quotationReceiptProofInput?.files?.[0]) {
                     formData.append('comprobante', quotationReceiptProofInput.files[0]);
@@ -9929,20 +9999,30 @@
                     }
                     const details = detailsResult.data;
                     const updatedComment = details.detalle_descripcion || '';
+                    const updatedInvoiceNumber = details.docReferencia || '';
                     quotationReceiptsModal.dataset.paymentComment = updatedComment;
+                    quotationReceiptsModal.dataset.invoiceNumber = updatedInvoiceNumber;
                     if (receiptPaymentComment) receiptPaymentComment.value = updatedComment || '—';
+                    if (receiptInvoiceNumber) receiptInvoiceNumber.value = updatedInvoiceNumber || '—';
                     if (paymentReceiptLink) paymentReceiptLink.dataset.receiptUrl = details.comprobante_url || '';
                     if (paymentReceiptMissing) paymentReceiptMissing.classList.add('hidden');
                     const quoteReceiptButton = Array.from(document.querySelectorAll('[data-open-quotation-receipts]'))
                         .find((button) => button.dataset.cxcId === cxcId);
                     if (quoteReceiptButton) {
                         quoteReceiptButton.dataset.paymentComment = updatedComment;
+                        quoteReceiptButton.dataset.invoiceNumber = updatedInvoiceNumber;
                         quoteReceiptButton.dataset.paymentReceiptUrl = details.comprobante_url || '';
                     }
                     if (quotationReceiptProofInput) quotationReceiptProofInput.value = '';
                     if (quotationReceiptProofName) quotationReceiptProofName.textContent = '';
                     quotationReceiptProofClear?.classList.add('hidden');
                     setQuotationReceiptEditMode(false);
+                    const params = new URLSearchParams(cxcQuery);
+                    params.set('tab', 'cotizaciones');
+                    await loadCxcResults(
+                        `${window.location.pathname}?${params.toString()}`,
+                        'cotizaciones'
+                    );
                 } catch (error) {
                     if (quotationReceiptCommentError) {
                         quotationReceiptCommentError.textContent = error.message || 'No se pudieron actualizar los datos del recibo.';
@@ -10056,6 +10136,7 @@
                     }
                     quotationReceiptsModal.dataset.cxcId = receiptsButton.dataset.cxcId || '';
                     quotationReceiptsModal.dataset.paymentComment = receiptsButton.dataset.paymentComment || '';
+                    quotationReceiptsModal.dataset.invoiceNumber = receiptsButton.dataset.invoiceNumber || '';
                     setQuotationReceiptEditMode(false);
                     if (quotationReceiptProofInput) quotationReceiptProofInput.value = '';
                     if (quotationReceiptProofName) quotationReceiptProofName.textContent = '';
@@ -10990,13 +11071,35 @@
                     : '';
             };
 
-            gestionSolesToggle?.addEventListener('click', function () {
+            gestionSolesToggle?.addEventListener('click', async function () {
                 const isExpanded = gestionSolesToggle.getAttribute('aria-expanded') === 'true';
                 gestionSolesToggle.setAttribute('aria-expanded', String(!isExpanded));
                 gestionSolesPanel?.classList.toggle('hidden', isExpanded);
                 if (!isExpanded) {
                     updateGestionSolesAmount();
                     gestionSolesExchangeRate?.focus();
+                    if (!gestionSolesExchangeRate || gestionSolesExchangeRate.value.trim() !== '') return;
+
+                    try {
+                        const rate = await loadActiveTipoCambio();
+                        if (gestionSolesPanel?.classList.contains('hidden')
+                            || gestionSolesExchangeRate.value.trim() !== '') {
+                            return;
+                        }
+                        if (rate === null) {
+                            showCxcNotice('error', 'No hay un tipo de cambio activo para hoy. Puedes ingresarlo manualmente.');
+                            return;
+                        }
+
+                        gestionSolesExchangeRate.value = String(rate);
+                        updateGestionSolesAmount();
+                    } catch (error) {
+                        console.error('No se pudo cargar el tipo de cambio activo para la retención:', error);
+                        if (!gestionSolesPanel?.classList.contains('hidden')
+                            && gestionSolesExchangeRate.value.trim() === '') {
+                            showCxcNotice('error', 'No se pudo cargar el tipo de cambio activo. Puedes ingresarlo manualmente.');
+                        }
+                    }
                 }
             });
             gestionSolesExchangeRate?.addEventListener('input', updateGestionSolesAmount);

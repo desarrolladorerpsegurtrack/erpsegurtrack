@@ -174,6 +174,24 @@ class ErpPermissionRouteResolutionTest extends TestCase
             ['modulo' => 'tipo_cambio', 'accion' => 'crear'],
             ['modulo' => 'tipo_cambio', 'accion' => 'editar'],
         ], $selected);
+    }
+
+    public function test_regresar_permission_is_only_available_for_tickets(): void
+    {
+        $matrix = \App\Support\RolePermissionMatrix::defaultMatrix();
+
+        $this->assertArrayHasKey('regresar', $matrix['tickets']);
+        $this->assertArrayNotHasKey('regresar', $matrix['roles']);
+        $this->assertSame('regresar', ErpPermission::normalizeAction('Regresar'));
+        $this->assertSame('regresar', ErpPermission::inferActionFromRouteName('modules.tickets.regress', 'POST'));
+
+        $selected = \App\Support\RolePermissionMatrix::extractSelectedPermissions([
+            'tickets' => ['regresar' => true],
+            'roles' => ['regresar' => true],
+        ]);
+        $this->assertSame([
+            ['modulo' => 'tickets', 'accion' => 'regresar'],
+        ], $selected);
 
         $stored = \App\Support\RolePermissionMatrix::matrixFromStoredPermissions([
             ['modulo' => 'inicio', 'accion' => 'ver'],

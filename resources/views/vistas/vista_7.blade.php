@@ -153,6 +153,7 @@
                                     @foreach($equipamiento as $item)
                                         @for($i = 0; $i < (int) $item->cantidad; $i++)
                                             @php
+                                                $unitKey = (string) $item->iddetalleCotizacion . ':' . $i;
                                                 $imeiRaw = trim((string) ($item->imeis_seleccionados[$i] ?? ''));
                                                 $placaRaw = trim((string) ($item->placas_seleccionadas[$i] ?? ''));
                                                 $numeroRaw = trim((string) ($item->numeros_seleccionados[$i] ?? ''));
@@ -207,6 +208,8 @@
                                                     ->unique()
                                                     ->values();
                                             @endphp
+                                            @continue(isset($activeEquipmentUnitKeys)
+                                                && !in_array($unitKey, $activeEquipmentUnitKeys, true))
                                             <tr class="border-t border-slate-300 bg-white">
                                                 <td class="px-2 py-2 text-slate-900">
                                                     <div class="font-semibold">{{ $item->producto }}</div>

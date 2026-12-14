@@ -5,6 +5,7 @@ import '../tailwise/js/vendors/calendar/plugins/interaction.js';
 import '../tailwise/js/vendors/calendar/plugins/day-grid.js';
 import '../tailwise/js/vendors/calendar/plugins/time-grid.js';
 import '../tailwise/js/vendors/calendar/plugins/list.js';
+import { copyTextToClipboard, formatWhatsAppMessage, normalizedComponentText } from './programaciones-copy.js';
 
 const calendarElement = document.querySelector('[data-programaciones-calendar]');
 
@@ -58,7 +59,7 @@ if (calendarElement) {
     };
     const eventModalCompany = requireModalElement('[data-event-detail-company]');
     const eventModalTicket = requireModalElement('[data-event-detail-ticket]');
-    const eventModalActions = requireModalElement('[data-event-detail-actions]');
+    const eventModalCopyButton = requireModalElement('[data-event-detail-copy]');
     const eventModalReprogramLink = requireModalElement('[data-event-detail-reprogram]');
     const eventModalComponents = requireModalElement('[data-event-detail-components]');
     const eventModalCloseButton = requireModalElement('.programaciones-event-modal__close');
@@ -80,6 +81,7 @@ if (calendarElement) {
         observation: requireModalElement('[data-event-detail-observation]'),
     };
     let eventModalTrigger = null;
+    let eventModalCopyContent = '';
 
     const asDate = (value) => value instanceof Date ? value : new Date(value);
     const formatDateAndTime = (value) => {
@@ -110,12 +112,7 @@ if (calendarElement) {
         element.textContent = value || fallback;
     };
 
-    const normalizedComponentText = (component) => `${component.type || ''} ${component.product || ''}`
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toLocaleLowerCase();
-
-    const appendComponentSection = (title, components) => {
+    const appendComponentSection = (title, components, { identifierPrefix = '', emphasizeIdentifier = false } = {}) => {
         if (!components.length) {
             return;
         }
@@ -132,7 +129,12 @@ if (calendarElement) {
             const product = document.createElement('span');
             const identifier = document.createElement('span');
             product.textContent = component.product || component.type || title;
-            identifier.textContent = component.identifier || '-';
+            identifier.textContent = component.identifier
+                ? `${identifierPrefix}${component.identifier}`
+                : '-';
+            if (emphasizeIdentifier) {
+                identifier.className = 'programaciones-event-modal__component-identifier--emphasis';
+            }
             row.append(product, identifier);
             section.append(row);
         });
@@ -142,10 +144,10 @@ if (calendarElement) {
 
     const openEventDetails = (event, trigger) => {
         const details = event.extendedProps || {};
+        eventModalCopyContent = formatWhatsAppMessage(details, event);
         setDetailText(eventModalCompany, details.company, 'Sin datos');
         eventModalTicket.textContent = `Gestión #${details.ticket || '-'}`;
         eventModalReprogramLink.hidden = !details.canReprogram;
-        eventModalActions.hidden = eventModalReprogramLink.hidden;
         if (details.canReprogram) {
             const reprogramUrl = new URL(config.operationsUrl, window.location.origin);
             reprogramUrl.searchParams.set('reprogram', String(details.operationId));
@@ -180,7 +182,11 @@ if (calendarElement) {
         }
 
         const components = Array.isArray(details.components) ? details.components : [];
-        appendComponentSection('Sensores', components.filter((component) => normalizedComponentText(component).includes('sensor')));
+        appendComponentSection(
+            'Sensores',
+            components.filter((component) => normalizedComponentText(component).includes('sensor')),
+            { identifierPrefix: 'IMEI: ', emphasizeIdentifier: true },
+        );
         appendComponentSection('Accesorios', components.filter((component) => normalizedComponentText(component).includes('accesor')));
 
         eventModalTrigger = trigger;
@@ -236,6 +242,22 @@ if (calendarElement) {
     };
 
     eventModalCloseButton.addEventListener('click', closeEventDetails);
+    eventModalCopyButton.addEventListener('click', async () => {
+        const copied = await copyTextToClipboard(
+            eventModalCopyContent,
+            'No se pudo copiar el detalle de la programación:',
+        );
+        if (!copied) {
+            return;
+        }
+
+        eventModalCopyButton.textContent = '¡Copiado!';
+        window.setTimeout(() => {
+            if (eventModalCopyButton.isConnected) {
+                eventModalCopyButton.textContent = 'Copiar';
+            }
+        }, 1800);
+    });
     document.querySelectorAll('[data-upcoming-event]').forEach((button) => {
         button.addEventListener('click', () => {
             const event = initialEvents.find((item) => String(item.id) === button.dataset.upcomingEvent);

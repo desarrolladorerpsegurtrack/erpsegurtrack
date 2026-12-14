@@ -41,6 +41,20 @@ class CotizacionAnulacionTest extends TestCase
             $table->text('temp_data')->nullable();
             $table->dateTime('fechaHoraCierre')->nullable();
         });
+        Schema::create('operacion', function (Blueprint $table): void {
+            $table->increments('idoperacion');
+            $table->unsignedInteger('ticket_idticket');
+            $table->string('estado');
+        });
+        Schema::create('detalleOperacion', function (Blueprint $table): void {
+            $table->increments('iddetalleOperacion');
+            $table->unsignedInteger('operacion_idoperacion');
+            $table->string('tecnico');
+        });
+        Schema::create('complementoOperacion', function (Blueprint $table): void {
+            $table->increments('idcomplementoOperacion');
+            $table->unsignedInteger('detalleOperacion_iddetalleOperacion');
+        });
         Schema::create('cuentasporcobrar', function (Blueprint $table): void {
             $table->increments('idcuentasPorCobrar');
             $table->string('cliente_idcliente');
@@ -80,6 +94,9 @@ class CotizacionAnulacionTest extends TestCase
 
     protected function tearDown(): void
     {
+        Schema::dropIfExists('complementoOperacion');
+        Schema::dropIfExists('detalleOperacion');
+        Schema::dropIfExists('operacion');
         Schema::dropIfExists('serviciocliente');
         Schema::dropIfExists('bancos');
         Schema::dropIfExists('detallecxc');
@@ -94,8 +111,8 @@ class CotizacionAnulacionTest extends TestCase
     public function test_anula_generado_y_aprobado_sin_pago_y_anula_gestion_del_grupo(): void
     {
         $operationId = DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'NP',
-            'detalle' => 'Nuevo Pedido',
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
         ]);
         DB::table('cotizacion')->insert([
             ['nroCotizacion' => 'C001', 'batch_id' => 'GRUPO-1', 'estado' => CotizacionService::STATE_GENERADO],
@@ -119,11 +136,68 @@ class CotizacionAnulacionTest extends TestCase
         $this->assertNotNull(DB::table('ticket')->value('fechaHoraCierre'));
     }
 
+    public function test_anular_gestion_elimina_asignaciones_de_tecnicos_solo_de_la_gestion_anulada(): void
+    {
+        $operationId = DB::table('tipooperacion')->insertGetId([
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
+        ]);
+        DB::table('cotizacion')->insert([
+            'nroCotizacion' => 'C001',
+            'batch_id' => 'GRUPO-1',
+            'estado' => CotizacionService::STATE_GENERADO,
+        ]);
+        $annulledTicketId = DB::table('ticket')->insertGetId([
+            'pedidoReferencia' => 'GRUPO-1',
+            'tipoOperacion_idtipoOperacion' => $operationId,
+            'estado' => 'Activo',
+        ]);
+        $activeTicketId = DB::table('ticket')->insertGetId([
+            'pedidoReferencia' => 'OTRO-GRUPO',
+            'tipoOperacion_idtipoOperacion' => $operationId,
+            'estado' => 'Activo',
+        ]);
+        $annulledOperationId = DB::table('operacion')->insertGetId([
+            'ticket_idticket' => $annulledTicketId,
+            'estado' => '1',
+        ]);
+        $activeOperationId = DB::table('operacion')->insertGetId([
+            'ticket_idticket' => $activeTicketId,
+            'estado' => '1',
+        ]);
+        $annulledDetailId = DB::table('detalleOperacion')->insertGetId([
+            'operacion_idoperacion' => $annulledOperationId,
+            'tecnico' => '12345678',
+        ]);
+        $activeDetailId = DB::table('detalleOperacion')->insertGetId([
+            'operacion_idoperacion' => $activeOperationId,
+            'tecnico' => '87654321',
+        ]);
+        DB::table('complementoOperacion')->insert([
+            'detalleOperacion_iddetalleOperacion' => $annulledDetailId,
+        ]);
+
+        $result = (new CotizacionService)->anularCotizaciones(['C001']);
+
+        $this->assertTrue($result['success']);
+        $this->assertFalse(DB::table('detalleOperacion')
+            ->where('iddetalleOperacion', $annulledDetailId)
+            ->exists());
+        $this->assertFalse(DB::table('complementoOperacion')
+            ->where('detalleOperacion_iddetalleOperacion', $annulledDetailId)
+            ->exists());
+        $this->assertTrue(DB::table('detalleOperacion')
+            ->where('iddetalleOperacion', $activeDetailId)
+            ->exists());
+        $this->assertSame('Anulado', DB::table('ticket')->where('idticket', $annulledTicketId)->value('estado'));
+        $this->assertSame('Activo', DB::table('ticket')->where('idticket', $activeTicketId)->value('estado'));
+    }
+
     public function test_no_anula_cotizacion_si_la_gestion_asociada_ya_esta_finalizada(): void
     {
         $operationId = DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'NP',
-            'detalle' => 'Nuevo Pedido',
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
         ]);
         DB::table('cotizacion')->insert([
             'nroCotizacion' => 'C010',
@@ -282,8 +356,8 @@ class CotizacionAnulacionTest extends TestCase
     public function test_anular_una_cotizacion_anula_la_gestion_de_todo_el_grupo(): void
     {
         $operationId = DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'NP',
-            'detalle' => 'Nuevo Pedido',
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
         ]);
         DB::table('cotizacion')->insert([
             ['nroCotizacion' => 'C001', 'batch_id' => 'GRUPO-1', 'estado' => CotizacionService::STATE_APROBADO_SP],

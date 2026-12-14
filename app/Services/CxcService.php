@@ -2686,14 +2686,16 @@ class CxcService
         bool $applyDeduction = true,
         bool $allowDeductionBelowThreshold = false,
         bool $preserveDeductionDecimals = false,
-        bool $useGrossThreshold = true
+        bool $useGrossThreshold = true,
+        float $deductionBaseReduction = 0
     ): array {
         $grossAmount = round(max(0, $grossAmount), 2);
+        $deductionBase = round(max(0, $grossAmount - max(0, $deductionBaseReduction)), 2);
         $deductionRate = $isRetention ? 0.03 : 0.12;
         $deductionPrecision = $preserveDeductionDecimals || ($allowDeductionBelowThreshold && $isRetention) ? 2 : 0;
-        $thresholdMet = $allowDeductionBelowThreshold || ($useGrossThreshold && $grossAmount >= 700);
+        $thresholdMet = $allowDeductionBelowThreshold || ($useGrossThreshold && $deductionBase >= 700);
         $deduction = $applyDeduction && $thresholdMet
-            ? round($grossAmount * $deductionRate, $deductionPrecision)
+            ? round($deductionBase * $deductionRate, $deductionPrecision)
             : 0.0;
         $afterDeduction = round($grossAmount - $deduction, 2);
         $creditApplied = $useCredit ? round(min($afterDeduction, max(0, $availableCredit)), 2) : 0.0;
@@ -3327,6 +3329,13 @@ class CxcService
                     throw new \RuntimeException('El pago pendiente debe registrarse en efectivo, sin saldo a favor ni notas de crédito.');
                 }
                 $gross = round($currentDebt + $advancePeriodAmount, 2);
+                $selectedCreditNotes = $this->lockAvailableCreditNotes(
+                    (array) ($pagoData['nota_credito_ids'] ?? []),
+                    $clientId,
+                    $currencyId
+                );
+                $selectedNoteCredit = round((float) collect($selectedCreditNotes)->sum('monto_disponible'), 2);
+                $deductionBaseGross = round(max(0, $gross - $selectedNoteCredit), 2);
                 $isRetention = $quotationOperation
                     && array_key_exists('is_retention_por_tipo_servicio', $pagoData)
                     ? filter_var($pagoData['is_retention_por_tipo_servicio'], FILTER_VALIDATE_BOOLEAN)
@@ -3342,7 +3351,7 @@ class CxcService
                     throw new \RuntimeException('No hay un tipo de cambio activo para hoy. Actualízalo antes de registrar el cobro en dólares.');
                 }
                 $usdServiceDetractionEligible = $usdTipoCambio !== null
-                    && round($gross * $usdTipoCambio, 2) >= 700;
+                    && round($deductionBaseGross * $usdTipoCambio, 2) >= 700;
                 $partialCompletionDeduction = 0.0;
                 if ($isPartialPaymentCompletion) {
                     $originalDebt = $partialPaymentOriginalGross > 0
@@ -3380,12 +3389,6 @@ class CxcService
                     }
                 }
                 $applyDeduction = filter_var($pagoData['aplicar_deduccion'] ?? true, FILTER_VALIDATE_BOOLEAN);
-                $selectedCreditNotes = $this->lockAvailableCreditNotes(
-                    (array) ($pagoData['nota_credito_ids'] ?? []),
-                    $clientId,
-                    $currencyId
-                );
-                $selectedNoteCredit = round((float) collect($selectedCreditNotes)->sum('monto_disponible'), 2);
                 $useCredit = filter_var($pagoData['usar_saldo_favor'] ?? false, FILTER_VALIDATE_BOOLEAN);
                 $availableBankCredit = 0.0;
                 if ($useCredit) {
@@ -3422,7 +3425,8 @@ class CxcService
                     $applyDeductionToPayment || $partialWithholdingPayment,
                     $quotationOperation || $usdServiceDetractionEligible,
                     $usdServiceDetractionEligible,
-                    !$isUsdServiceDetraction
+                    !$isUsdServiceDetraction,
+                    $selectedNoteCredit
                 );
                 if ($isPartialPaymentCompletion) {
                     $preview['deduction'] = $partialCompletionDeduction;
@@ -3567,7 +3571,8 @@ class CxcService
                             $applyDeductionToPayment,
                             $quotationOperation || $usdServiceDetractionEligible,
                             $usdServiceDetractionEligible,
-                            !$isUsdServiceDetraction
+                            !$isUsdServiceDetraction,
+                            $selectedNoteCredit
                         );
                     } else {
                         $expectedReceived = $withholdingDecision === 'full_pending'
@@ -3616,7 +3621,8 @@ class CxcService
                         $applyDeductionToPayment,
                         $quotationOperation || $usdServiceDetractionEligible,
                         $usdServiceDetractionEligible,
-                        !$isUsdServiceDetraction
+                        !$isUsdServiceDetraction,
+                        $selectedNoteCredit
                     );
                 }
                 if (
@@ -3919,12 +3925,28 @@ class CxcService
                         $paymentItems
                     );
                 }
-                foreach ($paymentItems as $paymentItem) {
-                    $results[] = $this->procesarPagoCancelacion(
+                $paymentItemsByMovement = $paymentItems;
+                usort($paymentItemsByMovement, static function (array $left, array $right): int {
+                    return (int) ((float) ($right['data']['monto_convertido'] ?? 0) > 0)
+                        <=> (int) ((float) ($left['data']['monto_convertido'] ?? 0) > 0);
+                });
+                $resultsByCxcId = [];
+                $sharedPaymentBankMovementId = null;
+                foreach ($paymentItemsByMovement as $paymentItem) {
+                    $itemData = $paymentItem['data'];
+                    if ($sharedPaymentBankMovementId !== null) {
+                        $itemData['group_payment_bank_movement_id'] = $sharedPaymentBankMovementId;
+                    }
+                    $itemResult = $this->procesarPagoCancelacion(
                         $paymentItem['id'],
-                        $paymentItem['data'],
+                        $itemData,
                         $storedPath
                     );
+                    $resultsByCxcId[$paymentItem['id']] = $itemResult;
+                    $sharedPaymentBankMovementId ??= $itemResult['paymentBankMovementId'] ?? null;
+                }
+                foreach ($paymentItems as $paymentItem) {
+                    $results[] = $resultsByCxcId[$paymentItem['id']];
                 }
 
                 $breakdown['retencion'] = $isRetention;
@@ -5397,6 +5419,9 @@ class CxcService
 
             if ($montoDeduccionPendiente > 0) {
                 $paymentBankMovementId ??= $creditBankId;
+                $paymentBankMovementId ??= isset($pagoData['group_payment_bank_movement_id'])
+                    ? (int) $pagoData['group_payment_bank_movement_id']
+                    : null;
                 if ($paymentBankMovementId === null) {
                     throw new \RuntimeException('No se encontró el movimiento bancario que respalda el pago con detracción/retención pendiente.');
                 }
@@ -5543,6 +5568,7 @@ class CxcService
                 'montoNotaCreditoAplicado' => $montoNotaCreditoAplicado,
                 'montoRecibido' => $montoRecibido,
                 'montoConvertido' => $montoConvertido,
+                'paymentBankMovementId' => $paymentBankMovementId,
                 'montoExcedente' => $montoExcedente,
                 'montoActual' => $deudaPendiente,
                 'estado' => $nuevoEstado,

@@ -3026,6 +3026,7 @@ class CuentasPorCobrarController extends Controller
     {
         $validated = $request->validate([
             'descripcion' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'docReferencia' => ['sometimes', 'nullable', 'string', 'max:50'],
             'comprobante' => ['sometimes', 'nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
             'eliminar_comprobante' => ['sometimes', 'boolean'],
         ]);
@@ -3064,7 +3065,7 @@ class CuentasPorCobrarController extends Controller
         $removeProof = $request->boolean('eliminar_comprobante');
 
         try {
-            DB::transaction(function () use ($request, $validated, $payment, $cxc, &$newPath, &$oldPath, $removeProof): void {
+            DB::transaction(function () use ($request, $validated, $payment, $cxc, $id, &$newPath, &$oldPath, $removeProof): void {
                 $bankQuery = DB::table('bancos')
                     ->where('idbancos', $payment->bancos_idbancos)
                     ->lockForUpdate();
@@ -3079,6 +3080,13 @@ class CuentasPorCobrarController extends Controller
                             ->where('iddetalleCXC', $payment->iddetalleCXC)
                             ->update(['descripcion' => mb_substr('Obs: ' . $description, 0, 80)]);
                     }
+                }
+                if (array_key_exists('docReferencia', $validated)) {
+                    DB::table('cuentasporcobrar')
+                        ->where('idcuentasPorCobrar', $id)
+                        ->update([
+                            'docReferencia' => trim((string) ($validated['docReferencia'] ?? '')) ?: null,
+                        ]);
                 }
 
                 $evidenceQuery = DB::table('evidenciapago')

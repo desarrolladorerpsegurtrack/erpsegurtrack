@@ -2566,6 +2566,7 @@
                                                         data-quick-export-pdf-url="{{ $field['quickContactExportPdfUrl'] ?? '' }}"
                                                         data-quick-export-xlsx-url="{{ $field['quickContactExportXlsxUrl'] ?? '' }}"
                                                         data-quick-contact-tipos='@json($field['quickContactTipos'] ?? [])'
+                                                        data-quick-contact-tipos-url="{{ $field['quickContactTiposUrl'] ?? '' }}"
                                                         data-quick-contact-payload-input="{{ $field['quickContactPayloadInput'] ?? 'contactos_payload' }}"
                                                         style="background-color: #dc2626 !important; color: #fff !important;" class="ml-2 px-2 py-1 rounded border border-red-600 text-xs hover:bg-red-700 transition flex items-center gap-1 focus:outline-none focus:ring-2 focus:ring-red-600 focus:ring-opacity-50 disabled:opacity-70 disabled:cursor-not-allowed"
                                                         {{ ($readOnly ?? false) ? 'disabled' : '' }}
@@ -3663,7 +3664,7 @@
                             $maxFechaAsignacionTimestamp = null;
                         @endphp
                         @if(isset($dispositivos) && count($dispositivos) > 0)
-                            <div class="mt-8 mb-6">
+                            <div class="mt-4 mb-6">
                                 <label class="block text-sm font-semibold text-slate-700 mb-2">Dispositivos cliente vinculados</label>
                                 <div class="overflow-hidden rounded-md border border-slate-200 bg-white shadow-sm">
                                     <div class="crud-readonly-table-scroll">
@@ -3700,7 +3701,7 @@
                                                                 {{ $dispositivo->iddispositivoCliente }}
                                                             </a>
                                                         </td>
-                                                        <td class="px-3 py-3">{{ $dispositivo->numeroTelefonico_numeroTelefonico ?? '-' }}</td>
+                                                        <td class="px-3 py-3">{{ $dispositivo->numeroTelefonico_numeroTelefonico ?: '-' }}</td>
                                                         <td class="px-3 py-3">{{ $dispositivo->marcaDispositivo ?? '-' }}</td>
                                                         <td class="px-3 py-3">{{ $dispositivo->modeloDispositivo ?? '-' }}</td>
                                                         <td class="px-3 py-3">{{ $dispositivo->fechaInstalacion ? \Carbon\Carbon::parse($dispositivo->fechaInstalacion)->format('d M. Y') : '-' }}</td>
@@ -5043,6 +5044,7 @@
                         } else {
                             renderTipoDropdown();
                             openTipoDropdown();
+                            refreshTipos();
                         }
                     });
                 }
@@ -5067,6 +5069,8 @@
                 let currentExportPdfUrl = '';
                 let currentExportXlsxUrl = '';
                 let currentTipos = [];
+                let currentTiposUrl = '';
+                let tiposRefreshRequest = null;
                 let listItems = [];
                 let selectedContactoId = null;
                 let editingContactoId = null;
@@ -5074,6 +5078,40 @@
                 const mainFormMode = (mainForm && mainForm.querySelector('input[name="_method"]')) ? 'edit' : 'create';
                 const exportPdfBtn = document.getElementById('quick-contacto-export-pdf');
                 const exportXlsxBtn = document.getElementById('quick-contacto-export-xlsx');
+
+                const refreshTipos = () => {
+                    if (!currentTiposUrl) {
+                        return Promise.resolve();
+                    }
+                    if (tiposRefreshRequest) {
+                        return tiposRefreshRequest;
+                    }
+
+                    tiposRefreshRequest = fetch(currentTiposUrl, {
+                        cache: 'no-store',
+                        headers: {
+                            Accept: 'application/json',
+                            'X-Requested-With': 'XMLHttpRequest',
+                        },
+                    }).then(response => {
+                        if (!response.ok) {
+                            throw new Error(`HTTP ${response.status}`);
+                        }
+                        return response.json();
+                    }).then(payload => {
+                        if (!payload.ok || !Array.isArray(payload.data)) {
+                            throw new Error('La respuesta de tipos de contacto no tiene el formato esperado.');
+                        }
+                        currentTipos = payload.data;
+                        renderTipos();
+                    }).catch(error => {
+                        console.error('No se pudieron actualizar los tipos de contacto.', error);
+                    }).finally(() => {
+                        tiposRefreshRequest = null;
+                    });
+
+                    return tiposRefreshRequest;
+                };
 
                 const closeModal = () => {
                     modal.classList.add('hidden');
@@ -5332,6 +5370,7 @@
                 };
 
                 const renderTipos = () => {
+                    const selectedValue = String(tipoSelect.value || '');
                     tipoSelect.innerHTML = '<option value="">Selecciona tipo</option>';
                     currentTipos.forEach((item) => {
                         const option = document.createElement('option');
@@ -5339,6 +5378,13 @@
                         option.textContent = String(item.label ?? '');
                         tipoSelect.appendChild(option);
                     });
+                    tipoSelect.value = selectedValue;
+                    const selectedTipo = currentTipos.find(item => String(item.id ?? '') === selectedValue);
+                    if (selectedTipo && tipoDisplay) {
+                        tipoDisplay.value = String(selectedTipo.label ?? '');
+                    } else if (!selectedValue && tipoDisplay) {
+                        tipoDisplay.value = '';
+                    }
 
                     if (tipoDropdownOpen) {
                         renderTipoDropdown();
@@ -5487,6 +5533,7 @@
                     currentDeleteUrlTemplate = button.getAttribute('data-quick-contact-delete-url-template');
                     currentExportPdfUrl = button.getAttribute('data-quick-export-pdf-url') || '';
                     currentExportXlsxUrl = button.getAttribute('data-quick-export-xlsx-url') || '';
+                    currentTiposUrl = button.getAttribute('data-quick-contact-tipos-url') || '';
                     currentPayloadInputName = button.getAttribute('data-quick-contact-payload-input') || 'contactos_payload';
 
                     try {
@@ -5500,6 +5547,7 @@
                     editingContactoId = null;
                     updateExportButtons();
                     renderTipos();
+                    refreshTipos();
                     tipoSelect.value = '';
                     clearCreateForm();
                     if (searchInput) {

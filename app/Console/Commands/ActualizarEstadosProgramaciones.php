@@ -16,8 +16,8 @@ class ActualizarEstadosProgramaciones extends Command
     {
         $updated = DB::table('detalleOperacion')
             ->where('estado', '0')
-            ->whereNotNull('fechaHoraInicio')
-            ->whereDate('fechaHoraInicio', '<=', Carbon::today()->toDateString())
+            ->whereNotNull('fechaHoraInicioProgramada')
+            ->whereDate('fechaHoraInicioProgramada', '<=', Carbon::today()->toDateString())
             ->update(['estado' => '1']);
 
         $this->info("Programaciones actualizadas a En proceso: {$updated}.");

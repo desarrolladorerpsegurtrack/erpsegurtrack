@@ -401,13 +401,7 @@ class BancosService
             return $result;
         })->values();
 
-        $allCxcClientIds = DB::table('cuentasporcobrar as c')
-            ->join('cliente as cli', 'cli.idcliente', '=', 'c.cliente_idcliente')
-            ->whereNotNull('c.cliente_idcliente')
-            ->distinct()
-            ->pluck('c.cliente_idcliente')
-            ->map(fn($id): string => (string) $id)
-            ->all();
+        $allCxcClientIds = $this->getFilteredEstadoCuentaCxcClientIds($request);
         $creditClientIds = $clients->pluck('ruc_cliente')
             ->merge($allCxcClientIds)
             ->filter()
@@ -574,27 +568,7 @@ class BancosService
         ]);
         $this->applyCurrencySymbolFilter($query, $currencyFilters['moneda'] ?? null);
 
-        $search = trim((string) $request->query('q', ''));
-        if ($search !== '') {
-            $term = '%' . $search . '%';
-            $query->where(function ($builder) use ($term): void {
-                $builder
-                    ->where('cli.idcliente', 'like', $term)
-                    ->orWhere('cli.razonSocial', 'like', $term)
-                    ->orWhere('cli.nombreComercial', 'like', $term);
-            });
-        }
-
-        $clientSearch = trim((string) $request->query('cliente', ''));
-        if ($clientSearch !== '') {
-            $term = '%' . $clientSearch . '%';
-            $query->where(function ($builder) use ($term): void {
-                $builder
-                    ->where('cli.idcliente', 'like', $term)
-                    ->orWhere('cli.razonSocial', 'like', $term)
-                    ->orWhere('cli.nombreComercial', 'like', $term);
-            });
-        }
+        $this->applyEstadoCuentaTextFilters($query, $request);
 
         $debtAmount = trim((string) $request->query('monto_deuda', ''));
         if ($filterAmount && $debtAmount !== '' && is_numeric($debtAmount) && (float) $debtAmount >= 0) {
@@ -605,6 +579,37 @@ class BancosService
         }
 
         return $query;
+    }
+
+    private function applyEstadoCuentaTextFilters($query, Request $request): void
+    {
+        foreach (['q', 'cliente'] as $parameter) {
+            $search = trim((string) $request->query($parameter, ''));
+            if ($search === '') {
+                continue;
+            }
+            $term = '%' . $search . '%';
+            $query->where(function ($builder) use ($term): void {
+                $builder
+                    ->where('cli.idcliente', 'like', $term)
+                    ->orWhere('cli.razonSocial', 'like', $term)
+                    ->orWhere('cli.nombreComercial', 'like', $term);
+            });
+        }
+    }
+
+    private function getFilteredEstadoCuentaCxcClientIds(Request $request): array
+    {
+        $query = DB::table('cuentasporcobrar as c')
+            ->join('cliente as cli', 'cli.idcliente', '=', 'c.cliente_idcliente')
+            ->whereNotNull('c.cliente_idcliente')
+            ->distinct();
+        $this->applyEstadoCuentaTextFilters($query, $request);
+
+        return $query
+            ->pluck('c.cliente_idcliente')
+            ->map(fn($id): string => (string) $id)
+            ->all();
     }
 
     public function getBankOptions(): Collection

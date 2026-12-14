@@ -30,9 +30,8 @@ class OperacionesController extends Controller
 
         $scheduleQuery = DB::table('detalleOperacion')
             ->select('operacion_idoperacion')
-            ->selectRaw('MIN(fechaHoraInicio) as detailFechaHoraInicio')
-            ->selectRaw('MAX(fechaHoraFin) as detailFechaHoraFin')
-            ->selectRaw("MAX(CASE WHEN fechaHoraInicio IS NOT NULL AND fechaHoraFin IS NOT NULL AND (estado IS NULL OR estado <> '2') THEN 1 ELSE 0 END) as hasReprogrammableDetails")
+            ->selectRaw('MIN(COALESCE(fechaHoraInicio, fechaHoraInicioProgramada)) as detailFechaHoraInicio')
+            ->selectRaw('MAX(COALESCE(fechaHoraFin, fechaHoraFinProgramada)) as detailFechaHoraFin')
             ->groupBy('operacion_idoperacion');
 
         $query = DB::table(self::TABLE)
@@ -46,9 +45,9 @@ class OperacionesController extends Controller
                 'ticket.pedidoReferencia as ticketPedidoReferencia',
                 'tipooperacion.detalle as operationType',
                 'operation_schedule.detailFechaHoraInicio',
-                'operation_schedule.detailFechaHoraFin',
-                'operation_schedule.hasReprogrammableDetails'
+                'operation_schedule.detailFechaHoraFin'
             );
+        $query->whereRaw("LOWER(TRIM(COALESCE(ticket.estado, ''))) <> ?", ['anulado']);
 
         $statusFilter = trim((string) $request->input('estado', ''));
         if (in_array($statusFilter, ['0', '1', '2'], true)) {
@@ -179,10 +178,9 @@ class OperacionesController extends Controller
                 $statusColors['text'],
                 e($row->estadoLabel)
             );
-            $row->selectionDisabled = $operationStatus !== '0';
+            $row->selectionDisabled = $operationStatus === '2';
             $operationId = (int) $row->idoperacion;
             $ticketId = (int) $row->ticket_idticket;
-            $hasReprogrammableDetails = (int) ($row->hasReprogrammableDetails ?? 0) === 1;
             $row->gestionLabel = sprintf(
                 '<button type="button" class="programaciones-operation-link" data-operation-view="%d" title="Ver proceso de la gestión #%d">#%d</button>',
                 $operationId,
@@ -194,12 +192,11 @@ class OperacionesController extends Controller
                 $operationId
             );
             $actionHtml = match ($operationStatus) {
-                '0', '' => $attendButton,
-                '1' => $hasReprogrammableDetails ? $attendButton : $row->gestionLabel,
-                default => sprintf(
+                '2' => sprintf(
                     '<button type="button" class="programaciones-operation-action" data-operation-view="%d">Ver</button>',
                     $operationId
                 ),
+                default => $attendButton,
             };
             $row->attendAction = sprintf(
                 '<span data-operation-actions="%d">%s</span>',

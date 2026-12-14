@@ -239,6 +239,33 @@ class EnsureErpActionMiddlewareTest extends TestCase
         });
     }
 
+    public function test_ticket_regression_requires_regresar_instead_of_crear_permission(): void
+    {
+        $response = $this->runMiddleware(
+            routeName: 'modules.tickets.regress',
+            method: 'POST',
+            authData: [
+                'roles' => ['operador'],
+                'modules' => ['tickets'],
+                'permissions' => ['tickets' => ['ver', 'regresar']],
+            ],
+        );
+
+        $this->assertSame(200, $response->getStatusCode());
+
+        $this->assertForbidden(function (): void {
+            $this->runMiddleware(
+                routeName: 'modules.tickets.regress',
+                method: 'POST',
+                authData: [
+                    'roles' => ['operador'],
+                    'modules' => ['tickets'],
+                    'permissions' => ['tickets' => ['ver', 'crear']],
+                ],
+            );
+        });
+    }
+
     public function test_service_deactivation_requires_dar_de_baja_permission(): void
     {
         $response = $this->runMiddleware(

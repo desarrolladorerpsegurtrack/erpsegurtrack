@@ -24,6 +24,7 @@
 @if($canAdvance ?? false)
     <button type="submit" formaction="{{ $advanceUrl }}"
         @if((int) ($vista->idvista ?? 0) !== 7 && !in_array($actionValue, ['partial_save', 'edit_save'], true)) data-row-completion-submit @endif
+        @if((int) ($vista->idvista ?? 0) === 6) data-vista6-status-submit data-default-label="{{ $actionLabel }}" @endif
         class="inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-semibold text-white shrink-0 transition duration-200 border shadow-sm inline-flex items-center justify-center py-2 px-3 rounded-md font-medium cursor-pointer focus:ring-4 focus:ring-primary focus:ring-opacity-20 focus-visible:outline-none dark:focus:ring-slate-700 dark:focus:ring-opacity-50 [&:hover:not(:disabled)]:bg-opacity-90 [&:hover:not(:disabled)]:border-opacity-90 [&:not(button)]:text-center disabled:opacity-70 disabled:cursor-not-allowed border-secondary text-slate-500 dark:border-darkmode-100/40 dark:text-slate-300 [&:hover:not(:disabled)]:bg-secondary/20 [&:hover:not(:disabled)]:dark:bg-darkmode-100/10 transition duration-200"
         style="background-color:#c71010;">
         {{ $actionLabel }}
@@ -45,8 +46,12 @@
                     if (rows.length === 0) return true;
 
                     rows.forEach((checkbox) => checkbox.setCustomValidity(''));
+                    const hasStatusChanges = Array.from(
+                        form.querySelectorAll('[data-assignment-status-select]')
+                    ).some((select) => select.value !== select.dataset.initialStatus);
                     if (rows.some((checkbox) => checkbox.checked)
-                        || form.dataset.allowEmptyRowSelection === 'true') return true;
+                        || form.dataset.allowEmptyRowSelection === 'true'
+                        || hasStatusChanges) return true;
 
                     rows[0].setCustomValidity('Selecciona al menos una fila antes de continuar.');
                     rows[0].reportValidity();
@@ -63,25 +68,65 @@
                     master.indeterminate = checkedCount > 0 && checkedCount < rows.length;
                 };
 
+                const syncAssignmentStatus = (select, updateCompletionSelection) => {
+                    const row = select.closest('tr');
+                    const checkbox = row && row.querySelector('input[data-row-completion-item]');
+                    const isFinalized = select.value === '2';
+                    if (checkbox) {
+                        checkbox.disabled = !isFinalized;
+                        if (updateCompletionSelection) {
+                            checkbox.checked = isFinalized;
+                        } else if (!isFinalized) {
+                            checkbox.checked = false;
+                        }
+                    }
+
+                    select.style.backgroundColor = isFinalized ? '#dcfce7' : '#fef3c7';
+                    select.style.color = isFinalized ? '#166534' : '#92400e';
+                    select.style.borderColor = isFinalized ? '#059669' : '#d97706';
+
+                    const form = select.form;
+                    if (form) {
+                        const statusSubmit = form.querySelector('[data-vista6-status-submit]');
+                        if (statusSubmit) {
+                            const hasStatusChanges = Array.from(
+                                form.querySelectorAll('[data-assignment-status-select]')
+                            ).some((statusSelect) => statusSelect.value !== statusSelect.dataset.initialStatus);
+                            statusSubmit.textContent = hasStatusChanges
+                                ? 'Confirmar'
+                                : (statusSubmit.dataset.defaultLabel || statusSubmit.textContent.trim());
+                        }
+                    }
+
+                    if (updateCompletionSelection && checkbox) {
+                        checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                };
+
                 document.addEventListener('change', (event) => {
-                    const checkbox = event.target;
-                    if (!(checkbox instanceof HTMLInputElement)) return;
+                    const target = event.target;
+                    if (target instanceof HTMLSelectElement
+                        && target.matches('select[data-assignment-status-select]')) {
+                        syncAssignmentStatus(target, true);
+                        return;
+                    }
+                    if (!(target instanceof HTMLInputElement)) return;
                     document.querySelectorAll('input[data-row-completion-item]')
                         .forEach((rowCheckbox) => rowCheckbox.setCustomValidity(''));
 
-                    if (checkbox.matches('input[data-row-completion-toggle]')) {
-                        const table = checkbox.closest('table');
+                    if (target.matches('input[data-row-completion-toggle]')) {
+                        const table = target.closest('table');
                         if (!table) return;
 
                         rowCheckboxes(table).forEach((rowCheckbox) => {
-                            rowCheckbox.checked = checkbox.checked;
+                            rowCheckbox.checked = target.checked;
                         });
                         syncMasterCheckbox(table);
                         return;
                     }
 
-                    if (checkbox.matches('input[data-row-completion-item]')) {
-                        const table = checkbox.closest('table');
+                    if (target.matches('input[data-row-completion-item]')) {
+                        const table = target.closest('table');
                         if (table) syncMasterCheckbox(table);
                     }
                 });
@@ -89,6 +134,10 @@
                 document.querySelectorAll('input[data-row-completion-toggle]').forEach((checkbox) => {
                     const table = checkbox.closest('table');
                     if (table) syncMasterCheckbox(table);
+                });
+
+                document.querySelectorAll('select[data-assignment-status-select]').forEach((select) => {
+                    syncAssignmentStatus(select, false);
                 });
 
                 document.addEventListener('click', (event) => {

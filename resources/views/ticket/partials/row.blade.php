@@ -2,11 +2,7 @@
     @foreach($columns as $columnIndex => $column)
         @php
             $operationCode = mb_strtoupper(trim((string) (data_get($row, 'tipo_operacion') ?? '')));
-            $operationCellStyles = match ($operationCode) {
-                'NP' => 'background-color: #ede9fe !important; color: #6d28d9;',
-                'CT' => 'background-color: #dbeafe !important; color: #1d4ed8;',
-                default => '',
-            };
+            $operationCellStyles = \App\Support\OperationTypeStyle::inlineStyles($operationCode);
         @endphp
         <td title="{{ data_get($row, $column['key']) ?? '-' }}" class="px-1 border-b dark:border-darkmode-300 border-dashed py-4 @if(in_array(($column['key'] ?? ''), ['estado', 'tipo_operacion'], true)) text-center align-middle @endif" style="max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; @if(($column['key'] ?? '') === 'etapa_pendiente') background-color: #fed7aa !important; @elseif(($column['key'] ?? '') === 'etapa_realizada') background-color: #bfdbfe !important; @elseif(($column['key'] ?? '') === 'tipo_operacion') {{ $operationCellStyles }} @endif">
             @switch($column['type'] ?? 'text')

@@ -37,6 +37,12 @@ class CotizacionGestionStatusLinkTest extends TestCase
             $table->string('nroCotizacion')->primary();
             $table->string('batch_id')->nullable();
             $table->string('cliente_idcliente');
+            $table->unsignedInteger('tipoOperacion_idtipoOperacion')->nullable();
+            $table->unsignedInteger('tipoDocumento_idtipoDocumento')->nullable();
+            $table->string('tipoDocumentoIDCliente')->nullable();
+            $table->string('direccion')->nullable();
+            $table->string('telefono')->nullable();
+            $table->string('correo')->nullable();
             $table->unsignedInteger('moneda_idmoneda');
             $table->unsignedInteger('vigenciaOferta_idvigenciaOferta');
             $table->unsignedInteger('formaPago_idformaPago');
@@ -45,8 +51,12 @@ class CotizacionGestionStatusLinkTest extends TestCase
             $table->decimal('descuento', 10, 2)->default(0);
             $table->decimal('igv', 10, 2)->default(0);
             $table->decimal('total', 10, 2)->default(0);
+            $table->string('comentario')->nullable();
             $table->dateTime('fechaHoraEmision')->nullable();
             $table->string('estado');
+        });
+        Schema::create('detallecotizacion', function (Blueprint $table): void {
+            $table->string('cotizacion_nroCotizacion');
         });
         Schema::create('cliente', function (Blueprint $table): void {
             $table->string('idcliente')->primary();
@@ -60,7 +70,7 @@ class CotizacionGestionStatusLinkTest extends TestCase
         Schema::create('vigenciaoferta', function (Blueprint $table): void {
             $table->increments('idvigenciaOferta');
             $table->string('detalle');
-            $table->unsignedInteger('dias')->default(0);
+            $table->unsignedInteger('dias')->default(30);
         });
         Schema::create('formapago', function (Blueprint $table): void {
             $table->increments('idformaPago');
@@ -71,6 +81,10 @@ class CotizacionGestionStatusLinkTest extends TestCase
             $table->string('dniPersonal')->primary();
             $table->string('nombre')->nullable();
             $table->string('apellido')->nullable();
+        });
+        Schema::create('usuario', function (Blueprint $table): void {
+            $table->string('usuario')->primary();
+            $table->string('personal_dniPersonal')->nullable();
         });
         Schema::create('cuentasporcobrar', function (Blueprint $table): void {
             $table->increments('idcuentasPorCobrar');
@@ -97,13 +111,24 @@ class CotizacionGestionStatusLinkTest extends TestCase
             $table->increments('idticket');
             $table->string('pedidoReferencia');
             $table->unsignedInteger('tipoOperacion_idtipoOperacion');
+            $table->string('usuarioEmisor')->nullable();
+            $table->string('usuarioReceptor')->nullable();
+            $table->dateTime('fechaHoraRegistro')->nullable();
+            $table->dateTime('fechaHoraCierre')->nullable();
+            $table->string('detalle')->nullable();
+            $table->string('ImagenEvidencia')->nullable();
+            $table->string('respuesta')->nullable();
             $table->string('estado');
         });
         Schema::create('historialflujo', function (Blueprint $table): void {
             $table->increments('idhistorialflujo');
             $table->unsignedInteger('ticket_idticket');
             $table->unsignedInteger('flujoregla_idflujoregla');
+            $table->unsignedInteger('vista_idvista')->nullable();
+            $table->string('usuario_usuario')->nullable();
+            $table->string('detalle')->nullable();
             $table->string('resultado');
+            $table->dateTime('fechaejecucion')->nullable();
         });
 
         DB::table('cliente')->insert([
@@ -120,8 +145,8 @@ class CotizacionGestionStatusLinkTest extends TestCase
             'detalle' => 'Contado',
         ]);
         $this->quotationOperationId = (int) DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'NP',
-            'detalle' => 'Nuevo Pedido',
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
         ]);
         $flowId = DB::table('flujo')->insertGetId([
             'tipoOperacion_idtipoOperacion' => $this->quotationOperationId,
@@ -155,8 +180,10 @@ class CotizacionGestionStatusLinkTest extends TestCase
             'ticket',
             'flujoregla',
             'flujo',
+            'detallecotizacion',
             'tipooperacion',
             'cuentasporcobrar',
+            'usuario',
             'personal',
             'formapago',
             'vigenciaoferta',
@@ -184,6 +211,96 @@ class CotizacionGestionStatusLinkTest extends TestCase
             $this->assertStringContainsString('href="'.$expectedUrl.'"', $row->estado_label);
             $this->assertStringContainsString('Aprobado(SP)', $row->estado_label);
         }
+    }
+
+    public function test_quote_payload_keeps_the_selected_operation_type(): void
+    {
+        $payload = app(CotizacionService::class)->preparePayload([
+            'tipoOperacion_idtipoOperacion' => $this->otherOperationId,
+        ]);
+
+        $this->assertSame((string) $this->otherOperationId, $payload['tipoOperacion_idtipoOperacion']);
+    }
+
+    public function test_new_quote_operation_selector_defaults_to_ni(): void
+    {
+        $service = app(CotizacionService::class);
+        $applyOptions = new \ReflectionMethod(CotizacionService::class, 'applyCreateFieldOptions');
+        $fields = $applyOptions->invoke(
+            $service,
+            $service->buildFields(),
+            Request::create('/', 'GET'),
+            false,
+            null,
+            collect(),
+            collect(),
+            collect(),
+            collect(),
+            collect(),
+            DB::table('tipooperacion')->get(),
+            (string) $this->quotationOperationId
+        );
+        $operationField = collect($fields)->firstWhere('name', 'tipoOperacion_idtipoOperacion');
+
+        $this->assertSame('select', $operationField['type']);
+        $this->assertSame((string) $this->quotationOperationId, (string) $operationField['value']);
+    }
+
+    public function test_quote_can_be_edited_to_a_different_operation_type(): void
+    {
+        config(['locks.enabled' => false]);
+        $this->createQuote('CT-012', 'IND-012', CotizacionService::STATE_GENERADO);
+        $request = Request::create('/modulos/ventas/cotizaciones/CT-012', 'PUT', [
+            'cliente_idcliente' => 'CLIENT-1',
+            'tipoOperacion_idtipoOperacion' => $this->otherOperationId,
+            'direccion' => 'Dirección de prueba',
+            'fechaHoraEmision' => now()->format('Y-m-d H:i:s'),
+            'vigenciaOferta_idvigenciaOferta' => 1,
+            'formaPago_idformaPago' => 1,
+            'moneda_idmoneda' => 1,
+            'descuento' => 0,
+            'subtotal' => 100,
+            'igv' => 18,
+            'total' => 118,
+        ]);
+        $session = app('session')->driver();
+        $session->start();
+        $session->flush();
+        $request->setLaravelSession($session);
+        app()->instance('request', $request);
+
+        app(CotizacionController::class)->update($request, 'CT-012');
+
+        $this->assertSame(
+            $this->otherOperationId,
+            DB::table('cotizacion')->where('nroCotizacion', 'CT-012')->value('tipoOperacion_idtipoOperacion')
+        );
+    }
+
+    public function test_approval_creates_management_with_the_quote_operation_type(): void
+    {
+        config(['locks.enabled' => false]);
+        $this->createQuote(
+            'CT-013',
+            'IND-013',
+            CotizacionService::STATE_GENERADO,
+            'CLIENT-1',
+            $this->otherOperationId
+        );
+
+        $session = app('session')->driver();
+        $session->start();
+        $session->flush();
+        $session->put('erp_auth.usuario', 'test-user');
+        $request = Request::create('/modulos/ventas/cotizaciones/CT-013/aprobar', 'POST', ['origen' => 'cxc']);
+        $request->setLaravelSession($session);
+        app()->instance('request', $request);
+
+        app(CotizacionController::class)->approve($request, 'CT-013');
+
+        $ticket = DB::table('ticket')->where('pedidoReferencia', 'IND-013')->first();
+        $this->assertNotNull($ticket);
+        $this->assertSame($this->otherOperationId, (int) $ticket->tipoOperacion_idtipoOperacion);
     }
 
     public function test_grouped_approved_quotes_link_when_management_uses_another_operation_type(): void
@@ -263,7 +380,6 @@ class CotizacionGestionStatusLinkTest extends TestCase
         config(['locks.enabled' => false]);
         Storage::fake('public');
         $this->createQuote('CT-009', 'IND-009', CotizacionService::STATE_GENERADO);
-        DB::table('tipooperacion')->delete();
 
         $session = app('session')->driver();
         $session->start();
@@ -284,12 +400,19 @@ class CotizacionGestionStatusLinkTest extends TestCase
         $this->assertSame(route('modules.ventas.cotizaciones.index'), $response->getTargetUrl());
     }
 
-    private function createQuote(string $quoteId, string $reference, string $state, string $clientId = 'CLIENT-1'): void
+    private function createQuote(
+        string $quoteId,
+        string $reference,
+        string $state,
+        string $clientId = 'CLIENT-1',
+        ?int $operationId = null
+    ): void
     {
         DB::table('cotizacion')->insert([
             'nroCotizacion' => $quoteId,
             'batch_id' => $reference,
             'cliente_idcliente' => $clientId,
+            'tipoOperacion_idtipoOperacion' => $operationId ?? $this->quotationOperationId,
             'moneda_idmoneda' => 1,
             'vigenciaOferta_idvigenciaOferta' => 1,
             'formaPago_idformaPago' => 1,

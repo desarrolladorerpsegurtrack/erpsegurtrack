@@ -210,7 +210,13 @@ class CotizacionGestionStatusLinkTest extends TestCase
         foreach ($rows as $row) {
             $this->assertStringContainsString('href="'.$expectedUrl.'"', $row->estado_label);
             $this->assertStringContainsString('Aprobado(SP)', $row->estado_label);
+            $this->assertSame(['CT-001', 'CT-002'], $row->annulQuoteNumbers);
+            $this->assertSame('GRP-307', $row->annulGroupLabel);
         }
+
+        $filteredRow = $this->indexRows($this->authorizedUser(), 'CT-001')->first();
+        $this->assertNotNull($filteredRow);
+        $this->assertSame(['CT-001', 'CT-002'], $filteredRow->annulQuoteNumbers);
     }
 
     public function test_quote_payload_keeps_the_selected_operation_type(): void

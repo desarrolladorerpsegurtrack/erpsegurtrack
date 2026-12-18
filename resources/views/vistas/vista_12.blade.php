@@ -44,11 +44,17 @@
                         <i data-lucide="calendar-check-2" class="h-4 w-4 text-slate-500" aria-hidden="true"></i>
                         Programación e instalación del lote
                     </h2>
-                    <p class="mb-4 text-sm text-slate-600">Marca como Finalizado cada sensor, accesorio, plan o servicio instalado. La instalación se vinculará al vehículo al confirmar esta vista.</p>
+                    <p class="mb-4 text-sm text-slate-600">Marca los vehículos instalados para finalizar sus servicios. Los no marcados quedarán pendientes para el siguiente lote.</p>
                     <div class="overflow-x-auto rounded-lg border border-slate-200">
                         <table class="min-w-full text-left text-sm">
                             <thead class="bg-slate-100 text-xs uppercase text-slate-600">
                                 <tr>
+                                    <th class="px-3 py-3 text-center">
+                                        <input type="checkbox" data-row-completion-toggle
+                                            class="h-7 w-7"
+                                            style="width:28px!important;height:28px!important;min-width:28px!important;min-height:28px!important;color:#c71010!important;accent-color:#c71010!important;border:2px solid #c71010!important;--tw-ring-color:rgba(180,27,41,.2)!important;"
+                                            aria-label="Marcar o desmarcar todos los vehículos">
+                                    </th>
                                     <th class="px-3 py-3">Vehículo</th>
                                     <th class="px-3 py-3">Elemento</th>
                                     <th class="px-3 py-3">Tipo</th>
@@ -57,13 +63,36 @@
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-slate-200 bg-white">
+                                @php
+                                    $renderedNiaPlates = [];
+                                    $selectedNiaPlates = old('operation_13_selected_plates', []);
+                                    $selectedNiaPlates = is_array($selectedNiaPlates)
+                                        ? array_values(array_filter(array_map(
+                                            fn ($plate) => is_scalar($plate)
+                                                ? mb_strtoupper(trim((string) $plate))
+                                                : '',
+                                            $selectedNiaPlates
+                                        )))
+                                        : [];
+                                @endphp
                                 @foreach($accessoryInstallationScheduledRows ?? [] as $assignment)
                                     @php
-                                        $assignmentKey = (string) $assignment['completion_key'];
-                                        $currentStatus = ($assignment['status'] ?? '') === 'Finalizado' ? '2' : '1';
-                                        $selectedStatus = old('assignment_status.' . $assignmentKey, $currentStatus);
+                                        $plateKey = mb_strtoupper(trim((string) $assignment['plate']));
+                                        $isFirstPlateRow = !isset($renderedNiaPlates[$plateKey]);
+                                        $renderedNiaPlates[$plateKey] = true;
                                     @endphp
                                     <tr>
+                                        <td class="px-3 py-3 text-center">
+                                            @if($isFirstPlateRow)
+                                                <input type="checkbox" data-row-completion-item form="ticket-flow-form"
+                                                    name="operation_13_selected_plates[]" value="{{ $plateKey }}"
+                                                    class="h-7 w-7"
+                                                    style="width:28px!important;height:28px!important;min-width:28px!important;min-height:28px!important;color:#c71010!important;accent-color:#c71010!important;border:2px solid #c71010!important;--tw-ring-color:rgba(180,27,41,.2)!important;"
+                                                    aria-label="Finalizar servicios de {{ $assignment['plate'] }}"
+                                                    @disabled(!empty($assignment['fuel_csv_pending']))
+                                                    @checked(in_array($plateKey, $selectedNiaPlates, true))>
+                                            @endif
+                                        </td>
                                         <td class="px-3 py-3 font-semibold text-slate-800">{{ $assignment['plate'] }}</td>
                                         <td class="px-3 py-3">{{ $assignment['service_name'] }}</td>
                                         <td class="px-3 py-3">{{ ucfirst($assignment['category']) }}</td>
@@ -75,15 +104,9 @@
                                             @endforelse
                                         </td>
                                         <td class="px-3 py-3">
-                                            <select form="ticket-flow-form" name="assignment_status[{{ $assignmentKey }}]"
-                                                class="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                                                aria-label="Estado de {{ $assignment['service_name'] }} en {{ $assignment['plate'] }}">
-                                                <option value="1" @selected((string) $selectedStatus === '1')>En proceso</option>
-                                                <option value="2" @selected((string) $selectedStatus === '2') @disabled(!empty($assignment['fuel_csv_pending']))>Finalizado</option>
-                                            </select>
-                                            @if(!empty($assignment['fuel_csv_pending']))
-                                                <p class="mt-1 text-xs font-medium text-danger">Falta cargar el CSV de combustible en Vista 11.</p>
-                                            @endif
+                                            <span class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold {{ ($assignment['status'] ?? '') === 'Finalizado' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800' }}">
+                                                {{ $assignment['status'] ?? 'En proceso' }}
+                                            </span>
                                         </td>
                                     </tr>
                                 @endforeach

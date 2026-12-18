@@ -63,7 +63,10 @@ class TicketViewNotificationServiceTest extends TestCase
         $this->assertSame(77, $payload['ticket_id']);
         $this->assertSame(3, $payload['vista_id']);
         $this->assertSame('MARBEGONSA E.I.R.L.', $payload['cliente']);
-        $this->assertStringContainsString('Atiende la Vista 3 del cliente MARBEGONSA E.I.R.L.', $payload['mensaje']);
+        $this->assertSame(
+            'Tienes pendiente atender Vista 3 para el cliente MARBEGONSA E.I.R.L.',
+            $payload['mensaje']
+        );
         $this->assertStringContainsString('/modulos/tickets/77/vistas/3', $payload['url']);
     }
 
@@ -101,6 +104,10 @@ class TicketViewNotificationServiceTest extends TestCase
         $notification = $service->notifyUsersForView(77, 2, 'Despacho');
 
         $this->assertSame(['despacho'], $notification['users']);
+        $this->assertSame(
+            'Tienes pendiente atender Despacho para el cliente MARBEGONSA E.I.R.L.',
+            $notification['payload']['mensaje']
+        );
         $this->assertStringContainsString(
             '/modulos/tickets/77/vistas/2?return_to=dispatch',
             $notification['payload']['url']

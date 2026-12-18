@@ -265,6 +265,56 @@ class AlmacenDespachoEstadoTest extends TestCase
         $this->assertStringContainsString('Ver', $itemsWithCreate[$completedTicketId]->action_link);
     }
 
+    public function test_dispatch_items_are_ordered_by_arrival_date_and_ticket_id(): void
+    {
+        $olderTicketId = DB::table('ticket')->insertGetId([
+            'pedidoReferencia' => 'ORD-OLDER',
+            'estado' => 'En proceso',
+        ]);
+        $newerTicketId = DB::table('ticket')->insertGetId([
+            'pedidoReferencia' => 'ORD-NEWER',
+            'estado' => 'En proceso',
+        ]);
+        $newestTicketId = DB::table('ticket')->insertGetId([
+            'pedidoReferencia' => 'ORD-NEWEST',
+            'estado' => 'En proceso',
+        ]);
+
+        DB::table('historialflujo')->insert([
+            [
+                'ticket_idticket' => $olderTicketId,
+                'vista_idvista' => 1,
+                'resultado' => 'completado',
+                'fechaejecucion' => '2026-12-17 10:00:00',
+            ],
+            [
+                'ticket_idticket' => $olderTicketId,
+                'vista_idvista' => 2,
+                'resultado' => 'pendiente',
+                'fechaejecucion' => '2026-12-18 10:00:00',
+            ],
+            [
+                'ticket_idticket' => $newerTicketId,
+                'vista_idvista' => 1,
+                'resultado' => 'completado',
+                'fechaejecucion' => '2026-12-18 09:00:00',
+            ],
+            [
+                'ticket_idticket' => $newestTicketId,
+                'vista_idvista' => 1,
+                'resultado' => 'completado',
+                'fechaejecucion' => '2026-12-18 09:00:00',
+            ],
+        ]);
+
+        $items = $this->dispatchItems();
+
+        $this->assertSame(
+            [$newestTicketId, $newerTicketId, $olderTicketId],
+            $items->pluck('idticket')->map(fn ($id) => (int) $id)->all(),
+        );
+    }
+
     public function test_accessory_installation_uses_view_nine_as_dispatch_stage(): void
     {
         $ticketId = DB::table('ticket')->insertGetId([

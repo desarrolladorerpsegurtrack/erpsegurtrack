@@ -113,6 +113,11 @@
                         <i data-lucide="list-checks" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
                         Resumen de Asignaciones
                     </h2>
+                    @if(!empty($blockedEquipmentUnitKeys))
+                        <div class="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="status">
+                            Hay {{ count($blockedEquipmentUnitKeys) }} unidad(es) devuelta(s) o pendiente(s) de una etapa anterior. No se pueden confirmar aquí hasta que avancen desde esa etapa.
+                        </div>
+                    @endif
                     @if(isset($equipamiento) && count($equipamiento) > 0)
                         @php
                             $assignmentCategoryDefinitions = [
@@ -229,21 +234,35 @@
                                                     $rowCompletionKey = (string) $item->iddetalleCotizacion . ':' . $i;
                                                     $isPersistedUnit = isset($persistedUnitLookup[$rowCompletionKey]);
                                                     $isConfirmedRow = in_array($rowCompletionKey, $rowCompletionSelected ?? [], true);
+                                                    $returnInfo = $returnedEquipmentUnits[$rowCompletionKey] ?? [];
+                                                    $isReturnedUnit = ($returnInfo['status'] ?? '') === 'returned';
+                                                    $blockedReason = $blockedEquipmentUnitKeys[$rowCompletionKey] ?? null;
+                                                    $isBlockedUnit = $blockedReason !== null;
                                                 @endphp
                                                 @continue(isset($activeEquipmentUnitKeys) && !in_array($rowCompletionKey, $activeEquipmentUnitKeys, true) && empty($showCompletedViewHistory))
                                                 <tr data-persisted-unit="{{ $isPersistedUnit ? 'true' : 'false' }}" class="border-t border-slate-300 bg-white">
                                                     <td class="px-2 py-4 text-center">
-                                                        @if(($partialMode ?? false) && $isConfirmedRow)
+                                                        @if(($partialMode ?? false) && $isConfirmedRow && !$isBlockedUnit)
                                                             <input type="hidden" form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $rowCompletionKey }}">
                                                         @endif
                                                         <input type="checkbox" data-row-completion-item form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $rowCompletionKey }}"
                                                             class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
                                                             aria-label="Marcar fila {{ $i + 1 }} como completada"
-                                                            @checked($isPersistedUnit || in_array($rowCompletionKey, $rowCompletionSelected ?? [], true))
-                                                            @disabled($isPersistedUnit || (($partialMode ?? false) && $isConfirmedRow))>
+                                                            @checked(($partialMode ?? false)
+                                                                ? ($isConfirmedRow && !$isBlockedUnit)
+                                                                : ($isPersistedUnit || ($isConfirmedRow && !$isBlockedUnit)))
+                                                            @disabled(($partialMode ?? false)
+                                                                ? (($isConfirmedRow && !$isReturnedUnit) || $isBlockedUnit)
+                                                                : ($isPersistedUnit || $isBlockedUnit))>
                                                     </td>
                                                     <td class="px-2 py-2 text-slate-900">
                                                         <div class="font-semibold">{{ $item->producto }}</div>
+                                                        @if($isReturnedUnit)
+                                                            <span class="mt-1 inline-flex rounded-full bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-800">Devuelto</span>
+                                                        @endif
+                                                        @if($isBlockedUnit)
+                                                            <span class="mt-1 inline-flex rounded-full bg-slate-200 px-2 py-1 text-xs font-semibold text-slate-700">{{ $blockedReason }}</span>
+                                                        @endif
                                                         <div class="mt-1 inline-flex max-w-full flex-wrap items-center gap-1 text-sm text-slate-900">
                                                             <span>IMEI: {{ $imeiRaw !== '' ? $imeiRaw : 'No asignado' }}</span>
                                                             <span role="button" tabindex="0" class="inline-flex cursor-pointer rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary" data-copy-value="{{ $imeiRaw !== '' ? $imeiRaw : 'No asignado' }}" aria-label="Copiar IMEI" title="Copiar IMEI">
@@ -335,8 +354,32 @@
                         @endif
                     </div>
 
+                    @php
+                        $hasActiveVista4Return = collect($returnedEquipmentUnits ?? [])
+                            ->contains(fn ($returnInfo) =>
+                                (int) ($returnInfo['from_view'] ?? 0) === 4
+                                && (string) ($returnInfo['status'] ?? '') === 'returned'
+                            );
+                        $vista4ReturnComment = trim((string) data_get(
+                            $tempData,
+                            'comentario_devolucion_vista4',
+                            data_get($tempData, 'comentario_devolucion', '')
+                        ));
+                    @endphp
+                    @if($hasActiveVista4Return && $vista4ReturnComment !== '')
+                        <div class="mt-4 rounded-lg border bg-white p-3" style="border-color: #000000;" role="note" aria-label="Motivo de devolución desde Vista 4">
+                            <p class="mb-1 text-sm font-semibold text-amber-900">Motivo de devolución:</p>
+                            <p class="whitespace-pre-line break-words text-sm text-amber-800">{{ $vista4ReturnComment }}</p>
+                        </div>
+                    @endif
+
                     <div class="mt-6 flex flex-wrap items-center justify-end gap-3">
-                        @if(($canAdvance ?? false) && $hasVista4ReturnedUnits && collect($equipamiento ?? [])->isNotEmpty() && !($readerMode ?? false))
+                        @if(
+                            (($canAdvance ?? false) || ($partialMode ?? false))
+                            && $hasVista4ReturnedUnits
+                            && collect($equipamiento ?? [])->isNotEmpty()
+                            && !($readerMode ?? false)
+                        )
                             <button type="submit"
                                 data-ticket-return
                                 class="inline-flex items-center justify-center rounded-md border border-danger bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition hover:bg-amber-100">
@@ -369,11 +412,18 @@
             form.submit();
         }
 
-        document.addEventListener('DOMContentLoaded', function () {
+        const initializeVista3 = function () {
             const form = document.querySelector('form[data-lock-action="ticket.vista"]');
             if (!form) return;
 
-            form.addEventListener('submit', function (e) {
+            const commentField = form.querySelector('#comentario');
+            if (commentField) {
+                commentField.addEventListener('input', () => {
+                    commentField.setCustomValidity('');
+                });
+            }
+
+            const handleSubmit = function (e) {
                 const actionInput = document.getElementById('form-action-input');
                 const isRejectAction = actionInput && actionInput.value === 'reject';
                 if (isRejectAction) {
@@ -381,10 +431,19 @@
                 }
 
                 const submitter = e.submitter;
-                const isReturn = Boolean(submitter && submitter.hasAttribute('data-ticket-return'));
+                const isReturn = Boolean(
+                    (submitter && submitter.hasAttribute('data-ticket-return'))
+                    || form.dataset.returnRequested === 'true'
+                );
+                delete form.dataset.returnRequested;
                 const isActionAdvance = (actionInput && actionInput.name !== '');
+                if (actionInput && actionInput.value !== 'back_to_2') {
+                    actionInput.dataset.defaultAction = actionInput.value;
+                }
                 if (isReturn && actionInput) {
                     actionInput.value = 'back_to_2';
+                } else if (!isReturn && actionInput && actionInput.dataset.defaultAction) {
+                    actionInput.value = actionInput.dataset.defaultAction;
                 }
 
                 // Si no es avanzar (es cancelar), dejamos que se envíe
@@ -399,12 +458,15 @@
 
                 e.preventDefault(); // Detenemos el submit real para mostrar modal
 
+                form.querySelectorAll('[data-return-row-input]').forEach((input) => input.remove());
+                if (commentField) commentField.setCustomValidity('');
+
                 const actionUrl = submitter ? submitter.getAttribute('formaction') : '';
                 if (isReturn) {
-                    form.querySelectorAll('[data-return-row-input]').forEach((input) => input.remove());
                     const selectableRows = Array.from(
-                        form.querySelectorAll('input[data-row-completion-item]')
+                        document.querySelectorAll('input[data-row-completion-item]')
                     ).filter((checkbox) => checkbox.form === form && !checkbox.disabled);
+                    selectableRows.forEach((checkbox) => checkbox.setCustomValidity(''));
                     const selectedRows = selectableRows.filter((checkbox) => checkbox.checked);
                     if (selectedRows.length === 0) {
                         if (selectableRows[0]) {
@@ -422,8 +484,6 @@
                         form.appendChild(input);
                     });
 
-                    const commentField = form.querySelector('#comentario');
-                    if (commentField) commentField.setCustomValidity('');
                     if (commentField && commentField.value.trim() === '') {
                         commentField.setCustomValidity('Escribe el motivo de devolución antes de continuar.');
                         commentField.reportValidity();
@@ -447,8 +507,25 @@
                     isReturn ? 'Sí, devolver' : actionLabel,
                     onModalConfirm
                 );
-            });
-        });
+            };
+
+            form.addEventListener('submit', handleSubmit);
+            window.handleVista3Return = function (targetForm, submitter) {
+                if (targetForm !== form) return;
+                handleSubmit({
+                    target: form,
+                    currentTarget: form,
+                    submitter,
+                    preventDefault() {},
+                });
+            };
+        };
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initializeVista3, { once: true });
+        } else {
+            initializeVista3();
+        }
 
         // Función utilitaria para crear el modal dinámico
         function showConfirmModal(title, text, confirmText, onConfirm) {

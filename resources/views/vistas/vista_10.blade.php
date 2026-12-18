@@ -45,10 +45,32 @@
                         <i data-lucide="clipboard-check" class="h-4 w-4 text-slate-500" aria-hidden="true"></i>
                         Confirmación del despacho de Vista 9
                     </h2>
+                    <p class="mb-3 text-sm text-slate-600">Selecciona los vehículos que avanzan a la siguiente vista. Los demás quedarán pendientes.</p>
+                    @php
+                        $selectedNiaPlates = old('operation_13_selected_plates', []);
+                        $selectedNiaPlates = is_array($selectedNiaPlates)
+                            ? array_values(array_filter(array_map(
+                                fn ($plate) => is_scalar($plate)
+                                    ? mb_strtoupper(trim((string) $plate))
+                                    : '',
+                                $selectedNiaPlates
+                            )))
+                            : [];
+                    @endphp
                     <div class="space-y-3">
                         @foreach($accessoryInstallationReviewRows ?? [] as $assignment)
                             <article class="rounded-lg border border-slate-200 bg-white p-4">
                                 <div class="mb-2 flex flex-wrap items-center gap-4 text-sm">
+                                    <label class="inline-flex items-center gap-2 font-semibold text-slate-800">
+                                        <input type="checkbox" data-row-completion-item form="ticket-flow-form"
+                                            name="operation_13_selected_plates[]"
+                                            value="{{ mb_strtoupper(trim((string) $assignment['vehicle_plate'])) }}"
+                                            class="h-7 w-7"
+                                            style="width:28px!important;height:28px!important;min-width:28px!important;min-height:28px!important;color:#c71010!important;accent-color:#c71010!important;border:2px solid #c71010!important;--tw-ring-color:rgba(180,27,41,.2)!important;"
+                                            aria-label="Seleccionar {{ $assignment['vehicle_plate'] }}"
+                                            @checked(in_array(mb_strtoupper(trim((string) $assignment['vehicle_plate'])), $selectedNiaPlates, true))>
+                                        <span>Enviar</span>
+                                    </label>
                                     <span><strong>Vehículo:</strong> {{ $assignment['vehicle_plate'] }}</span>
                                     <span><strong>Plataforma:</strong> {{ $assignment['platform'] ?: '—' }}</span>
                                 </div>

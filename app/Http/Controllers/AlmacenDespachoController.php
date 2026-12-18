@@ -139,7 +139,7 @@ class AlmacenDespachoController extends Controller
         }
 
         $items = $query
-            ->orderByDesc('dispatch.fechaejecucion')
+            ->orderByDesc('source.fechaejecucion')
             ->orderByDesc('t.idticket')
             ->paginate($this->resolvePerPage($request))
             ->withQueryString();

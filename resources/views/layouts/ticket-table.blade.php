@@ -56,6 +56,7 @@
 
                 $canCreate = $isAdmin || $currentPermissions->contains('crear');
                 $canAttend = $isAdmin || $currentPermissions->contains('ver');
+                $canSeeFlow = $isAdmin || $currentPermissions->contains('ver_flujo');
                 @endphp
                 <div class="flex flex-col gap-x-3 gap-y-2 sm:flex-row md:ml-auto ticket-board__new">
                     @if(!empty($createRoute) && $canCreate)
@@ -774,7 +775,7 @@
                         if (!response.ok) {
                             throw new Error(result.message || 'No se pudo regresar a la etapa.');
                         }
-                        window.location.assign(result.url);
+                        window.location.reload();
                     } catch (error) {
                         if (regressError) {
                             regressError.textContent = error instanceof Error

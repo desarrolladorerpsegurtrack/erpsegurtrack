@@ -228,14 +228,14 @@
                                                     data-persisted-unit="{{ $isPersistedUnit ? 'true' : 'false' }}"
                                                     class="border-t border-slate-300 {{ $isPersistedUnit ? 'bg-slate-100 opacity-75' : 'bg-white' }}">
                                                     <td class="px-2 py-4 text-center">
-                                                        @if(($partialMode ?? false) && in_array($unitKey, $rowCompletionSelected ?? [], true))
+                                                        @if(($partialMode ?? false) && ($isReturnedUnit || in_array($unitKey, $rowCompletionSelected ?? [], true)))
                                                             <input type="hidden" name="row_completion[{{ $vista->idvista }}][]" value="{{ $unitKey }}">
                                                         @endif
                                                         <input type="checkbox" data-row-completion-item name="row_completion[{{ $vista->idvista }}][]" value="{{ $unitKey }}"
                                                             class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
                                                             aria-label="Marcar fila {{ $i + 1 }} como completada"
-                                                            @checked($isPersistedUnit || in_array($unitKey, $rowCompletionSelected ?? [], true))
-                                                            @disabled($isPersistedUnit || (($partialMode ?? false) && in_array($unitKey, $rowCompletionSelected ?? [], true)))>
+                                                            @checked($isReturnedUnit || $isPersistedUnit || in_array($unitKey, $rowCompletionSelected ?? [], true))
+                                                            @disabled($isPersistedUnit || (($partialMode ?? false) && ($isReturnedUnit || in_array($unitKey, $rowCompletionSelected ?? [], true))))>
                                                     </td>
                                                     <td class="break-words px-4 py-4 text-slate-900">
                                                         <div>{{ $item->producto }}</div>
@@ -469,10 +469,17 @@
                             </p>
                         </div>
 
-                        @if(trim((string) ($tempData['comentario_devolucion'] ?? '')) !== '')
+                        @php
+                            $vista3ReturnComment = trim((string) data_get(
+                                $tempData,
+                                'comentario_devolucion_vista3',
+                                data_get($tempData, 'comentario_devolucion', '')
+                            ));
+                        @endphp
+                        @if($vista3ReturnComment !== '')
                             <div class="mt-4 rounded-lg border bg-white p-3" style="border-color: #000000;" role="note" aria-label="Observación de devolución">
                                 <p class="mb-1 text-sm font-semibold text-amber-900">Observación de devolución:</p>
-                                <p class="whitespace-pre-line break-words text-sm text-amber-800">{{ $tempData['comentario_devolucion'] }}</p>
+                                <p class="whitespace-pre-line break-words text-sm text-amber-800">{{ $vista3ReturnComment }}</p>
                             </div>
                         @endif
 

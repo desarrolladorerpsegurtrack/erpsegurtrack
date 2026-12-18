@@ -50,6 +50,25 @@ class CotizacionController extends Controller
             ->paginate($this->resolvePerPage($request))
             ->withQueryString();
 
+        $batchIdsOnPage = $items->getCollection()
+            ->pluck('batch_id')
+            ->map(fn ($batchId): string => trim((string) ($batchId ?? '')))
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+        $annulQuoteNumbersByBatch = $batchIdsOnPage === []
+            ? collect()
+            : DB::table('cotizacion')
+                ->whereIn('batch_id', $batchIdsOnPage)
+                ->orderBy('nroCotizacion')
+                ->get(['batch_id', 'nroCotizacion'])
+                ->groupBy('batch_id')
+                ->map(fn ($quotes): array => $quotes
+                    ->pluck('nroCotizacion')
+                    ->map(fn ($quoteId): string => (string) $quoteId)
+                    ->all());
+
         $approvedQuoteIds = $items->getCollection()
             ->filter(fn ($row): bool => (string) ($row->estado ?? '') === CotizacionService::STATE_APROBADO)
             ->pluck('nroCotizacion')
@@ -69,7 +88,7 @@ class CotizacionController extends Controller
 
         $vista1ManagementUrls = $this->buildVista1ManagementUrls($items->getCollection(), $request);
 
-        $items->through(function ($row) use ($approvalDatesByQuote, $vista1ManagementUrls) {
+        $items->through(function ($row) use ($approvalDatesByQuote, $vista1ManagementUrls, $annulQuoteNumbersByBatch) {
             $row->moneda_simbolo = $this->currencySymbol($row->moneda_detalle ?? null);
             $row->total_label = $this->formatMoney(round((float) ($row->total ?? 0), 2), $row->moneda_simbolo);
             $row->subtotal_label = $this->formatMoney($row->subtotal ?? null, $row->moneda_simbolo);
@@ -139,6 +158,11 @@ class CotizacionController extends Controller
                 && $approvalDate
                 && ! Carbon::now()->startOfDay()->gt(Carbon::parse($approvalDate)->startOfDay()->addDays(7))
             );
+            $batchId = trim((string) ($row->batch_id ?? ''));
+            $row->annulQuoteNumbers = $batchId !== ''
+                ? ($annulQuoteNumbersByBatch->get($batchId) ?? [(string) $row->nroCotizacion])
+                : [(string) $row->nroCotizacion];
+            $row->annulGroupLabel = $batchId !== '' ? $this->formatCotizacionGroupLabel($batchId) : '';
             $row->anularRoute = $row->canAnular ? route('modules.ventas.cotizaciones.anular', ['id' => $row->nroCotizacion]) : null;
             $row->download_link = '<a href="'.route('modules.ventas.cotizaciones.pdf', ['id' => $row->nroCotizacion]).'" data-download-cotizacion="'.e($row->nroCotizacion).'" class="cursor-pointer flex items-center p-2 transition duration-300 ease-in-out rounded-md hover:bg-slate-200/60 dark:bg-darkmode-600 dark:hover:bg-darkmode-400 dropdown-item text-slate-600 w-full text-left" title="Descargar PDF"><i data-lucide="download" class="mr-1 h-4 w-4 stroke-[1.3]"></i>Descargar</a>';
             $batchId = $row->batch_id ?? null;
@@ -1564,11 +1588,23 @@ class CotizacionController extends Controller
 
     public function anular(Request $request, string $id): RedirectResponse
     {
-        if ($redirect = $this->assertLockAvailable($request, self::LOCK_RESOURCE, (string) $id, 'registro de cotización', 'modules.ventas.cotizaciones.index')) {
-            return $redirect;
+        $batchId = trim((string) DB::table('cotizacion')->where('nroCotizacion', $id)->value('batch_id'));
+        $quoteIds = $batchId === ''
+            ? [$id]
+            : DB::table('cotizacion')
+                ->where('batch_id', $batchId)
+                ->orderBy('nroCotizacion')
+                ->pluck('nroCotizacion')
+                ->map(fn ($quoteId): string => (string) $quoteId)
+                ->all();
+
+        foreach ($quoteIds as $quoteId) {
+            if ($redirect = $this->assertLockAvailable($request, self::LOCK_RESOURCE, $quoteId, 'registro de cotización', 'modules.ventas.cotizaciones.index')) {
+                return $redirect;
+            }
         }
 
-        $result = $this->cotizacionService->anularCotizaciones([$id]);
+        $result = $this->cotizacionService->anularCotizaciones([$id], true);
         if (! $result['success']) {
             return redirect()
                 ->route('modules.ventas.cotizaciones.index')
@@ -1589,7 +1625,9 @@ class CotizacionController extends Controller
 
         return redirect()
             ->route('modules.ventas.cotizaciones.index')
-            ->with('success', 'Cotización anulada correctamente.');
+            ->with('success', count($result['quote_ids']) === 1
+                ? 'Cotización anulada correctamente.'
+                : count($result['quote_ids']).' cotizaciones de anuladas correctamente.');
     }
 
     public function destroy(Request $request, string $id): RedirectResponse

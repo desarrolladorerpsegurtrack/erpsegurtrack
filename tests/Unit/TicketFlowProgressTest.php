@@ -79,10 +79,15 @@ class TicketFlowProgressTest extends TestCase
         $progress[9] = 'parcial';
         $this->assertTrue(TicketFlowProgress::isAccessoryInstallationEligible($rules[2], $rules, $progress, true));
 
-        $progress[10] = 'completado';
+        $progress[10] = 'parcial';
         $this->assertTrue(TicketFlowProgress::isAccessoryInstallationEligible($rules[3], $rules, $progress, true));
-        $progress[11] = 'completado';
+        $progress[11] = 'parcial';
         $this->assertTrue(TicketFlowProgress::isAccessoryInstallationEligible($rules[4], $rules, $progress, true));
+        $progress[12] = 'parcial';
+        $this->assertFalse(TicketFlowProgress::isAccessoryInstallationEligible($rules[5], $rules, $progress, true));
+
+        $progress[10] = 'completado';
+        $progress[11] = 'completado';
         $progress[12] = 'completado';
         $this->assertTrue(TicketFlowProgress::isAccessoryInstallationEligible($rules[5], $rules, $progress, true));
 

@@ -375,6 +375,35 @@ body.programaciones-attendance-modal-open {
     resize: vertical;
 }
 
+#programaciones-attendance-modal .attendance-source-comments {
+    display: grid;
+    gap: 0.5rem;
+    margin-top: 0.65rem;
+}
+
+#programaciones-attendance-modal .attendance-source-comment {
+    border: 2px solid #93c5fd;
+    border-radius: 0.5rem;
+    background-color: #eff6ff;
+    padding: 0.65rem 0.75rem;
+    color: #334155;
+    font-size: 0.80rem;
+    font-weight: 400;
+}
+
+#programaciones-attendance-modal .attendance-source-comment strong {
+    display: block;
+    margin-bottom: 0.25rem;
+    color: #475569;
+    font-weight: 600;
+}
+
+#programaciones-attendance-modal .attendance-source-comment p {
+    margin: 0;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
 #programaciones-attendance-modal .attendance-tech-picker,
 #programaciones-attendance-modal .attendance-location-picker {
     position: relative;

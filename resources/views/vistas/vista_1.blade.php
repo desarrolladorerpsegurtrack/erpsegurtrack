@@ -239,7 +239,7 @@
                                     class="inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-semibold text-white transition" style="background-color: #334155;"
                                     @disabled(empty($clienteId) || (($partialMode ?? false) && !empty($ticket->contacto_idcontacto) && empty($canUpdateContactInPartial)))>
                                     <i data-lucide="contact" class="mr-1 h-4 w-4"></i>
-                                    <span>Contacto</span>
+                                    <span>Contacto general *</span>
                                 </button>
                                 <span id="contacto-seleccionado-label" class="text-sm text-slate-900 font-semibold ">
                                     {{ $selectedContacto['label'] ?? ($selectedContactoId ? 'Contacto seleccionado' : 'Sin contacto seleccionado') }}
@@ -3243,6 +3243,22 @@
                     return;
                 }
                 if (actionInput && actionInput.value === 'partial_save') {
+                    const missingRequirements = [];
+                    if (!String(document.getElementById('contacto_idcontacto')?.value || '').trim()) {
+                        missingRequirements.push('contacto general');
+                    }
+                    if (!String(document.getElementById('comentario')?.value || '').trim()) {
+                        missingRequirements.push('comentario / observación');
+                    }
+                    if (missingRequirements.length > 0) {
+                        e.preventDefault();
+                        const partialError = document.getElementById('form-validation-error');
+                        if (partialError) {
+                            partialError.textContent = 'Completa antes de guardar: ' + missingRequirements.join(' y ') + '.';
+                            partialError.classList.remove('hidden');
+                            partialError.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        }
+                    }
                     return;
                 }
 
@@ -3288,6 +3304,16 @@
                 if (formError) {
                     formError.classList.add('hidden');
                     formError.textContent = '';
+                }
+
+                if (!String(document.getElementById('contacto_idcontacto')?.value || '').trim()) {
+                    e.preventDefault();
+                    if (formError) {
+                        formError.textContent = 'Selecciona el contacto general antes de continuar.';
+                        formError.classList.remove('hidden');
+                        formError.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }
+                    return;
                 }
 
                 placaSelects.forEach(select => {

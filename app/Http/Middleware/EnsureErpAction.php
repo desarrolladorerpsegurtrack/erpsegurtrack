@@ -9,6 +9,17 @@ use Symfony\Component\HttpFoundation\Response;
 
 class EnsureErpAction
 {
+    private const TICKET_FLOW_READ_ROUTES = [
+        'modules.tickets',
+        'modules.tickets.latestrow',
+        'modules.tickets.show',
+        'modules.tickets.show.vista',
+        'modules.tickets.available-views',
+        'modules.tickets.flow-status',
+        'modules.tickets.fuel-csv.download',
+        'modules.tickets.credential-report.download',
+    ];
+
     public function handle(Request $request, Closure $next, ?string $module = null, ?string $action = null): Response
     {
         $authData = $request->session()->get('erp_auth');
@@ -71,7 +82,8 @@ class EnsureErpAction
         if (
             $resolvedPermissionKey === 'tickets'
             && $resolvedAction === 'ver'
-            && $routeName === 'modules.tickets'
+            && $request->isMethod('GET')
+            && in_array(mb_strtolower($routeName), self::TICKET_FLOW_READ_ROUTES, true)
             && $userActions->contains('ver_flujo')
         ) {
             return $next($request);

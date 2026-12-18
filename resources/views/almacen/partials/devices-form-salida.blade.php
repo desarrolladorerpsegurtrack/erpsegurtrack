@@ -263,10 +263,10 @@
         </div>
         
         <div class="px-6 py-5 overflow-y-auto flex-1" style="min-height: 0;">
-            <label class="mb-2 block text-sm font-medium text-slate-700">Pega IMEIs separados por coma, espacio o nueva línea.</label>
+            <label class="mb-2 block text-sm font-medium text-slate-700">Pega IMEIs o códigos alfanuméricos de 5 a 20 caracteres, separados por coma, espacio o nueva línea.</label>
             <textarea id="modalImeisSalidaTextarea" rows="8"
                 class="w-full rounded-lg border border-slate-300 bg-slate-50 px-4 py-2.5 text-sm text-slate-800 transition duration-200 ease-in-out focus:border-red-600 focus:ring-2 focus:ring-red-500/20 font-mono"
-                placeholder="Ej:&#10;123456789&#10;987654321"></textarea>
+                placeholder="Ej:&#10;FSFS6565523&#10;987654321"></textarea>
 
             <div class="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div class="text-sm text-slate-600">
@@ -500,11 +500,10 @@
 
             raw.forEach(imei => {
                 const isAutoPattern = /^AUTOMATICO-\d+$/.test(imei) || /^AUTOMATICO-\d+$/.test(imei) || /^STOCK-\d+$/.test(imei);
-                const isNumeric = /^\d+$/.test(imei);
-                const isCorrectLength = imei.length >= 5 && imei.length <= 20;
+                const isAlphanumeric = /^[A-Za-z0-9]{5,20}$/.test(imei);
                 const isDuplicate = seen.has(imei);
 
-                if ((isAutoPattern || (isNumeric && isCorrectLength)) && !isDuplicate) {
+                if ((isAutoPattern || isAlphanumeric) && !isDuplicate) {
                     validCount++;
                     seen.add(imei);
                 } else {

@@ -266,6 +266,57 @@ class EnsureErpActionMiddlewareTest extends TestCase
         });
     }
 
+    public function test_ticket_flow_permission_allows_read_routes_but_not_workflow_actions(): void
+    {
+        $authData = [
+            'roles' => ['supervisor'],
+            'modules' => ['tickets'],
+            'permissions' => ['tickets' => ['ver_flujo']],
+        ];
+
+        foreach ([
+            'modules.tickets',
+            'modules.tickets.show.vista',
+            'modules.tickets.available-views',
+            'modules.tickets.flow-status',
+        ] as $routeName) {
+            try {
+                $response = $this->runMiddleware(
+                    routeName: $routeName,
+                    method: 'GET',
+                    authData: $authData,
+                );
+            } catch (HttpException $exception) {
+                $this->fail($routeName . ': ' . $exception->getMessage());
+            }
+
+            $this->assertSame(200, $response->getStatusCode(), $routeName);
+        }
+
+        foreach ([
+            'modules.tickets.store',
+            'modules.tickets.advance',
+            'modules.tickets.cancel',
+            'modules.tickets.regress',
+        ] as $routeName) {
+            $this->assertForbidden(function () use ($authData, $routeName): void {
+                $this->runMiddleware(
+                    routeName: $routeName,
+                    method: 'POST',
+                    authData: $authData,
+                );
+            });
+        }
+
+        $this->assertForbidden(function () use ($authData): void {
+            $this->runMiddleware(
+                routeName: 'modules.tickets.create',
+                method: 'GET',
+                authData: $authData,
+            );
+        });
+    }
+
     public function test_service_deactivation_requires_dar_de_baja_permission(): void
     {
         $response = $this->runMiddleware(
@@ -319,7 +370,6 @@ class EnsureErpActionMiddlewareTest extends TestCase
         $request->setLaravelSession($session);
 
         $route = new Route([$method], '/test/' . $routeName, [
-            'as' => $routeName,
             'uses' => static fn () => null,
         ]);
         $route->name($routeName);

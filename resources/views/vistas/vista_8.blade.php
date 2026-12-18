@@ -209,7 +209,7 @@
                                 </span>
                                 Referencia del cliente
                             </h3>
-                            <p class="mb-2 text-xs text-slate-500">Se usa como configuración general cuando un vehículo no tiene fechas o ubicación propias.</p>
+                            <p class="mb-2 text-xs text-slate-500">El contacto general es obligatorio y se usa como referencia para la gestión.</p>
                             <div data-ticket-reference class="space-y-2">
                                 <div class="mb-2 grid grid-cols-2 gap-2">
                                     <label class="block text-xs font-medium text-slate-600">
@@ -272,7 +272,7 @@
                         style="background-color: #334155;"
                         @disabled(empty($clienteId ?? null) || ($readerMode ?? false))>
                         <i data-lucide="contact" class="mr-1 h-4 w-4" aria-hidden="true"></i>
-                        <span>Contacto</span>
+                        <span>Contacto general *</span>
                     </button>
                     <span id="contacto-seleccionado-label" class="text-sm font-semibold text-slate-900">{{ $selectedContactLabel }}</span>
                 </div>
@@ -1041,7 +1041,6 @@
         };
         window.accessoryInstallationItems = @json($availableItemsForJs);
         window.accessoryInstallationRows = @json($assignmentRows);
-        window.accessoryInstallationGeneralContactId = @json((string) ($ticket->contacto_idcontacto ?? ''));
     </script>
     @vite('resources/js/ticket-reference.js')
     <script>
@@ -1421,10 +1420,9 @@
                     longitude: document.querySelector('[name="referencia_cliente[longitud]"]')?.value || '',
                 };
                 const generalContactId = String(
-                    document.querySelector('[name="referencia_cliente[contacto_idcontacto]"]')?.value
-                    || window.accessoryInstallationGeneralContactId
-                    || ''
+                    document.querySelector('[name="referencia_cliente[contacto_idcontacto]"]')?.value || ''
                 );
+                const comment = String(document.getElementById('comentario')?.value || '').trim();
                 const generalStartTime = Date.parse(generalReference.start);
                 const generalEndTime = Date.parse(generalReference.end);
                 const missingReferenceFields = [];
@@ -1444,7 +1442,9 @@
                     missingReferenceFields.push('contacto general');
                 }
                 let message = '';
-                if (duplicatedPlate) {
+                if (!comment) {
+                    message = 'El comentario / observación es obligatorio.';
+                } else if (duplicatedPlate) {
                     message = 'Cada fila debe tener una placa distinta.';
                 } else if (!assignmentRows.some(row => row.querySelector('[data-assignment-ready]')?.checked)) {
                     message = 'Marca como Listo al menos un vehículo antes de continuar.';

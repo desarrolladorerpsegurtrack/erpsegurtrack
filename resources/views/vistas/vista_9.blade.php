@@ -119,7 +119,8 @@
                                                 <tr>
                                                     <th class="whitespace-nowrap px-4 py-3 text-center" style="width: 64px;">
                                                         <input type="checkbox" data-dispatch-row-toggle
-                                                            class="h-7 w-7" aria-label="Marcar o desmarcar todas las filas">
+                                                            class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
+                                                            aria-label="Marcar o desmarcar todas las filas">
                                                     </th>
                                                     <th class="whitespace-nowrap px-4 py-3" style="width: 180px;">Vehículo</th>
                                                     <th class="whitespace-nowrap px-4 py-3" style="width: 180px;">Plataforma</th>
@@ -140,7 +141,7 @@
                                                             <input type="checkbox" name="operation_13_selected_plates[]"
                                                                 value="{{ $dispatchRow['vehicle_plate'] }}"
                                                                 data-dispatch-row-select
-                                                                class="h-7 w-7"
+                                                                class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
                                                                 aria-label="Marcar {{ $dispatchRow['vehicle_plate'] }} para despachar">
                                                         </td>
                                                         <td class="break-words px-4 py-4 font-semibold text-slate-900">{{ $dispatchRow['vehicle_plate'] }}</td>
@@ -163,7 +164,7 @@
                                                                     <select name="operation_13_imeis[{{ $sensor['detailId'] }}][{{ $sensor['unitIndex'] }}]"
                                                                         data-valid-imeis='@json($sensorImeis)'
                                                                         data-placeholder="Selecciona IMEI"
-                                                                        class="tom-select form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary">
+                                                                        class="tom-select tom-select--compact form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary">
                                                                         <option value="">Selecciona IMEI</option>
                                                                         @foreach($sensorImeis as $sensorImei)
                                                                             <option value="{{ $sensorImei }}" @selected($selectedSensorImei === (string) $sensorImei)>{{ $sensorImei }}</option>
@@ -193,7 +194,7 @@
                                                                     <select name="operation_13_imeis[{{ $accessory['detailId'] }}][{{ $accessory['unitIndex'] }}]"
                                                                         data-valid-imeis='@json($accessoryImeis)'
                                                                         data-placeholder="Selecciona IMEI"
-                                                                        class="tom-select form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary">
+                                                                        class="tom-select tom-select--compact form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary">
                                                                         <option value="">Selecciona IMEI</option>
                                                                         @foreach($accessoryImeis as $accessoryImei)
                                                                             <option value="{{ $accessoryImei }}" @selected($selectedAccessoryImei === (string) $accessoryImei)>{{ $accessoryImei }}</option>

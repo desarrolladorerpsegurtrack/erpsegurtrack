@@ -1,14 +1,14 @@
 <td class="px-1 border-b dark:border-darkmode-300 relative border-dashed py-4 dark:bg-darkmode-600">
     <div class="flex items-center justify-center h-full">
         @php $isResolved = mb_strtolower(trim((string) ($row->estado ?? ''))) === 'resuelto'; @endphp
-        @if(mb_strtolower(trim((string) ($row->estado ?? ''))) === 'anulado')
+        @if(mb_strtolower(trim((string) ($row->estado ?? ''))) === 'anulado' && empty($canSeeFlow))
             <span class="inline-flex items-center justify-center rounded-md border px-2 py-1 text-xs font-semibold" style="color: #b91c1c; background-color: #fee2e2;">
                 Anulado
             </span>
-        @elseif(!$canAttend)
+        @elseif(!$canAttend && empty($canSeeFlow))
             <div class="flex flex-col items-center gap-1">
                 <span class="inline-flex items-center justify-center rounded-md border px-2 py-1 text-xs font-semibold text-slate-500 bg-slate-100 border-slate-200">
-                    Seguimiento
+                    Rastreo
                 </span>
             </div>
         @else
@@ -24,7 +24,7 @@
                         aria-expanded="false"
                         class="inline-flex items-center justify-center rounded-md border px-2 py-1 text-xs font-semibold transition duration-200"
                         style="{{ $isResolved ? 'background-color: #15803d; color: #FFFFFF;' : 'color: #ffffff; background-color: #c71010;' }}">
-                        {{ $isResolved ? 'Finalizado' : 'Gestionar' }}
+                        {{ !$canAttend ? 'Ver flujo' : ($isResolved ? 'Finalizado' : 'Gestionar') }}
                     </button>
                     <div
                         data-ticket-vistas-menu

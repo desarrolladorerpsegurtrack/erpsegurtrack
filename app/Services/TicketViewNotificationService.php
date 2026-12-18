@@ -32,7 +32,7 @@ class TicketViewNotificationService
 
         $payload = [
             'titulo' => 'GESTIÓN #' . $ticketId,
-            'mensaje' => "Atiende la {$vistaName} del cliente {$clientName}.",
+            'mensaje' => "Tienes pendiente atender {$vistaName} para el cliente {$clientName}",
             'ticket_id' => $ticketId,
             'vista_id' => $vistaId,
             'vista_nombre' => $vistaName,

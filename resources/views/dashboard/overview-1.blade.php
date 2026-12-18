@@ -1874,7 +1874,7 @@
 
                     const toastNode = document.createElement('div');
                     toastNode.className = 'custom-toast-card flex items-start gap-3.5 p-4 rounded-xl text-slate-800 relative shadow-2xl';
-                    toastNode.style.cssText = 'background-color: #ffffff !important; border: 1px solid #cbd5e1 !important; border-left: 5px solid #c1121f !important; min-width: 330px; max-width: 380px; width: 100%; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.1) !important;';
+                    toastNode.style.cssText = 'background-color: #ffffff !important; border: 1px solid #cbd5e1 !important; border-left: 5px solid #c1121f !important; box-sizing: border-box; min-width: 0; max-width: min(380px, calc(100vw - 40px)); width: min(380px, calc(100vw - 40px)); box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.1) !important;';
                     toastNode.innerHTML = `
                         <div class="flex-none p-2 bg-red-50 text-[#c1121f] rounded-lg flex items-center justify-center mt-0.5 border border-red-100 shadow-2xs">
                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1913,6 +1913,7 @@
                         offset: { x: 20, y: 70 },
                         callback: onFinished,
                         style: {
+                            width: 'min(380px, calc(100vw - 40px))',
                             background: '#ffffff',
                             backgroundColor: '#ffffff',
                             boxShadow: 'none',

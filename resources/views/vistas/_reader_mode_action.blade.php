@@ -10,6 +10,13 @@
         Editar
     </a>
 @endif
+@php
+    $canReturnFromVista3 = collect($returnedEquipmentUnits ?? [])
+        ->contains(fn ($returnInfo) =>
+            (int) ($returnInfo['from_view'] ?? 0) === 4
+            && (string) ($returnInfo['status'] ?? '') === 'returned'
+        );
+@endphp
 @if(($readerMode ?? false) && ($canAddPartial ?? false))
     <a href="{{ $partialUrl }}"
         data-ticket-reader-mode="partial"
@@ -21,6 +28,7 @@
         data-can-correct-vista2="{{ !empty($canCorrectVista2Assignments) ? 'true' : 'false' }}"
         data-can-edit-current-data="{{ !empty($canEditPartialCurrentData) ? 'true' : 'false' }}"
         data-can-update-contact="{{ !empty($canUpdateContactInPartial) ? 'true' : 'false' }}"
+        data-can-return-from-vista3="{{ $canReturnFromVista3 ? 'true' : 'false' }}"
         data-confirm-label="{{ ($returnToDispatch ?? false) ? 'Confirmar' : (($nextRule ?? null) ? 'Continuar' : 'Confirmar datos pendientes') }}"
         class="inline-flex items-center justify-center rounded-md border border-primary px-4 py-2 text-sm font-semibold text-primary transition duration-200 hover:bg-primary/10">
         <i data-lucide="plus" class="mr-2 h-4 w-4"></i>
@@ -350,6 +358,8 @@
 
             const startMode = async (link) => {
                 if (activeMode) return;
+                delete form.dataset.confirmed;
+                delete form.dataset.returnRequested;
                 const runtime = window.ERPRealtime;
                 const resource = link.dataset.lockResource || 'ticket.vista';
                 const lockId = link.dataset.lockId || '';
@@ -421,6 +431,29 @@
                 cancelButton.className = 'inline-flex items-center justify-center rounded-md border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 transition duration-200 hover:bg-slate-100';
                 cancelButton.textContent = 'Cancelar';
                 cancelButton.addEventListener('click', resetMode);
+                const canReturnFromVista3 = link.dataset.canReturnFromVista3 === 'true';
+                if (action === 'partial_save'
+                    && (link.dataset.vistaId === '4'
+                        || (link.dataset.vistaId === '3' && canReturnFromVista3))) {
+                    const returnButton = document.createElement('button');
+                    returnButton.type = 'submit';
+                    returnButton.className = 'inline-flex items-center justify-center rounded-md border border-danger bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition hover:bg-amber-100';
+                    returnButton.dataset.ticketReturn = 'true';
+                    returnButton.textContent = 'Devolver';
+                    returnButton.addEventListener('click', (event) => {
+                        event.preventDefault();
+                        event.stopImmediatePropagation();
+                        if (typeof window.handleVista3Return === 'function') {
+                            window.handleVista3Return(form, returnButton);
+                            return;
+                        }
+                        form.dataset.returnRequested = 'true';
+                        form.requestSubmit(returnButton);
+                    });
+                    activeMode.append(returnButton, cancelButton);
+                } else {
+                    activeMode.append(cancelButton);
+                }
                 const submitButton = document.createElement('button');
                 submitButton.type = 'submit';
                 submitButton.className = 'inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-semibold text-white transition duration-200';
@@ -428,7 +461,7 @@
                 submitButton.textContent = action === 'edit_save'
                     ? 'Confirmar'
                     : (link.dataset.confirmLabel || 'Confirmar datos pendientes');
-                activeMode.append(cancelButton, submitButton);
+                activeMode.append(submitButton);
                 form.append(activeMode);
 
                 if (!beforeUnloadHandler) {

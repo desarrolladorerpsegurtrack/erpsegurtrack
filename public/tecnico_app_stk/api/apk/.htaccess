@@ -1,0 +1,6 @@
+# El APK pesa unos 60 MB: solo esta carpeta admite subidas grandes.
+<IfModule mod_php.c>
+    php_value upload_max_filesize 150M
+    php_value post_max_size 151M
+    php_value max_execution_time 300
+</IfModule>

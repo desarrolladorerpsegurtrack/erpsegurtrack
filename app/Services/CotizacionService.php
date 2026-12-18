@@ -290,7 +290,7 @@ class CotizacionService
      * @param  array<int, string>  $quoteIds
      * @return array{success: bool, message: string, quote_ids: array<int, string>, ticket_ids: array<int, int>}
      */
-    public function anularCotizaciones(array $quoteIds): array
+    public function anularCotizaciones(array $quoteIds, bool $includeBatchQuotes = false): array
     {
         $quoteIds = collect($quoteIds)
             ->map(fn ($quoteId): string => trim((string) $quoteId))
@@ -309,14 +309,33 @@ class CotizacionService
         }
 
         try {
-            return DB::transaction(function () use ($quoteIds): array {
-                $quotes = DB::table('cotizacion')
-                    ->whereIn('nroCotizacion', $quoteIds)
+            return DB::transaction(function () use ($quoteIds, $includeBatchQuotes): array {
+                $query = DB::table('cotizacion');
+                if ($includeBatchQuotes) {
+                    $query->where(function ($quoteQuery) use ($quoteIds): void {
+                        $quoteQuery->whereIn('nroCotizacion', $quoteIds)
+                            ->orWhereIn('batch_id', function ($batchQuery) use ($quoteIds): void {
+                                $batchQuery->select('batch_id')
+                                    ->from('cotizacion')
+                                    ->whereIn('nroCotizacion', $quoteIds)
+                                    ->whereNotNull('batch_id')
+                                    ->where('batch_id', '<>', '');
+                            });
+                    });
+                } else {
+                    $query->whereIn('nroCotizacion', $quoteIds);
+                }
+
+                $quotes = $query
                     ->orderBy('nroCotizacion')
                     ->lockForUpdate()
                     ->get(['nroCotizacion', 'batch_id', 'estado', 'fechaHoraEmision']);
+                $foundQuoteIds = $quotes
+                    ->pluck('nroCotizacion')
+                    ->map(fn ($quoteId): string => (string) $quoteId)
+                    ->all();
 
-                if ($quotes->count() !== count($quoteIds)) {
+                if (array_diff($quoteIds, $foundQuoteIds) !== []) {
                     return [
                         'success' => false,
                         'message' => 'Una o más cotizaciones seleccionadas ya no existen.',
@@ -324,6 +343,8 @@ class CotizacionService
                         'ticket_ids' => [],
                     ];
                 }
+
+                $quoteIds = $foundQuoteIds;
 
                 if ($quotes->contains(fn ($quote): bool => ! in_array(
                     (string) ($quote->estado ?? ''),

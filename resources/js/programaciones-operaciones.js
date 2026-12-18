@@ -275,6 +275,18 @@ const copyRegisteredRecord = async (button) => {
 };
 
 const combinedPanel = (operations, mode) => {
+    const sourceComments = mode === 'attend'
+        ? operations.map((data) => {
+            const comment = String(data.operation.source_view_comment || '').trim();
+            if (!comment) return '';
+
+            return `
+                <div class="attendance-source-comment">
+                    <strong>Comentario de ${escapeHtml(data.operation.source_view_author_name || 'Usuario no identificado')}</strong>
+                    <p>${escapeHtml(comment)}</p>
+                </div>`;
+        }).join('')
+        : '';
     const assignments = operations.flatMap((data) => data.assignments.map((assignment) => ({
         ...assignment,
         operation_id: Number(data.operation.id),
@@ -315,6 +327,7 @@ const combinedPanel = (operations, mode) => {
                         Comentario para las gestiones seleccionadas
                         <textarea class="attendance-textarea" maxlength="200" placeholder="Agregar comentarios u observaciones..." required data-observation></textarea>
                     </label>
+                    ${sourceComments ? `<section class="attendance-source-comments" aria-label="Comentario de la persona que registró la vista">${sourceComments}</section>` : ''}
                 </div>
                 <div class="attendance-location-column">
                     <div class="attendance-section-title attendance-date-heading">Fecha y hora *</div>

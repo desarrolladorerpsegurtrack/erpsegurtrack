@@ -378,4 +378,25 @@ class CotizacionAnulacionTest extends TestCase
         $this->assertNull(DB::table('ticket')->value('temp_data'));
         $this->assertSame(CotizacionService::STATE_APROBADO_SP, DB::table('cotizacion')->where('nroCotizacion', 'C002')->value('estado'));
     }
+
+    public function test_anular_con_expansion_anula_todas_las_cotizaciones_del_grupo(): void
+    {
+        DB::table('cotizacion')->insert([
+            ['nroCotizacion' => 'C001', 'batch_id' => 'GRUPO-1', 'estado' => CotizacionService::STATE_GENERADO],
+            ['nroCotizacion' => 'C002', 'batch_id' => 'GRUPO-1', 'estado' => CotizacionService::STATE_APROBADO_SP],
+            ['nroCotizacion' => 'C003', 'batch_id' => 'GRUPO-2', 'estado' => CotizacionService::STATE_GENERADO],
+            ['nroCotizacion' => 'C004', 'batch_id' => '', 'estado' => CotizacionService::STATE_GENERADO],
+        ]);
+
+        $result = (new CotizacionService)->anularCotizaciones(['C001'], true);
+
+        $this->assertTrue($result['success']);
+        $this->assertSame(['C001', 'C002'], $result['quote_ids']);
+        $this->assertSame(
+            [CotizacionService::STATE_ANULADO, CotizacionService::STATE_ANULADO],
+            DB::table('cotizacion')->whereIn('nroCotizacion', ['C001', 'C002'])->orderBy('nroCotizacion')->pluck('estado')->all()
+        );
+        $this->assertSame(CotizacionService::STATE_GENERADO, DB::table('cotizacion')->where('nroCotizacion', 'C003')->value('estado'));
+        $this->assertSame(CotizacionService::STATE_GENERADO, DB::table('cotizacion')->where('nroCotizacion', 'C004')->value('estado'));
+    }
 }

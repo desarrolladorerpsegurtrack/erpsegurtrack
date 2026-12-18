@@ -97,6 +97,11 @@
                         <i data-lucide="list-checks" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
                         Resumen de Asignaciones
                     </h2>
+                    @if(!empty($blockedEquipmentUnitKeys))
+                        <div class="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="status">
+                            Hay {{ count($blockedEquipmentUnitKeys) }} unidad(es) devuelta(s) o pendiente(s) de una etapa anterior. No se pueden confirmar aquí hasta que avancen desde esa etapa.
+                        </div>
+                    @endif
                     @if(isset($equipamiento) && count($equipamiento) > 0)
                         @php
                             $assignmentCategoryDefinitions = [
@@ -213,21 +218,35 @@
                                                     $rowCompletionKey = (string) $item->iddetalleCotizacion . ':' . $i;
                                                     $isPersistedUnit = isset($persistedUnitLookup[$rowCompletionKey]);
                                                     $isConfirmedRow = in_array($rowCompletionKey, $rowCompletionSelected ?? [], true);
+                                                    $returnInfo = $returnedEquipmentUnits[$rowCompletionKey] ?? [];
+                                                    $isReturnedUnit = ($returnInfo['status'] ?? '') === 'returned';
+                                                    $blockedReason = $blockedEquipmentUnitKeys[$rowCompletionKey] ?? null;
+                                                    $isBlockedUnit = $blockedReason !== null;
                                                 @endphp
                                                 @continue(isset($activeEquipmentUnitKeys) && !in_array($rowCompletionKey, $activeEquipmentUnitKeys, true) && empty($showCompletedViewHistory))
                                                 <tr data-persisted-unit="{{ $isPersistedUnit ? 'true' : 'false' }}" class="border-t border-slate-300 bg-white">
                                                     <td class="px-2 py-4 text-center">
-                                                        @if(($partialMode ?? false) && $isConfirmedRow)
+                                                        @if(($partialMode ?? false) && $isConfirmedRow && !$isBlockedUnit)
                                                             <input type="hidden" form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $rowCompletionKey }}">
                                                         @endif
                                                         <input type="checkbox" data-row-completion-item form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $rowCompletionKey }}"
                                                             class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
                                                             aria-label="Marcar fila {{ $i + 1 }} como completada"
-                                                            @checked($isPersistedUnit || in_array($rowCompletionKey, $rowCompletionSelected ?? [], true))
-                                                            @disabled($isPersistedUnit || (($partialMode ?? false) && $isConfirmedRow))>
+                                                            @checked(($partialMode ?? false)
+                                                                ? ($isConfirmedRow && !$isReturnedUnit && !$isBlockedUnit)
+                                                                : ($isPersistedUnit || ($isConfirmedRow && !$isBlockedUnit)))
+                                                            @disabled(($partialMode ?? false)
+                                                                ? ($isConfirmedRow || $isReturnedUnit || $isBlockedUnit)
+                                                                : ($isPersistedUnit || $isBlockedUnit))>
                                                     </td>
                                                     <td class="px-4 py-4 text-slate-900">
                                                         <div class="font-semibold">{{ $item->producto }}</div>
+                                                        @if($isReturnedUnit)
+                                                            <span class="mt-1 inline-flex rounded-full bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-800">Devuelto</span>
+                                                        @endif
+                                                        @if($isBlockedUnit)
+                                                            <span class="mt-1 inline-flex rounded-full bg-slate-200 px-2 py-1 text-xs font-semibold text-slate-700">{{ $blockedReason }}</span>
+                                                        @endif
                                                         <div class="mt-1 inline-flex max-w-full flex-wrap items-center gap-1 text-sm text-slate-900">
                                                             <span>IMEI: {{ $imeiRaw !== '' ? $imeiRaw : 'No asignado' }}</span>
                                                             <span role="button" tabindex="0" class="inline-flex cursor-pointer rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary" data-copy-value="{{ $imeiRaw !== '' ? $imeiRaw : 'No asignado' }}" aria-label="Copiar IMEI" title="Copiar IMEI">
@@ -320,7 +339,11 @@
                             @endif
                         </div>
                         <div class="mt-6 flex justify-end gap-3">
-                            @if(($canAdvance ?? false) && collect($equipamiento ?? [])->isNotEmpty() && !($readerMode ?? false))
+                            @if(
+                                (($canAdvance ?? false) || ($partialMode ?? false))
+                                && collect($equipamiento ?? [])->isNotEmpty()
+                                && !($readerMode ?? false)
+                            )
                                 <button type="submit"
                                     data-ticket-return
                                     class="inline-flex items-center justify-center rounded-md border border-danger bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition hover:bg-amber-100">
@@ -397,7 +420,7 @@
                 showConfirmModal(
                     isReturn ? 'Confirmar devolución' : 'Confirmación',
                     isReturn
-                        ? '¿Estás seguro que deseas devolver los equipos seleccionados a Despacho?'
+                        ? '¿Estás seguro que deseas devolver los equipos seleccionados?'
                         : '¿Deseas confirmar las filas marcadas? Las filas no marcadas quedarán pendientes.',
                     isReturn ? 'Sí, devolver' : (submitter ? submitter.textContent.trim() : 'Confirmar'),
                     () => {

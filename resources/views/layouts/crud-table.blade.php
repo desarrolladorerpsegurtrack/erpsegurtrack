@@ -823,7 +823,7 @@
                                                                                 </a>
                                                                             @endif
                                                                             @if($canAnularRoute)
-                                                                                <form method="POST" action="{{ $row->anularRoute }}" class="inline delete-confirmation-form mt-1" data-delete-mode="anular" data-relation-resource="{{ $listResource ?? '' }}" data-relation-record-id="{{ data_get($row, $identifierKey) }}">
+                                                                                <form method="POST" action="{{ $row->anularRoute }}" class="inline delete-confirmation-form mt-1" data-delete-mode="anular" data-relation-resource="{{ $listResource ?? '' }}" data-relation-record-id="{{ data_get($row, $identifierKey) }}" data-annul-count="{{ count($row->annulQuoteNumbers ?? []) }}" data-annul-quote-numbers="{{ implode(', ', $row->annulQuoteNumbers ?? [(string) data_get($row, $identifierKey)]) }}" data-annul-group="{{ $row->annulGroupLabel ?? '' }}">
                                                                                     @csrf
                                                                                     <button type="button" data-delete-open="true" class="cursor-pointer flex items-center p-2 transition duration-300 ease-in-out rounded-md hover:bg-slate-200/60 text-danger dark:bg-darkmode-600 dark:hover:bg-darkmode-400 dropdown-item w-full text-left @if($rowLockBlocked) opacity-50 cursor-not-allowed pointer-events-none @endif" @if($rowLockBlocked) disabled title="Bloqueado por {{ $rowLockOwner ?? 'otro usuario' }}" @endif>
                                                                                         <i data-tw-merge="" data-lucide="x-circle"  class="stroke-[1] mr-2 h-4 w-4"></i>
@@ -3778,6 +3778,15 @@
 
                 const isAnular = actionMode === 'anular';
                 const isApprove = actionMode === 'approve';
+                const annulQuoteNumbers = String(summary?.annulQuoteNumbers || '').trim();
+                const annulCount = Number(summary?.annulCount || 0);
+                const annulGroupLabel = summary?.annulGroupLabel || '';
+                const isGroupAnnulment = annulCount > 1 && annulGroupLabel;
+                const annulMessage = isGroupAnnulment
+                    ? `Vas a anular el grupo ${annulGroupLabel} (${annulCount} cotizaciones). Si continúas, todas quedarán anuladas.`
+                    : annulQuoteNumbers
+                        ? `Vas a anular la cotización "${annulQuoteNumbers}". Si continúas, quedará anulada.`
+                        : `Vas a anular "${recordLabel}". Si continúas, el registro quedará marcado como anulado.`;
                 deleteConfirmationTitle.textContent = isEdit
                     ? 'Confirmar edición'
                     : isAnular
@@ -3786,7 +3795,7 @@
                 deleteConfirmationMessage.textContent = isEdit
                     ? `Vas a actualizar "${recordLabel}". Si continúas, revisa las relaciones afectadas antes de guardar.`
                     : isAnular
-                        ? `Vas a anular "${recordLabel}". Si continuas, el registro quedará marcado como anulado.`
+                        ? annulMessage
                         : `Vas a eliminar "${recordLabel}". Si continúas, el sistema validará la integridad antes de borrar.`;
 
                 deleteConfirmationDetails.innerHTML = '';
@@ -3839,7 +3848,9 @@
                 deleteConfirmationHint.textContent = isEdit
                     ? 'Solo guarda cambios si ya verificaste que esta actualización no rompe relaciones.'
                     : isAnular
-                        ? 'Si confirmas, el registro quedará anulado.'
+                        ? isGroupAnnulment
+                            ? 'Si confirmas, se anularán todas las cotizaciones del grupo.'
+                            : 'Si confirmas, la cotización quedará anulada.'
                         : 'No se puede eliminar este registro mientras tenga relaciones activas.';
                 deleteConfirmationHint.classList.remove('hidden');
 
@@ -4010,8 +4021,16 @@
                 closeOpenDropdowns();
                 const resource = form.getAttribute('data-relation-resource') || document.getElementById('erp-list-resource')?.value || '';
                 const recordId = form.getAttribute('data-relation-record-id') || '';
-                const summary = resource && recordId ? await loadRelationSummary(resource, recordId) : { resource, recordId, recordLabel: null, relations: [] };
                 const actionMode = form.getAttribute('data-delete-mode') || 'delete';
+                let summary = resource && recordId ? await loadRelationSummary(resource, recordId) : { resource, recordId, recordLabel: null, relations: [] };
+                if (actionMode === 'anular' && form.hasAttribute('data-annul-quote-numbers')) {
+                    summary = {
+                        ...summary,
+                        annulCount: Number(form.dataset.annulCount || 0),
+                        annulQuoteNumbers: form.dataset.annulQuoteNumbers || '',
+                        annulGroupLabel: form.dataset.annulGroup || '',
+                    };
+                }
                 if (actionMode === 'aprobar') {
                     openApproveConfirmation(form, summary, actionMode);
                 } else {

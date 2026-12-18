@@ -2550,6 +2550,17 @@
                 }
             };
 
+            const realtimeResourceInput = document.getElementById('erp-realtime-resource');
+            if (realtimeResourceInput) {
+                window.addEventListener('erp-realtime-resource-changed', (event) => {
+                    if (event.detail?.resource !== realtimeResourceInput.value) {
+                        return;
+                    }
+
+                    fetchList(window.location.href);
+                });
+            }
+
             const handleSubmit = (event) => {
                 event.preventDefault();
                 updateFilterCount();

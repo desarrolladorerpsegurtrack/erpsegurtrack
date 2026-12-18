@@ -21,7 +21,7 @@ class ProgramacionesPermissionTest extends TestCase
         $this->assertSame('programaciones.operaciones', ErpPermission::normalizePermissionKey('programaciones.operacion'));
     }
 
-    public function test_operations_can_be_viewed_edited_or_attended_while_calendar_is_view_only(): void
+    public function test_operations_and_calendar_have_their_specific_action_permissions(): void
     {
         $matrix = RolePermissionMatrix::defaultMatrix();
 
@@ -29,11 +29,27 @@ class ProgramacionesPermissionTest extends TestCase
             ['ver' => false, 'editar' => false, 'atender' => false],
             $matrix['programaciones.operaciones']
         );
-        $this->assertSame(['ver' => false, 'exportar' => false], $matrix['programaciones.calendario']);
+        $this->assertSame(
+            ['ver' => false, 'crear' => false, 'editar' => false],
+            $matrix['programaciones.calendario']
+        );
         $this->assertSame(
             'atender',
             ErpPermission::inferActionFromRouteName('modules.programaciones.operaciones.attend', 'POST')
         );
+
+        $selected = RolePermissionMatrix::extractSelectedPermissions([
+            'programaciones.calendario' => [
+                'crear' => true,
+                'editar' => true,
+                'exportar' => true,
+            ],
+        ]);
+
+        $this->assertSame([
+            ['modulo' => 'programaciones.calendario', 'accion' => 'crear'],
+            ['modulo' => 'programaciones.calendario', 'accion' => 'editar'],
+        ], $selected);
     }
 
     public function test_atender_is_only_available_for_programaciones_operaciones(): void

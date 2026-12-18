@@ -342,38 +342,30 @@ class CotizacionService
                     ->map(fn ($quote): string => trim((string) ($quote->batch_id ?? '')) ?: (string) $quote->nroCotizacion)
                     ->unique()
                     ->values();
-                $quotationOperationIds = DB::table('tipooperacion')
-                    ->whereIn('nomenclatura', ['CT', 'NI'])
-                    ->orWhere('detalle', 'like', '%Cotizaci%')
-                    ->orWhere('detalle', 'like', '%Nuevo Ingreso%')
-                    ->pluck('idtipoOperacion');
                 $ticketsToClose = collect();
 
-                if ($quotationOperationIds->isNotEmpty()) {
-                    if ($references->isNotEmpty()) {
-                        $ticketsToClose = DB::table('ticket')
-                            ->whereIn('pedidoReferencia', $references->all())
-                            ->whereIn('tipoOperacion_idtipoOperacion', $quotationOperationIds)
-                            ->orderBy('idticket')
-                            ->lockForUpdate()
-                            ->get(['idticket', 'estado']);
+                if ($references->isNotEmpty()) {
+                    $ticketsToClose = DB::table('ticket')
+                        ->whereIn('pedidoReferencia', $references->all())
+                        ->orderBy('idticket')
+                        ->lockForUpdate()
+                        ->get(['idticket', 'estado']);
 
-                        $hasFinalizedTicket = $ticketsToClose->contains(
-                            fn ($ticket): bool => in_array(
-                                mb_strtolower(trim((string) ($ticket->estado ?? ''))),
-                                ['resuelto', 'cancelado'],
-                                true
-                            )
-                        );
+                    $hasFinalizedTicket = $ticketsToClose->contains(
+                        fn ($ticket): bool => in_array(
+                            mb_strtolower(trim((string) ($ticket->estado ?? ''))),
+                            ['resuelto', 'cancelado'],
+                            true
+                        )
+                    );
 
-                        if ($hasFinalizedTicket) {
-                            return [
-                                'success' => false,
-                                'message' => 'No se puede anular la cotización porque la gestión asociada ya está finalizada.',
-                                'quote_ids' => [],
-                                'ticket_ids' => [],
-                            ];
-                        }
+                    if ($hasFinalizedTicket) {
+                        return [
+                            'success' => false,
+                            'message' => 'No se puede anular la cotización porque la gestión asociada ya está finalizada.',
+                            'quote_ids' => [],
+                            'ticket_ids' => [],
+                        ];
                     }
                 }
 

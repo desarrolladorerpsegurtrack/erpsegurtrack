@@ -33,6 +33,8 @@
 @endpush
 
 @push('modals')
+    <input type="hidden" id="erp-realtime-resource" value="ticket">
+
     <div
         id="dispatch-detail-modal"
         class="fixed inset-0 hidden flex items-center justify-center px-4 py-6 backdrop-blur-sm"

@@ -11,6 +11,11 @@ Route::middleware('erp.module:tickets')->group(function () {
     Route::get('/modulos/tickets/crear', [TicketsController::class, 'create'])->name('modules.tickets.create');
     Route::get('/modulos/tickets/latest-row', [TicketsController::class, 'latestRow'])->name('modules.tickets.latestRow');
     Route::post('/modulos/tickets', [TicketsController::class, 'store'])->name('modules.tickets.store');
+    Route::get('/modulos/tickets/{ticketId}/combustible/{componentKey}/descargar', [TicketsController::class, 'downloadFuelCsv'])
+        ->where('componentKey', '[A-Za-z0-9_-]+')
+        ->name('modules.tickets.fuel-csv.download');
+    Route::get('/modulos/tickets/{ticketId}/credenciales/{detailId}/informe', [TicketsController::class, 'downloadCredentialReport'])
+        ->name('modules.tickets.credential-report.download');
     Route::get('/modulos/tickets/{ticketId}/vistas/{vistaId}', [TicketsController::class, 'showVista'])->name('modules.tickets.show.vista');
     Route::get('/modulos/tickets/{ticketId}/vistas/{vistaId}/opciones', [TicketsController::class, 'refreshAssignmentOptions'])
         ->name('modules.tickets.assignment-options');

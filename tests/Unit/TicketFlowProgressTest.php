@@ -57,6 +57,147 @@ class TicketFlowProgressTest extends TestCase
         $this->assertFalse(TicketFlowProgress::isComplete($rules[0], $progress));
     }
 
+    public function test_accessory_installation_views_follow_their_own_sequence_and_allow_ready_partial_batches(): void
+    {
+        $rules = new Collection([
+            (object) ['idflujoregla' => 8, 'vista_idvista' => 8],
+            (object) ['idflujoregla' => 9, 'vista_idvista' => 9],
+            (object) ['idflujoregla' => 10, 'vista_idvista' => 10],
+            (object) ['idflujoregla' => 11, 'vista_idvista' => 11],
+            (object) ['idflujoregla' => 12, 'vista_idvista' => 12],
+            (object) ['idflujoregla' => 13, 'vista_idvista' => 13],
+        ]);
+        $progress = [8 => 'pendiente'];
+
+        $this->assertFalse(TicketFlowProgress::isAccessoryInstallationEligible($rules[1], $rules, $progress, false));
+        $this->assertTrue(TicketFlowProgress::isAccessoryInstallationEligible($rules[1], $rules, $progress, true));
+
+        $progress[9] = 'completado';
+        $this->assertTrue(TicketFlowProgress::isAccessoryInstallationEligible($rules[2], $rules, $progress, true));
+        $this->assertFalse(TicketFlowProgress::isAccessoryInstallationEligible($rules[3], $rules, $progress, true));
+
+        $progress[9] = 'parcial';
+        $this->assertTrue(TicketFlowProgress::isAccessoryInstallationEligible($rules[2], $rules, $progress, true));
+
+        $progress[10] = 'completado';
+        $this->assertTrue(TicketFlowProgress::isAccessoryInstallationEligible($rules[3], $rules, $progress, true));
+        $progress[11] = 'completado';
+        $this->assertTrue(TicketFlowProgress::isAccessoryInstallationEligible($rules[4], $rules, $progress, true));
+        $progress[12] = 'completado';
+        $this->assertTrue(TicketFlowProgress::isAccessoryInstallationEligible($rules[5], $rules, $progress, true));
+
+        $this->assertFalse(TicketFlowProgress::isAccessoryInstallationEligible(
+            $rules[5],
+            $rules,
+            [8 => 'pendiente', 9 => 'pendiente', 10 => 'pendiente', 11 => 'pendiente', 12 => 'pendiente'],
+            false
+        ));
+    }
+
+    public function test_controller_applies_the_nia_sequence_without_changing_other_operation_types(): void
+    {
+        $rules = new Collection([
+            (object) ['idflujoregla' => 8, 'vista_idvista' => 8],
+            (object) ['idflujoregla' => 9, 'vista_idvista' => 9],
+            (object) ['idflujoregla' => 10, 'vista_idvista' => 10],
+            (object) ['idflujoregla' => 11, 'vista_idvista' => 11],
+        ]);
+        $controller = app(TicketsController::class);
+        $method = new \ReflectionMethod(TicketsController::class, 'isViewEligibleForTicket');
+        $ticket = (object) [
+            'tipoOperacion_idtipoOperacion' => 13,
+            'temp_data' => json_encode([
+                'operation_13' => [
+                    'view_8' => [
+                        'assignments' => [[
+                            'ready' => true,
+                            'processed' => false,
+                            'selected_items' => ['21_unit_1'],
+                        ]],
+                    ],
+                ],
+            ]),
+        ];
+        $ticketWithoutReadyBatch = (object) [
+            'tipoOperacion_idtipoOperacion' => 13,
+            'temp_data' => json_encode([
+                'operation_13' => [
+                    'view_8' => [
+                        'assignments' => [[
+                            'ready' => false,
+                            'processed' => false,
+                            'selected_items' => ['21_unit_1'],
+                        ]],
+                    ],
+                ],
+            ]),
+        ];
+
+        $this->assertFalse($method->invoke(
+            $controller,
+            $rules[1],
+            $rules,
+            [8 => 'pendiente'],
+            $ticketWithoutReadyBatch,
+            42
+        ));
+        $this->assertTrue($method->invoke($controller, $rules[1], $rules, [8 => 'pendiente'], $ticket, 42));
+        $this->assertFalse($method->invoke($controller, $rules[2], $rules, [8 => 'pendiente'], $ticket, 42));
+        $this->assertTrue($method->invoke(
+            $controller,
+            $rules[2],
+            $rules,
+            [8 => 'pendiente', 9 => 'completado'],
+            $ticket,
+            42
+        ));
+        $this->assertFalse($method->invoke(
+            $controller,
+            $rules[3],
+            $rules,
+            [8 => 'pendiente', 9 => 'completado'],
+            $ticket,
+            42
+        ));
+
+        $otherOperationTicket = (object) ['tipoOperacion_idtipoOperacion' => 15, 'temp_data' => '{}'];
+        $this->assertTrue($method->invoke($controller, $rules[3], $rules, [], $otherOperationTicket, 42));
+    }
+
+    public function test_nia_view_eight_reports_partial_or_complete_from_ready_vehicles(): void
+    {
+        $controller = app(TicketsController::class);
+        $method = new \ReflectionMethod(TicketsController::class, 'applyRowCompletionProgress');
+
+        $rules = new Collection([
+            (object) ['idflujoregla' => 8, 'vista_idvista' => 8],
+            (object) ['idflujoregla' => 9, 'vista_idvista' => 9],
+        ]);
+        $partialSnapshot = [
+            8 => [
+                'total' => 5,
+                'completed' => 1,
+                'persistedCompleted' => 0,
+                'missing' => 4,
+                'saved' => true,
+            ],
+        ];
+        $partialProgress = $method->invoke($controller, [], $rules, $partialSnapshot);
+        $this->assertSame('parcial', $partialProgress[8]);
+
+        $completeSnapshot = [
+            8 => [
+                'total' => 5,
+                'completed' => 5,
+                'persistedCompleted' => 5,
+                'missing' => 0,
+                'saved' => true,
+            ],
+        ];
+        $completeProgress = $method->invoke($controller, [], $rules, $completeSnapshot);
+        $this->assertSame('completado', $completeProgress[8]);
+    }
+
     public function test_completed_view_can_be_edited_until_two_later_views_are_completed(): void
     {
         $rules = new Collection([

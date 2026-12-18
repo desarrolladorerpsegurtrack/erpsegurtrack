@@ -736,6 +736,41 @@ class TicketVehicleCreationValidationTest extends TestCase
         $this->assertSame('NEW-456', $storedTempData['vehiculos'][0]['placa']);
     }
 
+    public function test_ticket_vehicle_creation_rejects_a_plate_reserved_by_another_open_ticket(): void
+    {
+        $this->createSchema();
+        DB::table('cliente')->insert(['idcliente' => 'CLIENT-1']);
+        DB::table('cotizacion')->insert([
+            'nroCotizacion' => 'Q-100',
+            'batch_id' => null,
+            'cliente_idcliente' => 'CLIENT-1',
+        ]);
+        DB::table('ticket')->insert([
+            [
+                'idticket' => 10,
+                'pedidoReferencia' => 'Q-100',
+                'temp_data' => null,
+            ],
+            [
+                'idticket' => 11,
+                'pedidoReferencia' => 'Q-100',
+                'temp_data' => json_encode(['vehiculos' => [['placa' => ' kg45sx ']]]),
+            ],
+        ]);
+        DB::table('tipovehiculo')->insert(['idtipoVehiculo' => 1]);
+
+        $response = app(TicketsController::class)->storeVehiculo($this->request([
+            'ticket_id' => 10,
+            'placa' => 'KG45SX',
+            'cliente_idcliente' => 'CLIENT-1',
+            'tipoUnidad_idtable1' => 1,
+        ]));
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertFalse($response->getData(true)['success']);
+        $this->assertStringContainsString('reservada en otra Gestión', $response->getData(true)['message']);
+    }
+
     public function test_show_preserves_flash_success_when_redirecting_to_ticket_list(): void
     {
         $this->createSchema();

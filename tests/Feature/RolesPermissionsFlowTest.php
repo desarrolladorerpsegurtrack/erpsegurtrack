@@ -144,7 +144,7 @@ class RolesPermissionsFlowTest extends TestCase
         $this->assertDatabaseMissing('inforol', ['rol_idrol' => $createdRole->idrol]);
     }
 
-    public function test_permissions_matrix_shows_atender_only_for_programaciones_operaciones(): void
+    public function test_permissions_matrix_shows_specific_programaciones_actions(): void
     {
         $this->withRolesSession();
 
@@ -153,10 +153,12 @@ class RolesPermissionsFlowTest extends TestCase
         $response->assertOk();
         $response->assertSee('name="permissions[programaciones.operaciones][atender]"', false);
         $response->assertSee('name="permissions[programaciones.operaciones][editar]"', false);
+        $response->assertSee('name="permissions[programaciones.calendario][crear]"', false);
+        $response->assertSee('name="permissions[programaciones.calendario][editar]"', false);
         $response->assertDontSee('name="permissions[configuracion.estado][atender]"', false);
         $response->assertDontSee('name="permissions[personal][atender]"', false);
         $response->assertDontSee('name="permissions[programaciones.calendario][atender]"', false);
-        $response->assertDontSee('name="permissions[programaciones.calendario][editar]"', false);
+        $response->assertDontSee('name="permissions[programaciones.calendario][exportar]"', false);
     }
 
     public function test_roles_can_assign_lineas_chips_cargar_y_bajar_numeros_permissions(): void

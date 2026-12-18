@@ -3,16 +3,19 @@
 namespace Tests\Feature;
 
 use App\Http\Middleware\EnsureErpAuthenticated;
+use App\Http\Controllers\TicketsController;
 use App\Services\OperacionesProgramacionService;
 use App\Services\TicketsService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
@@ -70,6 +73,7 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             $table->string('coordenadas', 25)->nullable();
             $table->string('estado', 1)->nullable();
             $table->string('observacion', 200)->nullable();
+            $table->string('imagen', 50)->nullable();
         });
         Schema::create('complementoOperacion', function (Blueprint $table): void {
             $table->increments('idcomplementoOperacion');
@@ -130,6 +134,7 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             $table->unsignedInteger('tipoElemento_idtipoElemento');
             $table->unsignedInteger('modelo_idmodelo')->nullable();
             $table->string('detalle', 200)->nullable();
+            $table->string('usaRedMovil', 3)->nullable();
         });
         Schema::create('elementoalmacen', function (Blueprint $table): void {
             $table->string('imei', 50)->primary();
@@ -241,6 +246,598 @@ class ProgramacionesOperacionesCrudTest extends TestCase
         ]);
     }
 
+    public function test_completed_accessory_installation_view_eight_creates_one_pending_operation(): void
+    {
+        DB::table('tipooperacion')->insert([
+            'idtipoOperacion' => TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID,
+            'nomenclatura' => 'NIA',
+            'detalle' => 'Instalación de accesorios',
+        ]);
+        DB::table('ticket')->insert([
+            'idticket' => 13,
+            'pedidoReferencia' => 'PED-NIA-13',
+            'tipoOperacion_idtipoOperacion' => TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID,
+            'temp_data' => json_encode([
+                'operation_13' => [
+                    'view_8' => [
+                        'assignments' => [
+                            [
+                                'vehicle_plate' => 'ABC-123',
+                                'ready' => true,
+                                'selected_items' => ['10_unit_1'],
+                            ],
+                            [
+                                'vehicle_plate' => 'XYZ-789',
+                                'ready' => true,
+                                'selected_items' => ['11_unit_1'],
+                            ],
+                        ],
+                        'vehicle_configurations' => [
+                            [
+                                'vehicle_plate' => 'ABC-123',
+                                'ready' => true,
+                                'selected_items' => ['10_unit_1'],
+                                'fecha_inicio' => '2026-12-17T08:00',
+                                'fecha_fin' => '2026-12-17T18:00',
+                                'ubicacion' => 'Ubicación por vehículo',
+                                'latitud' => '-12.04',
+                                'longitud' => '-77.03',
+                                'contacto_idcontacto' => '22',
+                            ],
+                            [
+                                'vehicle_plate' => 'XYZ-789',
+                                'ready' => true,
+                                'selected_items' => ['11_unit_1'],
+                                'fecha_inicio' => '2026-12-18T08:00',
+                                'fecha_fin' => '2026-12-18T18:00',
+                                'ubicacion' => 'Ubicación general',
+                                'latitud' => '-12.05',
+                                'longitud' => '-77.04',
+                                'contacto_idcontacto' => '11',
+                            ],
+                        ],
+                    ],
+                ],
+            ], JSON_UNESCAPED_UNICODE),
+        ]);
+        DB::table('historialflujo')->insert([
+            'ticket_idticket' => 13,
+            'vista_idvista' => 8,
+            'resultado' => 'completado',
+        ]);
+
+        $service = app(TicketsService::class);
+        $operationId = $service->ensureOperationForCompletedAccessoryInstallationView8(13);
+
+        $this->assertNotNull($operationId);
+        $this->assertSame(
+            $operationId,
+            $service->ensureOperationForCompletedAccessoryInstallationView8(13)
+        );
+        $this->assertDatabaseCount('operacion', 1);
+        $this->assertDatabaseHas('operacion', [
+            'idoperacion' => $operationId,
+            'ticket_idticket' => 13,
+            'pedidoReferencia' => 'PED-NIA-13',
+            'estado' => '0',
+            'detalle' => 'Instalación de accesorio en unidad existente: ABC-123, XYZ-789',
+        ]);
+        $this->assertDatabaseCount('detalleOperacion', 2);
+        $this->assertDatabaseHas('detalleOperacion', [
+            'operacion_idoperacion' => $operationId,
+            'detalleCotizacion_iddetalleCotizacion' => 10,
+            'vehiculo_placa' => 'ABC-123',
+            'locacion' => 'Ubicación por vehículo',
+            'coordenadas' => '-12.04,-77.03',
+        ]);
+        $this->assertDatabaseHas('detalleOperacion', [
+            'operacion_idoperacion' => $operationId,
+            'detalleCotizacion_iddetalleCotizacion' => 11,
+            'vehiculo_placa' => 'XYZ-789',
+            'locacion' => 'Ubicación general',
+        ]);
+    }
+
+    public function test_partial_accessory_installation_view_eight_creates_details_only_for_ready_rows(): void
+    {
+        DB::table('tipooperacion')->insert([
+            'idtipoOperacion' => TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID,
+            'nomenclatura' => 'NIA',
+            'detalle' => 'Instalación de accesorios',
+        ]);
+        DB::table('ticket')->insert([
+            'idticket' => 13,
+            'pedidoReferencia' => 'PED-NIA-13',
+            'tipoOperacion_idtipoOperacion' => TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID,
+            'temp_data' => json_encode([
+                'operation_13' => [
+                    'view_8' => [
+                        'assignments' => [
+                            ['vehicle_plate' => 'ABC-123', 'ready' => true, 'selected_items' => ['10_unit_1']],
+                            ['vehicle_plate' => 'XYZ-789', 'ready' => false, 'selected_items' => ['11_unit_1']],
+                        ],
+                        'vehicle_configurations' => [
+                            [
+                                'vehicle_plate' => 'ABC-123',
+                                'ready' => true,
+                                'selected_items' => ['10_unit_1'],
+                                'fecha_inicio' => '2026-12-17T08:00',
+                                'fecha_fin' => '2026-12-17T18:00',
+                                'ubicacion' => 'Lima',
+                                'latitud' => '-12.04',
+                                'longitud' => '-77.03',
+                                'contacto_idcontacto' => '22',
+                            ],
+                            [
+                                'vehicle_plate' => 'XYZ-789',
+                                'ready' => false,
+                                'selected_items' => ['11_unit_1'],
+                                'fecha_inicio' => '2026-12-18T08:00',
+                                'fecha_fin' => '2026-12-18T18:00',
+                                'ubicacion' => 'Lima',
+                                'latitud' => '-12.05',
+                                'longitud' => '-77.04',
+                                'contacto_idcontacto' => '11',
+                            ],
+                        ],
+                    ],
+                ],
+            ], JSON_UNESCAPED_UNICODE),
+        ]);
+        DB::table('historialflujo')->insert([
+            'ticket_idticket' => 13,
+            'vista_idvista' => 8,
+            'detalle' => 'Avance parcial: lote de vehículos NIA',
+            'resultado' => 'pendiente',
+        ]);
+
+        $operationId = app(TicketsService::class)->ensureOperationForCompletedAccessoryInstallationView8(13);
+
+        $this->assertNotNull($operationId);
+        $this->assertDatabaseCount('detalleOperacion', 1);
+        $this->assertDatabaseHas('detalleOperacion', [
+            'operacion_idoperacion' => $operationId,
+            'detalleCotizacion_iddetalleCotizacion' => 10,
+            'vehiculo_placa' => 'ABC-123',
+        ]);
+        $this->assertDatabaseMissing('detalleOperacion', [
+            'operacion_idoperacion' => $operationId,
+            'detalleCotizacion_iddetalleCotizacion' => 11,
+            'vehiculo_placa' => 'XYZ-789',
+        ]);
+    }
+
+    public function test_accessory_installation_view_twelve_finalizes_devices_and_marks_vehicle_processed(): void
+    {
+        Schema::create('dispositivocliente', function (Blueprint $table): void {
+            $table->string('iddispositivoCliente', 50)->primary();
+            $table->string('vehiculo_placa', 20)->nullable();
+            $table->string('marcaDispositivo', 50)->nullable();
+            $table->string('modeloDispositivo', 100)->nullable();
+            $table->dateTime('fechaInstalacion')->nullable();
+            $table->string('estado', 1)->nullable();
+        });
+        DB::table('tipooperacion')->insert([
+            'idtipoOperacion' => TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID,
+            'nomenclatura' => 'NIA',
+            'detalle' => 'Instalación de accesorios',
+        ]);
+        DB::table('vehiculo')->insert(['placa' => 'ABC-123']);
+        DB::table('ticket')->insert([
+            'idticket' => 13,
+            'pedidoReferencia' => 'PED-NIA-13',
+            'tipoOperacion_idtipoOperacion' => TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID,
+            'temp_data' => json_encode([
+                'operation_13' => [
+                    'view_8' => [
+                        'assignments' => [[
+                            'vehicle_plate' => 'ABC-123',
+                            'ready' => true,
+                            'processed' => false,
+                            'selected_items' => ['21_unit_1'],
+                        ], [
+                            'vehicle_plate' => 'XYZ-789',
+                            'ready' => true,
+                            'processed' => false,
+                            'selected_items' => ['22_unit_1'],
+                        ]],
+                    ],
+                ],
+            ], JSON_UNESCAPED_UNICODE),
+        ]);
+        $operationId = (int) DB::table('operacion')->insertGetId([
+            'ticket_idticket' => 13,
+            'pedidoReferencia' => 'PED-NIA-13',
+            'estado' => '0',
+        ]);
+        $detailOperationId = (int) DB::table('detalleOperacion')->insertGetId([
+            'operacion_idoperacion' => $operationId,
+            'detalleCotizacion_iddetalleCotizacion' => 21,
+            'vehiculo_placa' => 'ABC-123',
+            'estado' => '0',
+        ]);
+        DB::table('complementoOperacion')->insert([
+            'detalleOperacion_iddetalleOperacion' => $detailOperationId,
+            'marca' => 'Marca test',
+            'modelo' => 'Modelo test',
+            'identificador' => 'IMEI-NIA-21',
+        ]);
+
+        app(TicketsService::class)->persistAccessoryInstallationView12Statuses(
+            13,
+            [[
+                'completion_key' => '21|ABC-123',
+                'service_id' => 21,
+                'plate' => 'ABC-123',
+                'detail_operation_ids' => [$detailOperationId],
+            ]],
+            ['21|ABC-123' => '2'],
+            'Instalado correctamente'
+        );
+
+        $storedTempData = json_decode((string) DB::table('ticket')->where('idticket', 13)->value('temp_data'), true);
+        $this->assertTrue(data_get($storedTempData, 'operation_13.view_8.assignments.0.processed'));
+        $this->assertDatabaseHas('detalleOperacion', [
+            'iddetalleOperacion' => $detailOperationId,
+            'estado' => '2',
+            'observacion' => 'Instalado correctamente',
+        ]);
+        $this->assertDatabaseHas('dispositivocliente', [
+            'iddispositivoCliente' => 'IMEI-NIA-21',
+            'vehiculo_placa' => 'ABC-123',
+            'estado' => '1',
+        ]);
+        $this->assertDatabaseHas('operacion', [
+            'idoperacion' => $operationId,
+            'estado' => '1',
+        ]);
+
+        $nextDetailId = (int) DB::table('detalleOperacion')->insertGetId([
+            'operacion_idoperacion' => $operationId,
+            'detalleCotizacion_iddetalleCotizacion' => 22,
+            'vehiculo_placa' => 'XYZ-789',
+            'estado' => '0',
+        ]);
+        app(TicketsService::class)->persistAccessoryInstallationView12Statuses(
+            13,
+            [[
+                'completion_key' => '22|XYZ-789',
+                'service_id' => 22,
+                'plate' => 'XYZ-789',
+                'detail_operation_ids' => [$nextDetailId],
+            ]],
+            ['22|XYZ-789' => '2'],
+            'Instalado correctamente'
+        );
+
+        $storedTempData = json_decode((string) DB::table('ticket')->where('idticket', 13)->value('temp_data'), true);
+        $this->assertTrue(data_get($storedTempData, 'operation_13.view_8.assignments.1.processed'));
+        $this->assertDatabaseHas('operacion', [
+            'idoperacion' => $operationId,
+            'estado' => '2',
+        ]);
+    }
+
+    public function test_accessory_installation_view_nine_persists_component_imeis_on_operation_details(): void
+    {
+        DB::table('tipooperacion')->insert([
+            'idtipoOperacion' => TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID,
+            'nomenclatura' => 'NIA',
+            'detalle' => 'Instalación de accesorios',
+        ]);
+        DB::table('ticket')->insert([
+            'idticket' => 13,
+            'pedidoReferencia' => 'PED-NIA-13',
+            'tipoOperacion_idtipoOperacion' => TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID,
+            'temp_data' => json_encode(['operation_13' => ['view_8' => []]], JSON_UNESCAPED_UNICODE),
+        ]);
+        $operationId = (int) DB::table('operacion')->insertGetId([
+            'ticket_idticket' => 13,
+            'pedidoReferencia' => 'PED-NIA-13',
+            'estado' => '0',
+        ]);
+        $sensorDetailId = (int) DB::table('detalleOperacion')->insertGetId([
+            'operacion_idoperacion' => $operationId,
+            'detalleCotizacion_iddetalleCotizacion' => 21,
+            'vehiculo_placa' => 'ABC-123',
+        ]);
+        $accessoryDetailId = (int) DB::table('detalleOperacion')->insertGetId([
+            'operacion_idoperacion' => $operationId,
+            'detalleCotizacion_iddetalleCotizacion' => 22,
+            'vehiculo_placa' => 'ABC-123',
+        ]);
+        $brandId = (int) DB::table('marca')->insertGetId(['nombreMarca' => 'Marca test']);
+        $modelId = (int) DB::table('modelo')->insertGetId([
+            'marca_idmarca' => $brandId,
+            'nombreModelo' => 'Modelo test',
+        ]);
+        DB::table('almacen')->insert([
+            ['idalmacen' => 31, 'tipoElemento_idtipoElemento' => 1, 'modelo_idmodelo' => $modelId],
+            ['idalmacen' => 32, 'tipoElemento_idtipoElemento' => 1, 'modelo_idmodelo' => $modelId],
+        ]);
+
+        $components = [
+            [
+                'detailId' => 21,
+                'unitIndex' => 1,
+                'detailOperationId' => $sensorDetailId,
+                'almacenId' => 31,
+                'vehicle_plate' => 'ABC-123',
+            ],
+            [
+                'detailId' => 22,
+                'unitIndex' => 1,
+                'detailOperationId' => $accessoryDetailId,
+                'almacenId' => 32,
+                'vehicle_plate' => 'XYZ-789',
+            ],
+        ];
+        $imeis = [
+            '21' => ['1' => 'SENSOR-IMEI-21'],
+            '22' => ['1' => 'ACCESSORY-IMEI-22'],
+        ];
+
+        app(TicketsService::class)->persistAccessoryInstallationView9Imeis(
+            13,
+            ['accessoryInstallationDispatchComponents' => $components],
+            $imeis,
+            ['ABC-123']
+        );
+
+        $this->assertDatabaseHas('complementoOperacion', [
+            'detalleOperacion_iddetalleOperacion' => $sensorDetailId,
+            'marca' => 'Marca test',
+            'modelo' => 'Modelo test',
+            'identificador' => 'SENSOR-IMEI-21',
+        ]);
+        $this->assertDatabaseMissing('complementoOperacion', [
+            'detalleOperacion_iddetalleOperacion' => $accessoryDetailId,
+            'identificador' => 'ACCESSORY-IMEI-22',
+        ]);
+        $storedTempData = json_decode((string) DB::table('ticket')->where('idticket', 13)->value('temp_data'), true);
+        $this->assertSame(
+            'SENSOR-IMEI-21',
+            data_get($storedTempData, 'operation_13.view_9.component_imeis.21.1')
+        );
+        $this->assertNull(data_get($storedTempData, 'operation_13.view_9.component_imeis.22.1'));
+        $this->assertSame(
+            ['ABC-123'],
+            data_get($storedTempData, 'operation_13.view_9.selected_vehicle_plates')
+        );
+    }
+
+    public function test_accessory_installation_view_nine_loads_component_imeis_for_each_vehicle(): void
+    {
+        Schema::table('elementoalmacen', function (Blueprint $table): void {
+            $table->string('estado', 1)->nullable();
+        });
+        Schema::create('dispositivocliente', function (Blueprint $table): void {
+            $table->string('iddispositivoCliente', 50)->primary();
+            $table->string('estado', 1)->nullable();
+        });
+        Schema::create('serviciocliente', function (Blueprint $table): void {
+            $table->increments('idservicioCliente');
+            $table->string('estado', 20)->nullable();
+        });
+        Schema::create('detalle_serviciodispositivo', function (Blueprint $table): void {
+            $table->increments('iddetalleServicioDispositivo');
+            $table->string('dispositivoCliente_iddispositivoCliente', 50);
+            $table->unsignedInteger('servicioCliente_idservicioCliente');
+            $table->unsignedInteger('estado')->nullable();
+        });
+        DB::table('tipooperacion')->insert([
+            'idtipoOperacion' => TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID,
+            'nomenclatura' => 'NIA',
+            'detalle' => 'Instalación de accesorios',
+        ]);
+        DB::table('ticket')->insert([
+            'idticket' => 13,
+            'pedidoReferencia' => 'PED-NIA-13',
+            'tipoOperacion_idtipoOperacion' => TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID,
+            'temp_data' => json_encode(['operation_13' => ['view_8' => []]], JSON_UNESCAPED_UNICODE),
+        ]);
+        $operationId = (int) DB::table('operacion')->insertGetId([
+            'ticket_idticket' => 13,
+            'pedidoReferencia' => 'PED-NIA-13',
+            'estado' => '0',
+        ]);
+        foreach ([21, 22] as $detailId) {
+            DB::table('detalleOperacion')->insert([
+                'operacion_idoperacion' => $operationId,
+                'detalleCotizacion_iddetalleCotizacion' => $detailId,
+                'vehiculo_placa' => 'ABC-123',
+            ]);
+        }
+        DB::table('elementoalmacen')->insert([
+            ['imei' => 'SENSOR-IMEI-21', 'dispositivo_iddispositivo' => 31, 'estado' => '1'],
+            ['imei' => 'ACCESSORY-IMEI-22', 'dispositivo_iddispositivo' => 32, 'estado' => '1'],
+        ]);
+
+        $categorizedItems = [
+            'sensors' => [(object) [
+                'assignment_key' => '21_unit_1',
+                'iddetalleCotizacion' => 21,
+                'almacen_idalmacen' => 31,
+                'producto' => 'Sensor',
+            ]],
+            'accessories' => [(object) [
+                'assignment_key' => '22_unit_1',
+                'iddetalleCotizacion' => 22,
+                'almacen_idalmacen' => 32,
+                'producto' => 'Accesorio',
+            ]],
+        ];
+        $assignments = [[
+            'vehicle_plate' => 'ABC-123',
+            'ready' => true,
+            'selected_items' => ['21_unit_1', '22_unit_1'],
+        ]];
+        $service = app(TicketsService::class);
+        $builder = new \ReflectionMethod($service, 'buildAccessoryInstallationDispatchData');
+        $dispatchData = $builder->invoke(
+            $service,
+            13,
+            $categorizedItems,
+            $assignments,
+            collect([(object) ['placa' => 'ABC-123', 'plataforma' => 'GPS']]),
+            ['operation_13' => ['view_9' => []]]
+        );
+
+        $this->assertNull($dispatchData['error']);
+        $this->assertSame('GPS', $dispatchData['rows'][0]['platform']);
+        $this->assertSame('SENSOR-IMEI-21', $dispatchData['rows'][0]['sensors'][0]['availableImeis'][0]);
+        $this->assertSame('ACCESSORY-IMEI-22', $dispatchData['rows'][0]['accessories'][0]['availableImeis'][0]);
+        $this->assertCount(2, $dispatchData['components']);
+    }
+
+    public function test_accessory_installation_operation_attendance_exposes_selected_vehicle_items(): void
+    {
+        DB::table('tipooperacion')->insert([
+            'idtipoOperacion' => TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID,
+            'nomenclatura' => 'NIA',
+            'detalle' => 'Instalación de accesorios',
+        ]);
+        DB::table('tipoelemento')->insert([
+            'idtipoElemento' => 5,
+            'nombre' => 'Accesorio',
+        ]);
+        DB::table('almacen')->insert([
+            'idalmacen' => 31,
+            'tipoElemento_idtipoElemento' => 5,
+            'detalle' => 'Memoria SSD',
+        ]);
+        DB::table('detallecotizacion')->insert([
+            'iddetalleCotizacion' => 21,
+            'cotizacion_nroCotizacion' => 'COT-NIA',
+            'almacen_idalmacen' => 31,
+            'cantidad' => 1,
+        ]);
+        DB::table('ticket')->insert([
+            'idticket' => 13,
+            'pedidoReferencia' => 'COT-NIA',
+            'tipoOperacion_idtipoOperacion' => TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID,
+            'estado' => 'En proceso',
+            'temp_data' => json_encode([
+                'operation_13' => [
+                    'view_8' => [
+                        'location' => [
+                            'fecha_inicio' => '2026-12-17T08:00',
+                            'fecha_fin' => '2026-12-17T18:00',
+                            'ubicacion' => 'Lima',
+                            'latitud' => '-12.04',
+                            'longitud' => '-77.03',
+                        ],
+                        'assignments' => [[
+                            'vehicle_plate' => 'ABC-123',
+                            'ready' => true,
+                            'selected_items' => ['21_unit_1'],
+                        ]],
+                        'vehicle_configurations' => [[
+                            'vehicle_plate' => 'ABC-123',
+                            'fecha_inicio' => '2026-12-17T08:00',
+                            'fecha_fin' => '2026-12-17T18:00',
+                            'ubicacion' => 'Lima',
+                            'latitud' => '-12.04',
+                            'longitud' => '-77.03',
+                        ]],
+                    ],
+                ],
+            ], JSON_UNESCAPED_UNICODE),
+        ]);
+        $operationId = (int) DB::table('operacion')->insertGetId([
+            'ticket_idticket' => 13,
+            'pedidoReferencia' => 'COT-NIA',
+            'estado' => '0',
+        ]);
+        $detailId = (int) DB::table('detalleOperacion')->insertGetId([
+            'operacion_idoperacion' => $operationId,
+            'detalleCotizacion_iddetalleCotizacion' => 21,
+            'vehiculo_placa' => 'ABC-123',
+            'estado' => '0',
+        ]);
+        DB::table('complementoOperacion')->insert([
+            'detalleOperacion_iddetalleOperacion' => $detailId,
+            'identificador' => 'IMEI-NIA-21',
+        ]);
+        $cargoId = (int) DB::table('cargopersonal')->insertGetId([
+            'descripcion' => 'Area tecnica',
+        ]);
+        DB::table('personal')->insert([
+            'dniPersonal' => '22222222',
+            'nombre' => 'Técnico',
+            'apellido' => 'NIA',
+            'cargoPersonal_idcargoPersonal' => $cargoId,
+            'estado' => '1',
+        ]);
+        DB::table('usuario')->insert([
+            'usuario' => 'coordinador.nia',
+            'personal_dniPersonal' => '22222222',
+        ]);
+
+        $data = app(OperacionesProgramacionService::class)->attendanceData($operationId);
+
+        $this->assertCount(1, $data['assignments']);
+        $this->assertSame('Memoria SSD', $data['assignments'][0]['service_name']);
+        $this->assertSame('ABC-123', $data['assignments'][0]['plate']);
+        $this->assertSame('IMEI-NIA-21', $data['assignments'][0]['imei']);
+        $this->assertSame('Lima', $data['assignments'][0]['suggested_schedule']['location']);
+
+        $registration = app(OperacionesProgramacionService::class)->registerServices(
+            $operationId,
+            [
+                'services' => [[
+                    'service_id' => 21,
+                    'vehicle_plate' => 'ABC-123',
+                    'technicians' => ['22222222'],
+                ]],
+                'latitude' => -12.04,
+                'longitude' => -77.03,
+                'location_name' => 'Lima',
+                'fechaHoraInicio' => '2026-12-17T08:00',
+                'fechaHoraFin' => '2026-12-17T18:00',
+                'observacion' => 'Instalación NIA',
+            ],
+            'coordinador.nia'
+        );
+
+        $this->assertTrue($registration['completed']);
+        $this->assertSame('1', $registration['operation_status']);
+        $this->assertDatabaseHas('detalleOperacion', [
+            'operacion_idoperacion' => $operationId,
+            'detalleCotizacion_iddetalleCotizacion' => 21,
+            'vehiculo_placa' => 'ABC-123',
+            'tecnico' => '22222222',
+            'estado' => '1',
+        ]);
+    }
+
+    public function test_accessory_installation_imeis_are_reserved_from_other_ticket_flows(): void
+    {
+        DB::table('ticket')->insert([
+            'idticket' => 13,
+            'pedidoReferencia' => 'PED-NIA-13',
+            'tipoOperacion_idtipoOperacion' => TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID,
+            'estado' => 'En proceso',
+            'temp_data' => json_encode([
+                'operation_13' => [
+                    'view_9' => [
+                        'component_imeis' => [
+                            21 => [1 => 'SENSOR-IMEI-21'],
+                            22 => [1 => 'ACCESSORY-IMEI-22'],
+                        ],
+                    ],
+                ],
+            ], JSON_UNESCAPED_UNICODE),
+        ]);
+
+        $service = app(TicketsService::class);
+        $reservations = (new \ReflectionMethod($service, 'getReservedTempResources'))
+            ->invoke($service, 1);
+
+        $this->assertTrue($reservations['imeis']['SENSOR-IMEI-21']);
+        $this->assertTrue($reservations['imeis']['ACCESSORY-IMEI-22']);
+    }
+
     public function test_operation_detail_saves_customer_and_complete_vehicle_plates_within_limit(): void
     {
         DB::table('cliente')->insert([
@@ -344,10 +941,10 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             ->assertSee('Sin programar')
             ->assertSee('Filtro')
             ->assertSee('Acciones')
-            ->assertSee('Atender')
-            ->assertSee('data-operation-attend="1"', false)
-            ->assertSee('class="programaciones-operation-action"', false)
-            ->assertSee('Atender programaciones')
+            ->assertDontSee('Atender')
+            ->assertDontSee('data-operation-attend="1"', false)
+            ->assertDontSee('class="programaciones-operation-action"', false)
+            ->assertDontSee('Atender programaciones')
             ->assertSee('programaciones-operaciones-table')
             ->assertSee('background-color:#fef3c7;color:#b45309', false)
             ->assertDontSee('Nueva Gestión')
@@ -371,9 +968,22 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             ->assertOk()
             ->assertSee('background-color:#dcfce7;color:#166534', false)
             ->assertSee('Programado')
+            ->assertDontSee('Atender')
+            ->assertDontSee('data-operation-attend="1"', false)
+            ->assertDontSee('data-operation-reprogram="1"', false);
+
+        $this->withSession([
+            'erp_auth' => [
+                'usuario' => 'operador.programaciones',
+                'roles' => ['operador'],
+                'modules' => ['programaciones.operaciones'],
+                'permissions' => ['programaciones.operaciones' => ['ver', 'atender']],
+            ],
+        ])->get(route('modules.programaciones.operaciones.index').'?q=Cliente%20Demo')
+            ->assertOk()
             ->assertSee('Atender')
             ->assertSee('data-operation-attend="1"', false)
-            ->assertDontSee('data-operation-reprogram="1"', false);
+            ->assertSee('Atender programaciones');
 
         DB::table('operacion')->where('idoperacion', $operationId)->update(['estado' => '2']);
         $this->get(route('modules.programaciones.operaciones.index').'?q=Cliente%20Demo')
@@ -388,6 +998,11 @@ class ProgramacionesOperacionesCrudTest extends TestCase
 
     public function test_operations_status_action_column_uses_the_granular_edit_permission(): void
     {
+        $operationId = (int) DB::table('operacion')->insertGetId([
+            'ticket_idticket' => 1,
+            'estado' => '0',
+        ]);
+
         $this->withSession([
             'erp_auth' => [
                 'usuario' => 'operador.programaciones',
@@ -399,7 +1014,9 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             ],
         ])->get(route('modules.programaciones.operaciones.index'))
             ->assertOk()
-            ->assertSee('canEditServiceStatus: true', false);
+            ->assertSee('canEditServiceStatus: true', false)
+            ->assertDontSee('data-operation-attend="'.$operationId.'"', false)
+            ->assertDontSee('Atender programaciones');
 
         $this->withSession([
             'erp_auth' => [
@@ -412,7 +1029,23 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             ],
         ])->get(route('modules.programaciones.operaciones.index'))
             ->assertOk()
-            ->assertSee('canEditServiceStatus: false', false);
+            ->assertSee('canEditServiceStatus: false', false)
+            ->assertDontSee('data-operation-attend="'.$operationId.'"', false)
+            ->assertDontSee('Atender programaciones');
+
+        $this->withSession([
+            'erp_auth' => [
+                'usuario' => 'operador.programaciones',
+                'roles' => ['operador'],
+                'modules' => ['programaciones.operaciones'],
+                'permissions' => [
+                    'programaciones.operaciones' => ['ver', 'atender'],
+                ],
+            ],
+        ])->get(route('modules.programaciones.operaciones.index'))
+            ->assertOk()
+            ->assertSee('data-operation-attend="'.$operationId.'"', false)
+            ->assertSee('Atender programaciones');
     }
 
     public function test_operations_filter_lists_and_filters_by_existing_operation_type(): void
@@ -456,7 +1089,7 @@ class ProgramacionesOperacionesCrudTest extends TestCase
         ])->get(route('modules.programaciones.calendario.index'))
             ->assertOk()
             ->assertSee('Programacion: Calendario')
-            ->assertSee(route('modules.programaciones.operaciones.index'), false)
+            ->assertDontSee('title="Ir a Operaciones"', false)
             ->assertSee('data-programaciones-calendar')
             ->assertSee('Filtro')
             ->assertSee('Selecciona un filtro')
@@ -465,6 +1098,18 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             ->assertSee('<select data-calendar-filter', false)
             ->assertSeeInOrder(['programaciones-calendar-filters', 'data-programaciones-calendar'], false)
             ->assertDontSee('Próximas programaciones');
+
+        $this->withSession([
+            'erp_auth' => [
+                'usuario' => 'operador.programaciones',
+                'roles' => ['operador'],
+                'modules' => ['programaciones.calendario'],
+                'permissions' => ['programaciones.calendario' => ['ver', 'crear']],
+            ],
+        ])->get(route('modules.programaciones.calendario.index'))
+            ->assertOk()
+            ->assertSee('title="Ir a Operaciones"', false)
+            ->assertSee('Programar');
     }
 
     public function test_cancelled_gestion_is_hidden_from_operations_list(): void
@@ -573,14 +1218,14 @@ class ProgramacionesOperacionesCrudTest extends TestCase
                 'operacion_idoperacion' => $operationId,
                 'tecnico' => '22222222',
                 'fechaHoraInicioProgramada' => '2026-12-03 10:00:00',
-                'fechaHoraFinProgramadada' => '2026-12-03 11:00:00',
+                'fechaHoraFinProgramada' => '2026-12-03 11:00:00',
                 'estado' => '0',
             ],
             [
                 'operacion_idoperacion' => $cancelledOperationId,
                 'tecnico' => '22222222',
                 'fechaHoraInicioProgramada' => '2026-12-03 10:00:00',
-                'fechaHoraFinProgramadada' => '2026-12-03 11:00:00',
+                'fechaHoraFinProgramada' => '2026-12-03 11:00:00',
                 'estado' => '0',
             ],
         ]);
@@ -591,7 +1236,7 @@ class ProgramacionesOperacionesCrudTest extends TestCase
                 'roles' => ['operador'],
                 'modules' => ['programaciones.calendario', 'programaciones.operaciones'],
                 'permissions' => [
-                    'programaciones.calendario' => ['ver'],
+                    'programaciones.calendario' => ['ver', 'editar'],
                     'programaciones.operaciones' => ['ver', 'atender', 'editar'],
                 ],
             ],
@@ -982,6 +1627,76 @@ class ProgramacionesOperacionesCrudTest extends TestCase
             ->assertJsonPath('devices.1.vehicle', 'ABC-123');
     }
 
+    public function test_attendance_data_shows_all_non_mobile_components_even_when_type_name_is_generic(): void
+    {
+        $operationId = $this->seedAttendanceOperation();
+        DB::table('tipoelemento')->insert(['idtipoElemento' => 6, 'nombre' => 'Dispositivo']);
+        DB::table('almacen')->insert([
+            [
+                'idalmacen' => 7,
+                'tipoElemento_idtipoElemento' => 6,
+                'detalle' => 'Memoria SSD 256GB',
+                'usaRedMovil' => 'N',
+            ],
+            [
+                'idalmacen' => 8,
+                'tipoElemento_idtipoElemento' => 6,
+                'detalle' => 'Sensor auxiliar',
+                'usaRedMovil' => 'N',
+            ],
+            [
+                'idalmacen' => 9,
+                'tipoElemento_idtipoElemento' => 6,
+                'detalle' => 'Cámara lateral',
+                'usaRedMovil' => 'N',
+            ],
+        ]);
+        DB::table('detallecotizacion')->insert([
+            [
+                'iddetalleCotizacion' => 406,
+                'cotizacion_nroCotizacion' => 'COT-2',
+                'almacen_idalmacen' => 7,
+                'cantidad' => 1,
+            ],
+            [
+                'iddetalleCotizacion' => 407,
+                'cotizacion_nroCotizacion' => 'COT-2',
+                'almacen_idalmacen' => 8,
+                'cantidad' => 1,
+            ],
+            [
+                'iddetalleCotizacion' => 408,
+                'cotizacion_nroCotizacion' => 'COT-2',
+                'almacen_idalmacen' => 9,
+                'cantidad' => 1,
+            ],
+        ]);
+
+        $tempData = json_decode((string) DB::table('ticket')->where('idticket', 1)->value('temp_data'), true);
+        $tempData['component_imeis'] += [
+            '406' => [1 => 'ACC-GENERIC-1'],
+            '407' => [1 => 'ACC-GENERIC-2'],
+            '408' => [1 => 'ACC-GENERIC-3'],
+        ];
+        $tempData['planes']['402'][0] = array_merge(
+            $tempData['planes']['402'][0],
+            ['406_1', '407_1', '408_1']
+        );
+        DB::table('ticket')->where('idticket', 1)->update(['temp_data' => json_encode($tempData)]);
+
+        $assignments = app(OperacionesProgramacionService::class)->attendanceData($operationId)['assignments'];
+
+        $this->assertCount(4, $assignments[0]['components']);
+        $this->assertSame(
+            ['sensor', 'accesorio', 'accesorio', 'accesorio'],
+            array_column($assignments[0]['components'], 'category')
+        );
+        $this->assertSame(
+            ['SENSOR-TEST-1', 'ACC-GENERIC-1', 'ACC-GENERIC-2', 'ACC-GENERIC-3'],
+            array_column($assignments[0]['components'], 'identifier')
+        );
+    }
+
     public function test_ticket_view_six_prefers_complete_actual_schedule_and_falls_back_to_programmed_schedule(): void
     {
         $operationId = $this->seedAttendanceOperation();
@@ -992,6 +1707,7 @@ class ProgramacionesOperacionesCrudTest extends TestCase
                 'detalleCotizacion_iddetalleCotizacion' => 401,
                 'vehiculo_placa' => 'ABC-123',
                 'tecnico' => '22222222',
+                'imagen' => 'gestion/vehiculo_prueba.jpg',
                 'fechaHoraInicioProgramada' => '2026-12-04 09:00:00',
                 'fechaHoraFinProgramada' => '2026-12-04 11:00:00',
                 'estado' => '2',
@@ -1001,6 +1717,7 @@ class ProgramacionesOperacionesCrudTest extends TestCase
                 'detalleCotizacion_iddetalleCotizacion' => 403,
                 'vehiculo_placa' => 'ABC-123',
                 'tecnico' => '22222222',
+                'imagen' => null,
                 'fechaHoraInicioProgramada' => '2026-12-04 12:00:00',
                 'fechaHoraFinProgramada' => '2026-12-04 14:00:00',
                 'estado' => '2',
@@ -1027,6 +1744,43 @@ class ProgramacionesOperacionesCrudTest extends TestCase
         $this->assertSame('2026-12-12 12:00:00', $assignments->get(401)['end']);
         $this->assertSame('2026-12-04 12:00:00', $assignments->get(403)['start']);
         $this->assertSame('2026-12-04 14:00:00', $assignments->get(403)['end']);
+        $this->assertSame('gestion/vehiculo_prueba.jpg', $assignments->get(401)['image_path']);
+    }
+
+    public function test_ticket_view_six_coordinates_persisted_and_temporary_vehicle_data(): void
+    {
+        $operationId = $this->seedAttendanceOperation();
+        DB::table('detalleOperacion')->insert([
+            'operacion_idoperacion' => $operationId,
+            'detalleCotizacion_iddetalleCotizacion' => 401,
+            'vehiculo_placa' => 'ABC-123',
+            'fechaHoraInicioProgramada' => '2026-12-04 09:00:00',
+            'fechaHoraFinProgramada' => '2026-12-04 11:00:00',
+            'estado' => '2',
+        ]);
+        $temporaryVehicleData = [
+            'vehiculos' => [[
+                'placa' => 'ABC-123',
+                'marca' => 'Ford',
+                'modelo' => 'Fiesta',
+            ]],
+        ];
+
+        $persistedAssignment = collect(app(TicketsService::class)
+            ->programmedAssignmentsForTicket(1, $temporaryVehicleData)['programmedAssignments'])
+            ->firstWhere('service_id', 401);
+
+        $this->assertSame('Toyota', $persistedAssignment['vehicle_brand']);
+        $this->assertSame('Corolla', $persistedAssignment['vehicle_model']);
+
+        DB::table('vehiculo')->where('placa', 'ABC-123')->delete();
+
+        $temporaryAssignment = collect(app(TicketsService::class)
+            ->programmedAssignmentsForTicket(1, $temporaryVehicleData)['programmedAssignments'])
+            ->firstWhere('service_id', 401);
+
+        $this->assertSame('Ford', $temporaryAssignment['vehicle_brand']);
+        $this->assertSame('Fiesta', $temporaryAssignment['vehicle_model']);
     }
 
     public function test_new_pending_unit_reopens_finalized_operation_without_unlocking_registered_services(): void
@@ -1901,6 +2655,62 @@ class ProgramacionesOperacionesCrudTest extends TestCase
         app(OperacionesProgramacionService::class)->validateTicketAssignmentsFinalized(1);
     }
 
+    public function test_vista_six_requires_and_stores_one_vehicle_image_for_all_its_details(): void
+    {
+        $operationId = $this->seedAttendanceOperation();
+        DB::table('detalleOperacion')->insert([
+            [
+                'operacion_idoperacion' => $operationId,
+                'detalleCotizacion_iddetalleCotizacion' => 401,
+                'vehiculo_placa' => 'ABC-123',
+                'estado' => '2',
+            ],
+            [
+                'operacion_idoperacion' => $operationId,
+                'detalleCotizacion_iddetalleCotizacion' => 403,
+                'vehiculo_placa' => 'ABC-123',
+                'estado' => '2',
+            ],
+        ]);
+        Storage::fake('public');
+        $controller = app(TicketsController::class);
+        $method = new \ReflectionMethod(TicketsController::class, 'persistVista6VehicleImages');
+        $method->setAccessible(true);
+        $storedPaths = [];
+        $arguments = [1, ['ABC-123'], [], &$storedPaths];
+
+        try {
+            $method->invokeArgs($controller, $arguments);
+            $this->fail('Debe exigir una imagen para el vehículo finalizado.');
+        } catch (ValidationException $exception) {
+            $this->assertStringContainsString(
+                'Debes cargar una imagen',
+                collect($exception->errors())->flatten()->first()
+            );
+        }
+
+        $arguments = [
+            1,
+            ['ABC-123'],
+            ['ABC-123' => UploadedFile::fake()->image('vehicle.jpg')],
+            &$storedPaths,
+        ];
+        $method->invokeArgs($controller, $arguments);
+
+        $this->assertCount(1, $storedPaths);
+        Storage::disk('public')->assertExists($storedPaths[0]);
+        $this->assertSame(
+            [$storedPaths[0]],
+            DB::table('detalleOperacion')
+                ->where('operacion_idoperacion', $operationId)
+                ->where('vehiculo_placa', 'ABC-123')
+                ->pluck('imagen')
+                ->unique()
+                ->values()
+                ->all()
+        );
+    }
+
     public function test_registering_selected_services_saves_details_immediately_and_completes_the_operation(): void
     {
         $operationId = $this->seedAttendanceOperation();
@@ -2284,7 +3094,7 @@ class ProgramacionesOperacionesCrudTest extends TestCase
         $this->assertDatabaseCount('detalleOperacion', 2);
     }
 
-    public function test_partial_ready_plates_require_every_service_for_the_plate_to_be_finalized(): void
+    public function test_partial_ready_plates_are_finalized_independently_per_plate(): void
     {
         $operationId = $this->seedAttendanceOperation();
         DB::table('detalleOperacion')->insert([
@@ -2303,7 +3113,7 @@ class ProgramacionesOperacionesCrudTest extends TestCase
         ]);
 
         $service = app(OperacionesProgramacionService::class);
-        $this->assertSame([], $service->finalizedAssignmentPlates(1));
+        $this->assertSame(['ABC-123' => 'ABC-123'], $service->finalizedAssignmentPlates(1));
 
         DB::table('detalleOperacion')
             ->where('operacion_idoperacion', $operationId)
@@ -2471,6 +3281,7 @@ class ProgramacionesOperacionesCrudTest extends TestCase
                 'detalle' => 'Accesorio de prueba',
             ],
         ]);
+        DB::table('almacen')->where('idalmacen', 4)->update(['usaRedMovil' => 'N']);
         DB::table('elementoalmacen')->insert([
             ['imei' => 'IMEI-TEST-1', 'dispositivo_iddispositivo' => 2],
             ['imei' => 'SENSOR-TEST-1', 'dispositivo_iddispositivo' => 4],

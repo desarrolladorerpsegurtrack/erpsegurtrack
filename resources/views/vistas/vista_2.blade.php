@@ -303,6 +303,7 @@
                                                         @endphp
                                                         <select name="imeis[{{ $item->iddetalleCotizacion }}][{{ $i }}]"
                                                             data-valid-imeis='@json($rowAvailableImeis)'
+                                                            data-invalid-imei-value="{{ $isInvalid ? $currentImei : '' }}"
                                                             data-refresh-list="imeis"
                                                             data-refresh-device-id="{{ $item->almacen_idalmacen ?? '' }}"
                                                             class="imei-input tom-select tom-select--compact form-control w-full rounded-lg border {{ $isInvalid ? 'border-danger  text-danger' : 'border-slate-300' }} px-3 py-2 text-sm text-slate-900 transition duration-200 ease-in-out focus:border-primary focus:ring-1 focus:ring-primary" @if($isPersistedUnit || (($partialMode ?? false) && !$isReturnedUnit && trim((string) $currentImei) !== '' && empty($canCorrectVista2Assignments))) disabled @endif>
@@ -311,11 +312,9 @@
                                                                 <option value="{{ $avImei }}" {{ $currentImei == $avImei ? 'selected' : '' }}>{{ $avImei }}</option>
                                                             @endforeach
                                                         </select>
-                                                        @if($isInvalid)
-                                                            <div class="text-danger text-xs mt-1 font-semibold">IMEI incorrecto escribe otro IMEI</div>
-                                                        @endif
-                                                        <div class="imei-error text-danger text-xs mt-1 hidden">El IMEI ingresado no existe
-                                                            o no corresponde a este producto.</div>
+                                                        <div class="imei-error text-danger text-xs mt-1 {{ $isInvalid ? '' : 'hidden' }}">
+                                                            {{ $isInvalid ? 'IMEI incorrecto escribe otro IMEI.' : 'El IMEI ingresado no existe o no corresponde a este producto.' }}
+                                                        </div>
                                                     </td>
                                                     <td class="px-4 py-4 align-top text-slate-900">
                                                         @if($platforms->isEmpty())
@@ -346,6 +345,7 @@
                                                             <td class="px-4 py-3">
                                                                 <select name="component_imeis[{{ $product['detailId'] }}][{{ $product['unitIndex'] }}]"
                                                                     data-valid-imeis='@json($productImeis)'
+                                                                    data-invalid-imei-value="{{ $componentInvalid ? $componentImei : '' }}"
                                                                     data-component-category="Producto"
                                                                     data-refresh-list="imeis"
                                                                     data-refresh-device-id="{{ $product['almacen_idalmacen'] ?? '' }}"
@@ -356,7 +356,9 @@
                                                                         <option value="{{ $availableImei }}" {{ $componentImei === $availableImei ? 'selected' : '' }}>{{ $availableImei }}</option>
                                                                     @endforeach
                                                                 </select>
-                                                                <div class="imei-error text-danger text-xs mt-1 hidden">El IMEI no existe o no corresponde a este producto.</div>
+                                                                <div class="imei-error text-danger text-xs mt-1 {{ $componentInvalid ? '' : 'hidden' }}">
+                                                                    {{ $componentInvalid ? 'IMEI incorrecto escribe otro IMEI.' : 'El IMEI no existe o no corresponde a este producto.' }}
+                                                                </div>
                                                             </td>
                                                         @else
                                                             <td class="px-4 py-4 text-slate-500">Sin productos</td>
@@ -381,6 +383,7 @@
                                                             <td class="px-4 py-3">
                                                                 <select name="component_imeis[{{ $sensor['detailId'] }}][{{ $sensor['unitIndex'] }}]"
                                                                     data-valid-imeis='@json($sensorImeis)'
+                                                                    data-invalid-imei-value="{{ $componentInvalid ? $componentImei : '' }}"
                                                                     data-component-category="Sensor"
                                                                     data-refresh-list="imeis"
                                                                     data-refresh-device-id="{{ $sensor['almacen_idalmacen'] ?? '' }}"
@@ -391,7 +394,9 @@
                                                                         <option value="{{ $availableImei }}" {{ $componentImei === $availableImei ? 'selected' : '' }}>{{ $availableImei }}</option>
                                                                     @endforeach
                                                                 </select>
-                                                                <div class="imei-error text-danger text-xs mt-1 hidden">El IMEI no existe o no corresponde a este sensor.</div>
+                                                                <div class="imei-error text-danger text-xs mt-1 {{ $componentInvalid ? '' : 'hidden' }}">
+                                                                    {{ $componentInvalid ? 'IMEI incorrecto escribe otro IMEI.' : 'El IMEI no existe o no corresponde a este sensor.' }}
+                                                                </div>
                                                             </td>
                                                         @else
                                                             <td class="px-4 py-4 text-slate-500">Sin sensores</td>
@@ -416,6 +421,7 @@
                                                             <td class="px-4 py-3">
                                                                 <select name="component_imeis[{{ $accessory['detailId'] }}][{{ $accessory['unitIndex'] }}]"
                                                                     data-valid-imeis='@json($accessoryImeis)'
+                                                                    data-invalid-imei-value="{{ $componentInvalid ? $componentImei : '' }}"
                                                                     data-component-category="Accesorio"
                                                                     data-refresh-list="imeis"
                                                                     data-refresh-device-id="{{ $accessory['almacen_idalmacen'] ?? '' }}"
@@ -426,7 +432,9 @@
                                                                         <option value="{{ $availableImei }}" {{ $componentImei === $availableImei ? 'selected' : '' }}>{{ $availableImei }}</option>
                                                                     @endforeach
                                                                 </select>
-                                                                <div class="imei-error text-danger text-xs mt-1 hidden">El IMEI no existe o no corresponde a este accesorio.</div>
+                                                                <div class="imei-error text-danger text-xs mt-1 {{ $componentInvalid ? '' : 'hidden' }}">
+                                                                    {{ $componentInvalid ? 'IMEI incorrecto escribe otro IMEI.' : 'El IMEI no existe o no corresponde a este accesorio.' }}
+                                                                </div>
                                                             </td>
                                                         @else
                                                             <td class="px-4 py-4 text-slate-500">Sin accesorios</td>
@@ -450,12 +458,15 @@
 
                         <div class="mt-6">
                             <label for="comentario" class="inline-block mb-2 text-slate-600 font-medium">Comentario / Observaciones *</label>
-                            <textarea id="comentario" name="comentario" rows="3" required @if(($partialMode ?? false) && trim((string) data_get($tempData, 'comentarios.1', data_get($tempData, 'comentario', ''))) !== '' && empty($canEditPartialCurrentData)) disabled @endif
+                            <textarea id="comentario" name="comentario" rows="3" required @if(($partialMode ?? false) && trim((string) data_get($tempData, 'comentario_vista2', data_get($tempData, 'comentarios.1', data_get($tempData, 'comentario', '')))) !== '' && empty($canEditPartialCurrentData)) disabled @endif
                                 class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
-                                placeholder="Añade un comentario sobre este pedido...">{{ old('comentario', $tempData['comentario'] ?? '') }}</textarea>
+                                placeholder="Añade un comentario sobre este pedido...">{{ old('comentario', data_get($tempData, 'comentario_vista2', data_get($tempData, 'comentarios.1', data_get($tempData, 'comentario', '')))) }}</textarea>
                             @if(isset($errors) && $errors->has('comentario'))
                                 <p class="mt-1 text-xs text-danger">{{ $errors->first('comentario') }}</p>
                             @endif
+                            <p id="comentario-client-error" class="mt-1 hidden text-xs text-danger" role="alert">
+                                El comentario / observación es obligatorio.
+                            </p>
                         </div>
 
                         @if(trim((string) ($tempData['comentario_devolucion'] ?? '')) !== '')
@@ -763,11 +774,18 @@
             const form = document.getElementById('imei-form');
             if (!form) return;
 
+            const commentInput = form.querySelector('#comentario');
+            const commentError = form.querySelector('#comentario-client-error');
+            commentInput?.addEventListener('input', () => {
+                if (commentInput.value.trim() !== '') {
+                    commentError?.classList.add('hidden');
+                    commentInput.classList.remove('border-danger');
+                }
+            });
+
             form.addEventListener('submit', function (e) {
                 const actionInput = document.getElementById('form-action-input');
-                if (actionInput && actionInput.value === 'partial_save') {
-                    return;
-                }
+                const isPartialSave = actionInput?.value === 'partial_save';
                 const isActionAdvance = (actionInput && actionInput.name !== '');
 
                 // Si no es avanzar (es cancelar), dejamos que se envíe sin validaciones ni modales
@@ -812,11 +830,25 @@
                 });
                 const imeiValues = [];
                 const numeroInputs = Array.from(document.querySelectorAll('select.numero-select')).filter(input => {
+                    if (isPartialSave) return true;
                     const row = input.closest('tr');
                     const checkbox = row?.querySelector('[data-row-completion-item]');
                     return checkbox && checkbox.checked && !input.disabled;
                 });
                 const numeroValues = [];
+                if (isPartialSave) {
+                    Array.from(form.querySelectorAll('select.imei-input')).forEach(input => {
+                        if (!imeiInputs.includes(input)) imeiInputs.push(input);
+                    });
+                    if (!commentInput?.value.trim()) {
+                        commentError?.classList.remove('hidden');
+                        commentInput?.classList.add('border-danger');
+                        hasErrors = true;
+                    } else {
+                        commentError?.classList.add('hidden');
+                        commentInput?.classList.remove('border-danger');
+                    }
+                }
 
                 imeiInputs.forEach(input => {
                     const val = (input.value || '').trim();
@@ -827,12 +859,16 @@
                     }
 
                     if (val !== '') {
-                        imeiValues.push(val);
+                        imeiValues.push(val.toUpperCase());
                         try {
                             const validImeis = JSON.parse(input.dataset.validImeis || '[]');
-                            if (!validImeis.includes(val)) {
+                            const previouslyInvalidValue = (input.dataset.invalidImeiValue || '').trim().toUpperCase();
+                            if (!validImeis.includes(val) || previouslyInvalidValue === val.toUpperCase()) {
                                 hasErrors = true;
                                 if (errorDiv) {
+                                    if (previouslyInvalidValue === val.toUpperCase()) {
+                                        errorDiv.textContent = 'IMEI incorrecto escribe otro IMEI.';
+                                    }
                                     errorDiv.classList.remove('hidden');
                                 }
                                 input.classList.add('border-danger');
@@ -843,15 +879,17 @@
                             console.error("Error parseando IMEIs", err);
                         }
                     } else {
-                        // Si el campo está vacío, entonces está incompleto
-                        isComplete = false;
-                        const category = input.dataset.componentCategory;
-                        if (category) {
-                            missingSelectedMessages.push(`Falta completar el IMEI del ${category.toLowerCase()}.`);
-                        } else {
-                            missingSelectedMessages.push('Falta completar el IMEI del vehículo.');
+                        if (!isPartialSave) {
+                            // Si el campo está vacío, entonces está incompleto
+                            isComplete = false;
+                            const category = input.dataset.componentCategory;
+                            if (category) {
+                                missingSelectedMessages.push(`Falta completar el IMEI del ${category.toLowerCase()}.`);
+                            } else {
+                                missingSelectedMessages.push('Falta completar el IMEI del vehículo.');
+                            }
+                            input.classList.add('border-danger');
                         }
-                        input.classList.add('border-danger');
                     }
                 });
 
@@ -861,13 +899,15 @@
                     const val = (input.value || '').trim();
 
                     if (val === '') {
-                        isComplete = false;
-                        if (errorDiv) errorDiv.classList.remove('hidden');
-                        missingSelectedMessages.push('Falta seleccionar el número telefónico.');
+                        if (!isPartialSave) {
+                            isComplete = false;
+                            if (errorDiv) errorDiv.classList.remove('hidden');
+                            missingSelectedMessages.push('Falta seleccionar el número telefónico.');
+                        }
                         return;
                     }
 
-                    numeroValues.push(val);
+                    numeroValues.push(val.toUpperCase());
                     try {
                         const validNumeros = JSON.parse(input.dataset.validNumeros || '[]');
                         if (!validNumeros.includes(val)) {
@@ -891,7 +931,7 @@
                     hasErrors = true;
                     imeiInputs.forEach(input => {
                         const val = (input.value || '').trim();
-                        if (uniqueDuplicateImeis.includes(val)) {
+                        if (uniqueDuplicateImeis.includes(val.toUpperCase())) {
                             const errorDiv = input.closest('td')?.querySelector('.imei-error') || input.nextElementSibling;
                             if (errorDiv) {
                                 errorDiv.textContent = 'IMEI duplicado. Selecciona un IMEI único.';
@@ -908,7 +948,7 @@
                     hasErrors = true;
                     numeroInputs.forEach(input => {
                         const val = (input.value || '').trim();
-                        if (uniqueDuplicateNumeros.includes(val)) {
+                        if (uniqueDuplicateNumeros.includes(val.toUpperCase())) {
                             const errorDiv = input.closest('td')?.querySelector('.numero-error');
                             if (errorDiv) {
                                 errorDiv.textContent = 'Número duplicado. Selecciona un número único.';

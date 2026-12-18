@@ -17,6 +17,12 @@ final class TicketFlowProgress
         );
     }
 
+    public static function hasCompletedRows(array $snapshot): bool
+    {
+        return (int) ($snapshot['completed'] ?? 0) > 0
+            || (int) ($snapshot['persistedCompleted'] ?? 0) > 0;
+    }
+
     public static function canEditCompletedRule(object $rule, Collection $rules, array $progress): bool
     {
         return self::isComplete($rule, $progress)
@@ -48,6 +54,39 @@ final class TicketFlowProgress
         }
 
         return self::arePreviousRulesComplete($rule, $rules, $progress);
+    }
+
+    public static function isAccessoryInstallationEligible(
+        object $rule,
+        Collection $rules,
+        array $progress,
+        bool $hasReadyBatch
+    ): bool {
+        $index = $rules->search(
+            fn ($candidate) => (int) $candidate->idflujoregla === (int) $rule->idflujoregla
+        );
+        if ($index === false) {
+            return false;
+        }
+
+        foreach ($rules->take($index) as $previousRule) {
+            $previousProgress = $progress[(int) $previousRule->idflujoregla] ?? null;
+            if (self::isComplete($previousRule, $progress)) {
+                continue;
+            }
+
+            if ((int) $previousRule->vista_idvista === 8 && $hasReadyBatch) {
+                continue;
+            }
+            if (in_array((int) $previousRule->vista_idvista, [9, 10, 11], true)
+                && $previousProgress === 'parcial') {
+                continue;
+            }
+
+            return false;
+        }
+
+        return true;
     }
 
     public static function arePreviousRulesComplete(object $rule, Collection $rules, array $progress): bool

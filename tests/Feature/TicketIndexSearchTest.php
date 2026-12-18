@@ -352,6 +352,78 @@ class TicketIndexSearchTest extends TestCase
         $this->assertSame('ultimo-usuario', $displayInfo['etapa_realizada_usuario']);
     }
 
+    public function test_accessory_installation_view_eight_reports_partial_and_realizado_from_ready_vehicles(): void
+    {
+        Schema::table('ticket', function (Blueprint $table): void {
+            $table->text('temp_data')->nullable();
+        });
+
+        DB::table('tipooperacion')->insert([
+            'idtipoOperacion' => 13,
+            'nomenclatura' => 'NIA',
+            'detalle' => 'Instalación de nuevo accesorio en unidad existente',
+        ]);
+        $flowId = DB::table('flujo')->insertGetId([
+            'tipoOperacion_idtipoOperacion' => 13,
+        ]);
+        foreach ([8 => 'Asignación por equipo', 9 => 'Despacho'] as $viewId => $viewName) {
+            DB::table('vista')->insert(['idvista' => $viewId, 'nombre' => $viewName]);
+            DB::table('flujoregla')->insert([
+                'flujo_idflujo' => $flowId,
+                'vista_idvista' => $viewId,
+                'orden' => $viewId === 8 ? 1 : 2,
+            ]);
+        }
+        $ticketId = DB::table('ticket')->insertGetId([
+            'pedidoReferencia' => 'PED-NIA-STATUS',
+            'tipoOperacion_idtipoOperacion' => 13,
+            'estado' => 'En proceso',
+            'temp_data' => json_encode([
+                'operation_13' => [
+                    'view_8' => [
+                        'assignments' => [
+                            ['vehicle_plate' => 'ABC-123', 'ready' => true, 'processed' => false],
+                            ['vehicle_plate' => 'XYZ-789', 'ready' => false, 'processed' => false],
+                        ],
+                    ],
+                ],
+            ], JSON_UNESCAPED_UNICODE),
+        ]);
+
+        $request = Request::create('/modulos/tickets/' . $ticketId . '/flujo-estado', 'GET');
+        $session = app('session')->driver();
+        $session->put('erp_auth', ['roles' => ['admin']]);
+        $request->setLaravelSession($session);
+
+        $controller = app(TicketsController::class);
+        $partialVistas = $controller->flowStatus($request, $ticketId)->getData(true)['vistas'];
+        $this->assertSame('Parcial', $partialVistas[0]['estado']);
+        $this->assertTrue($partialVistas[0]['pendiente']);
+        $partialAvailableViews = $controller->availableViews($request, $ticketId)->getData(true)['vistas'];
+        $this->assertSame('Parcial', $partialAvailableViews[0]['estado']);
+        $this->assertTrue($partialAvailableViews[0]['disponible']);
+
+        DB::table('ticket')->where('idticket', $ticketId)->update([
+            'temp_data' => json_encode([
+                'operation_13' => [
+                    'view_8' => [
+                        'assignments' => [
+                            ['vehicle_plate' => 'ABC-123', 'ready' => true, 'processed' => false],
+                            ['vehicle_plate' => 'XYZ-789', 'ready' => true, 'processed' => false],
+                        ],
+                    ],
+                ],
+            ], JSON_UNESCAPED_UNICODE),
+        ]);
+
+        $completeVistas = $controller->flowStatus($request, $ticketId)->getData(true)['vistas'];
+        $this->assertSame('Realizado', $completeVistas[0]['estado']);
+        $this->assertTrue($completeVistas[0]['resuelta']);
+        $completeAvailableViews = $controller->availableViews($request, $ticketId)->getData(true)['vistas'];
+        $this->assertSame('Realizado', $completeAvailableViews[0]['estado']);
+        $this->assertTrue($completeAvailableViews[0]['completada']);
+    }
+
     public function test_ticket_list_tracks_the_latest_cohort_stage_after_an_older_unit_completed_the_flow(): void
     {
         $operationId = DB::table('tipooperacion')->insertGetId([
@@ -411,6 +483,98 @@ class TicketIndexSearchTest extends TestCase
         $this->assertSame('Confirmación de configuración de Equipo', $displayInfo['etapa_realizada']);
         $this->assertSame('Confirmación de carga en sistema', $displayInfo['etapa_pendiente']);
         $this->assertSame('Avance: 4 de 7', $displayInfo['fase_texto']);
+    }
+
+    public function test_ticket_list_marks_vista_six_partial_when_two_units_were_sent_and_three_remain(): void
+    {
+        Schema::table('ticket', function (Blueprint $table): void {
+            $table->text('temp_data')->nullable();
+        });
+        Schema::create('tipoelemento', function (Blueprint $table): void {
+            $table->increments('idtipoElemento');
+            $table->string('nombre');
+        });
+        Schema::create('almacen', function (Blueprint $table): void {
+            $table->increments('idalmacen');
+            $table->unsignedInteger('tipoElemento_idtipoElemento');
+            $table->string('usaRedMovil')->nullable();
+        });
+        Schema::create('detallecotizacion', function (Blueprint $table): void {
+            $table->increments('iddetalleCotizacion');
+            $table->string('cotizacion_nroCotizacion');
+            $table->unsignedInteger('almacen_idalmacen');
+            $table->unsignedInteger('cantidad');
+        });
+
+        $operationId = DB::table('tipooperacion')->insertGetId([
+            'nomenclatura' => 'NI',
+            'detalle' => 'Nuevo Ingreso',
+        ]);
+        $flowId = DB::table('flujo')->insertGetId([
+            'tipoOperacion_idtipoOperacion' => $operationId,
+        ]);
+        $ruleIds = [];
+        foreach ([
+            1 => 'Asignación de placas y servicios',
+            2 => 'Despacho',
+            3 => 'Confirmación de equipamiento',
+            4 => 'Confirmación de configuración de Equipo',
+            5 => 'Confirmación de carga en sistema',
+            6 => 'Confirmación de realización y pruebas',
+            7 => 'Confirmación de información al cliente',
+        ] as $vistaId => $name) {
+            DB::table('vista')->insert(['idvista' => $vistaId, 'nombre' => $name]);
+            $ruleIds[$vistaId] = DB::table('flujoregla')->insertGetId([
+                'flujo_idflujo' => $flowId,
+                'vista_idvista' => $vistaId,
+                'orden' => $vistaId,
+            ]);
+        }
+
+        DB::table('cotizacion')->insert([
+            'nroCotizacion' => 'COT-PARTIAL',
+            'batch_id' => 'GROUP-PARTIAL',
+            'estado' => 'Pendiente',
+        ]);
+        $elementTypeId = DB::table('tipoelemento')->insertGetId(['nombre' => 'Equipo']);
+        $warehouseId = DB::table('almacen')->insertGetId([
+            'tipoElemento_idtipoElemento' => $elementTypeId,
+            'usaRedMovil' => 'S',
+        ]);
+        $detailId = DB::table('detallecotizacion')->insertGetId([
+            'cotizacion_nroCotizacion' => 'COT-PARTIAL',
+            'almacen_idalmacen' => $warehouseId,
+            'cantidad' => 5,
+        ]);
+        $ticketId = DB::table('ticket')->insertGetId([
+            'pedidoReferencia' => 'GROUP-PARTIAL',
+            'tipoOperacion_idtipoOperacion' => $operationId,
+            'estado' => 'En proceso',
+            'temp_data' => json_encode([
+                'persisted_units' => [
+                    $detailId . ':0' => '2026-12-15 10:00:00',
+                    $detailId . ':1' => '2026-12-15 10:00:00',
+                ],
+                'row_completion_users' => [6 => 'test-user'],
+            ]),
+        ]);
+        foreach (range(1, 5) as $vistaId) {
+            DB::table('historialflujo')->insert([
+                'ticket_idticket' => $ticketId,
+                'vista_idvista' => $vistaId,
+                'flujoregla_idflujoregla' => $ruleIds[$vistaId],
+                'resultado' => 'completado',
+            ]);
+        }
+
+        $displayInfo = app(TicketsService::class)->resolveTicketListDisplayInfo((object) [
+            'idticket' => $ticketId,
+            'tipo_operacion_id' => $operationId,
+        ]);
+
+        $this->assertSame('Confirmación de realización y pruebas', $displayInfo['etapa_realizada']);
+        $this->assertSame('Confirmación de información al cliente', $displayInfo['etapa_pendiente']);
+        $this->assertSame('Avance: 6 de 7', $displayInfo['fase_texto']);
     }
 
     public function test_flow_status_marks_reentered_unit_partial_until_later_view_reconfirms_it(): void
@@ -612,6 +776,28 @@ class TicketIndexSearchTest extends TestCase
         $this->assertSame('parcial', $progress[10]);
     }
 
+    public function test_persisted_completed_row_keeps_a_saved_view_partial(): void
+    {
+        $rule = (object) ['idflujoregla' => 10, 'vista_idvista' => 6];
+        $method = new \ReflectionMethod(TicketsController::class, 'applyRowCompletionProgress');
+        $method->setAccessible(true);
+
+        $progress = $method->invoke(
+            app(TicketsController::class),
+            [10 => 'pendiente'],
+            collect([$rule]),
+            [6 => [
+                'saved' => true,
+                'total' => 1,
+                'completed' => 0,
+                'persistedCompleted' => 1,
+                'missing' => 1,
+            ]]
+        );
+
+        $this->assertSame('parcial', $progress[10]);
+    }
+
     public function test_unconfirmed_later_view_uses_default_completed_rows_to_detect_partial_progress(): void
     {
         $rule = (object) ['idflujoregla' => 10, 'vista_idvista' => 3];
@@ -681,6 +867,7 @@ class TicketIndexSearchTest extends TestCase
     public function test_vista_six_and_seven_remain_available_for_a_partial_unit_cohort(): void
     {
         $rules = collect([
+            (object) ['idflujoregla' => 40, 'vista_idvista' => 4],
             (object) ['idflujoregla' => 50, 'vista_idvista' => 5],
             (object) ['idflujoregla' => 60, 'vista_idvista' => 6],
             (object) ['idflujoregla' => 70, 'vista_idvista' => 7],
@@ -688,7 +875,7 @@ class TicketIndexSearchTest extends TestCase
         $method = new \ReflectionMethod(TicketsController::class, 'isViewEligibleForTicket');
         $method->setAccessible(true);
         $controller = app(TicketsController::class);
-        $progress = [50 => 'pendiente', 60 => 'pendiente', 70 => 'pendiente'];
+        $progress = [40 => 'parcial', 50 => 'completado', 60 => 'pendiente', 70 => 'pendiente'];
         $ticket = (object) [
             'temp_data' => json_encode([
                 'row_completion_saved' => [5 => true],
@@ -696,12 +883,22 @@ class TicketIndexSearchTest extends TestCase
             ]),
         ];
 
-        $this->assertTrue($method->invoke($controller, $rules[1], $rules, $progress, $ticket, 1));
+        $this->assertTrue($method->invoke($controller, $rules[2], $rules, $progress, $ticket, 1));
+
+        $progress[50] = 'parcial';
+        $this->assertFalse($method->invoke($controller, $rules[2], $rules, $progress, $ticket, 1));
+
+        $progress[50] = 'completado';
+        $progress[40] = 'pendiente';
+        $this->assertFalse($method->invoke($controller, $rules[2], $rules, $progress, $ticket, 1));
+
+        $progress[40] = 'parcial';
+        $this->assertTrue($method->invoke($controller, $rules[2], $rules, $progress, $ticket, 1));
 
         $ticket->temp_data = json_encode([
             'persisted_units' => ['100:0' => '2026-12-10 10:00:00'],
         ]);
-        $this->assertTrue($method->invoke($controller, $rules[2], $rules, $progress, $ticket, 1));
+        $this->assertTrue($method->invoke($controller, $rules[3], $rules, $progress, $ticket, 1));
     }
 
     public function test_saving_row_progress_persists_the_checked_rows_per_view(): void
@@ -838,7 +1035,7 @@ class TicketIndexSearchTest extends TestCase
             $firstResponse->getTargetUrl()
         );
         $this->assertSame('En proceso', DB::table('ticket')->where('idticket', $ticketId)->value('estado'));
-        $this->assertSame('pendiente', DB::table('historialflujo')
+        $this->assertSame('completado', DB::table('historialflujo')
             ->where('ticket_idticket', $ticketId)
             ->where('flujoregla_idflujoregla', $ruleId)
             ->value('resultado'));
@@ -927,7 +1124,7 @@ class TicketIndexSearchTest extends TestCase
         $this->assertSame('test-user', $tempData['row_completion_users'][3]);
     }
 
-    public function test_vista_four_confirmation_returns_only_unchecked_rows_to_dispatch(): void
+    public function test_vista_four_confirmation_keeps_unchecked_rows_partial_instead_of_returning_them(): void
     {
         Schema::table('ticket', function (Blueprint $table): void {
             $table->text('temp_data')->nullable();
@@ -1026,97 +1223,19 @@ class TicketIndexSearchTest extends TestCase
         );
 
         $this->assertSame(
-            route('modules.tickets.show.vista', ['ticketId' => $ticketId, 'vistaId' => 2, 'partial' => '1']),
+            route('modules.tickets'),
             $response->getTargetUrl()
         );
         $tempData = json_decode((string) DB::table('ticket')->where('idticket', $ticketId)->value('temp_data'), true);
         $this->assertSame(['100:0'], $tempData['row_completion'][4]);
-        $this->assertSame(['100:0'], $tempData['row_completion'][2]);
-        $this->assertSame(['100:0'], $tempData['row_completion'][3]);
-        $this->assertSame('view-two-user', $tempData['row_completion_users'][2]);
-        $this->assertSame('view-three-user', $tempData['row_completion_users'][3]);
-        $this->assertSame('view-four-user', $tempData['row_completion_users'][4]);
-        $this->assertSame('returned', $tempData['returned_equipment_units']['100:1']['status']);
-        $this->assertSame('La fila 2 requiere corregir el IMEI.', $tempData['returned_equipment_units']['100:1']['comment']);
-        $this->assertSame('Comentario previo', $tempData['comentario_vista4']);
-        $this->assertSame('La fila 2 requiere corregir el IMEI.', $tempData['comentario_devolucion']);
-        $this->assertSame('pendiente', DB::table('historialflujo')
+        $this->assertSame('test-user', $tempData['row_completion_users'][4]);
+        $this->assertSame('La fila 2 requiere corregir el IMEI.', $tempData['comentario_vista4']);
+        $this->assertArrayNotHasKey('100:1', $tempData['returned_equipment_units'] ?? []);
+        $this->assertSame('completado', DB::table('historialflujo')
             ->where('ticket_idticket', $ticketId)
             ->where('flujoregla_idflujoregla', $ruleIds[2])
             ->orderByDesc('idhistorialflujo')
             ->value('resultado'));
-
-        $tempData['row_completion'][2] = ['100:0', '100:1'];
-        $tempData['row_completion'][3] = ['100:0', '100:1'];
-        $tempData['row_completion'][4] = ['100:0', '100:1'];
-        $tempData['row_completion'][5] = ['100:0', '100:1'];
-        $tempData['row_completion'][6] = ['100:0', '100:1'];
-        $tempData['returned_equipment_units']['100:1']['status'] = 'reingresado';
-        DB::table('ticket')->where('idticket', $ticketId)->update([
-            'temp_data' => json_encode($tempData),
-        ]);
-        $returnRequest = Request::create('/modulos/tickets/' . $ticketId . '/avanzar', 'POST', [
-            'action' => 'back_to_2',
-            'current_vista_id' => 4,
-            'row_completion_present' => '1',
-            'row_completion' => [4 => ['100:0']],
-            'return_rows' => ['100:1'],
-            'comentario' => 'Revisar nuevamente el conector de la fila 2.',
-        ]);
-        $returnRequest->setLaravelSession($session);
-        $this->app->instance('request', $returnRequest);
-        $secondReturnResponse = app(TicketsController::class)->advance(
-            $returnRequest,
-            $ticketId,
-            app(\App\Services\OperacionesProgramacionService::class)
-        );
-        $this->assertSame(
-            route('modules.tickets.show.vista', ['ticketId' => $ticketId, 'vistaId' => 2, 'partial' => '1']),
-            $secondReturnResponse->getTargetUrl(),
-            (string) session('error')
-        );
-
-        $tempData = json_decode((string) DB::table('ticket')->where('idticket', $ticketId)->value('temp_data'), true);
-        $this->assertSame(['100:0'], $tempData['row_completion'][4]);
-        $this->assertSame(['100:0'], $tempData['row_completion'][5]);
-        $this->assertSame(['100:0'], $tempData['row_completion'][6]);
-        $this->assertSame('returned', $tempData['returned_equipment_units']['100:1']['status']);
-        $this->assertSame('Revisar nuevamente el conector de la fila 2.', $tempData['returned_equipment_units']['100:1']['comment']);
-
-        foreach ([2, 3, 4, 5, 6] as $vistaId) {
-            $tempData['row_completion'][$vistaId] = ['100:0', '100:1'];
-            $tempData['row_completion_saved'][$vistaId] = true;
-        }
-        $tempData['returned_equipment_units']['100:1']['status'] = 'reingresado';
-        DB::table('ticket')->where('idticket', $ticketId)->update([
-            'temp_data' => json_encode($tempData),
-        ]);
-        $editRequest = Request::create('/modulos/tickets/' . $ticketId . '/avanzar', 'POST', [
-            'action' => 'edit_save',
-            'current_vista_id' => 4,
-            'row_completion_present' => '1',
-            'row_completion' => [4 => ['100:0']],
-            'comentario' => 'Devolver para corregir el IMEI.',
-        ]);
-        $editRequest->setLaravelSession($session);
-        $this->app->instance('request', $editRequest);
-        $editResponse = app(TicketsController::class)->advance(
-            $editRequest,
-            $ticketId,
-            app(\App\Services\OperacionesProgramacionService::class)
-        );
-
-        $this->assertSame(
-            route('modules.tickets'),
-            $editResponse->getTargetUrl(),
-            (string) session('error')
-        );
-        $tempData = json_decode((string) DB::table('ticket')->where('idticket', $ticketId)->value('temp_data'), true);
-        $this->assertSame(['100:0'], $tempData['row_completion'][4]);
-        $this->assertSame(['100:0'], $tempData['row_completion'][5]);
-        $this->assertSame(['100:0'], $tempData['row_completion'][6]);
-        $this->assertSame('returned', $tempData['returned_equipment_units']['100:1']['status']);
-        $this->assertSame('Devolver para corregir el IMEI.', $tempData['returned_equipment_units']['100:1']['comment']);
     }
 
     public function test_partial_progress_is_shown_as_the_last_stage_without_counting_as_completed(): void
@@ -1544,6 +1663,7 @@ class TicketIndexSearchTest extends TestCase
         $this->assertSame(['100:3', '100:4'], $snapshots[1]['keys']);
         $this->assertSame(['100:3', '100:4'], $snapshots[2]['keys']);
         $this->assertSame(['100:3'], $snapshots[2]['selected']);
+        $this->assertSame(3, $snapshots[2]['persistedCompleted']);
         $this->assertSame(['100:3', '100:4'], $snapshots[3]['keys']);
         $this->assertSame(['100:3', '100:4'], $snapshots[4]['keys']);
         $this->assertSame(['100:3', '100:4'], $snapshots[5]['keys']);
@@ -1793,19 +1913,105 @@ class TicketIndexSearchTest extends TestCase
         );
     }
 
-    public function test_vista_six_hides_assignments_already_persisted_in_prior_cohorts(): void
+    public function test_vista_six_shows_assignments_already_persisted_as_read_only_rows(): void
     {
         $method = new \ReflectionMethod(TicketsController::class, 'activeProgrammedAssignmentKeys');
         $method->setAccessible(true);
 
         $this->assertSame(
-            ['401|XP1M3'],
+            ['401|FF36X1', '401|XP1M3'],
             $method->invoke(
                 app(TicketsController::class),
-                ['keys' => ['401|FF36X1', '401|XP1M3']],
+                [
+                    'keys' => ['401|XP1M3'],
+                    'displayKeys' => ['401|FF36X1', '401|XP1M3'],
+                ],
                 ['401|FF36X1']
             )
         );
+    }
+
+    public function test_vista_six_with_sent_and_pending_rows_is_partial(): void
+    {
+        $controller = app(TicketsController::class);
+        $rules = collect([
+            (object) ['idflujoregla' => 60, 'vista_idvista' => 6],
+        ]);
+        $method = new \ReflectionMethod(TicketsController::class, 'applyRowCompletionProgress');
+        $method->setAccessible(true);
+
+        $progress = $method->invoke(
+            $controller,
+            [60 => 'pendiente'],
+            $rules,
+            [
+                6 => [
+                    'total' => 1,
+                    'completed' => 0,
+                    'persistedCompleted' => 1,
+                    'missing' => 1,
+                    'saved' => false,
+                ],
+            ]
+        );
+
+        $this->assertSame('parcial', $progress[60]);
+    }
+
+    public function test_vista_six_snapshot_counts_sent_assignments_as_completed(): void
+    {
+        $ticket = (object) [
+            'pedidoReferencia' => 'GROUP-PARTIAL',
+            'temp_data' => json_encode([
+                'persisted_units' => [
+                    '100:0' => '2026-12-15 10:00:00',
+                    '100:2' => '2026-12-15 10:00:00',
+                ],
+                'placas' => [
+                    100 => ['CPC768', 'CPA938', 'KUNTUR3', 'KUNTUR4', 'KUNTUR5'],
+                ],
+                'planes' => [
+                    100 => [
+                        ['2982_1'],
+                        ['2982_2'],
+                        ['2982_3'],
+                        ['2982_4'],
+                        ['2982_5'],
+                    ],
+                ],
+                'row_completion' => [
+                    6 => ['2982|CPC768', '2982|KUNTUR3'],
+                ],
+                'row_completion_saved' => [6 => true],
+            ]),
+        ];
+        $ticketsService = \Mockery::mock(TicketsService::class)->makePartial();
+        $ticketsService->shouldReceive('buildShowExtraData')
+            ->once()
+            ->with($ticket, 6, 99)
+            ->andReturn([
+                'programmedAssignments' => [
+                    ['completion_key' => '2982|CPC768', 'status' => 'Finalizado'],
+                    ['completion_key' => '2982|CPA938', 'status' => 'Finalizado'],
+                    ['completion_key' => '2982|KUNTUR3', 'status' => 'Finalizado'],
+                    ['completion_key' => '2982|KUNTUR4', 'status' => 'Finalizado'],
+                    ['completion_key' => '2982|KUNTUR5', 'status' => 'Finalizado'],
+                ],
+            ]);
+        $this->app->instance(TicketsService::class, $ticketsService);
+
+        $method = new \ReflectionMethod(TicketsController::class, 'rowCompletionSnapshots');
+        $method->setAccessible(true);
+        $snapshots = $method->invoke(
+            app(TicketsController::class),
+            $ticket,
+            99,
+            collect([(object) ['vista_idvista' => 6]])
+        );
+
+        $this->assertSame(2, $snapshots[6]['persistedCompleted']);
+        $this->assertSame(3, $snapshots[6]['missing']);
+        $this->assertSame(5, count($snapshots[6]['displayKeys']));
     }
 
     public function test_user_with_only_view_one_sees_the_active_ticket_after_completing_it(): void
@@ -1999,6 +2205,10 @@ class TicketIndexSearchTest extends TestCase
             'tipoOperacion_idtipoOperacion' => $operationId,
             'estado' => 'En proceso',
         ]);
+        $annulledTicketId = DB::table('ticket')->insertGetId([
+            'tipoOperacion_idtipoOperacion' => $operationId,
+            'estado' => 'Anulado',
+        ]);
 
         DB::table('historialflujo')->insert([
             [
@@ -2041,6 +2251,22 @@ class TicketIndexSearchTest extends TestCase
                 'detalle' => 'Avance parcial: 1 de 2',
                 'usuario_usuario' => 'ana',
             ],
+            [
+                'ticket_idticket' => $annulledTicketId,
+                'vista_idvista' => $allowedViewOne,
+                'flujoregla_idflujoregla' => $rules[$allowedViewOne],
+                'resultado' => 'completado',
+                'detalle' => null,
+                'usuario_usuario' => 'ana',
+            ],
+            [
+                'ticket_idticket' => $annulledTicketId,
+                'vista_idvista' => $allowedViewThree,
+                'flujoregla_idflujoregla' => $rules[$allowedViewThree],
+                'resultado' => 'finalizado',
+                'detalle' => null,
+                'usuario_usuario' => 'ana',
+            ],
         ]);
 
         $context = [
@@ -2064,6 +2290,17 @@ class TicketIndexSearchTest extends TestCase
             $pendingOnlyQuery->orderBy('t.idticket')->pluck('t.idticket')->all()
         );
 
+        $annulledFilterQuery = $applyFilters->invoke(
+            $controller,
+            Request::create('/', 'GET', ['estado' => 'Anulado', 'pro_interno' => '1']),
+            clone $baseQuery,
+            $context
+        );
+        $this->assertSame(
+            [$annulledTicketId],
+            $annulledFilterQuery->orderBy('t.idticket')->pluck('t.idticket')->all()
+        );
+
         $allViewsQuery = $applyFilters->invoke(
             $controller,
             Request::create('/', 'GET', ['pro_interno' => '0']),
@@ -2071,7 +2308,7 @@ class TicketIndexSearchTest extends TestCase
             $context
         );
         $this->assertSame(
-            [$pendingTicketId, $completedTicketId, $partialTicketId],
+            [$pendingTicketId, $completedTicketId, $partialTicketId, $annulledTicketId],
             $allViewsQuery->orderBy('t.idticket')->pluck('t.idticket')->all()
         );
     }

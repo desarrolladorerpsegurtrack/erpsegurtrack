@@ -7,6 +7,7 @@ use App\Http\Controllers\Permission\HandlesResourceLock;
 use App\Services\VehicleComponentService;
 use App\Support\ResourceLock;
 use App\Support\ServicePeriod;
+use App\Support\TicketTempDataReservations;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -395,6 +396,7 @@ class ServicioClienteController extends Controller
     {
         $isIntegrador = $this->clienteEsIntegrador((string) $request->input('cliente_idcliente', ''));
         $isOptionalPhoneService = $this->isOptionalPhoneService($request->input('almacen_idalmacen'));
+        $reservedResources = $this->getReservedTicketResources();
 
         $numeroRules = [
             'nullable',
@@ -441,13 +443,17 @@ class ServicioClienteController extends Controller
                 'required',
                 'string',
                 'max:20',
-                function ($attribute, $value, $fail) use ($request) {
+                function ($attribute, $value, $fail) use ($request, $reservedResources) {
                     $clienteId = $request->input('cliente_idcliente');
                     $stockDevice = DB::table('elementoalmacen')
                         ->where('imei', $value)
                         ->first();
                     if (!$stockDevice) {
                         $fail('El ID Dispositivo seleccionado no existe.');
+                        return;
+                    }
+                    if (isset($reservedResources['imeis'][$this->normalizeReservationKey($value)])) {
+                        $fail('El ID Dispositivo ya está reservado en una Gestión en proceso.');
                         return;
                     }
                     $estado = (int) $stockDevice->estado;
@@ -473,17 +479,37 @@ class ServicioClienteController extends Controller
                     }
                 },
             ],
-            'numeroTelefonico_numeroTelefonico' => $numeroRules,
+            'numeroTelefonico_numeroTelefonico' => array_merge($numeroRules, [
+                function ($attribute, $value, $fail) use ($reservedResources) {
+                    if ($value !== null && isset($reservedResources['numbers'][$this->normalizeReservationKey($value)])) {
+                        $fail('El número telefónico ya está reservado en una Gestión en proceso.');
+                    }
+                },
+            ]),
             'vehiculo_placa' => [
                 'required',
-                function ($attribute, $value, $fail) use ($request) {
+                function ($attribute, $value, $fail) use ($request, $reservedResources) {
+                    if (isset($reservedResources['plates'][$this->normalizeReservationKey($value)])) {
+                        $fail('Este vehículo ya está en proceso en una Gestión y no se puede crear el servicio.');
+                        return;
+                    }
+
                     $clienteId = (string) $request->input('cliente_idcliente', '');
                     if ($clienteId === '' || !$this->vehicleIsAllowedForClient((string) $value, $clienteId)) {
                         $fail('El vehículo seleccionado no pertenece al cliente o a otro cliente del mismo grupo.');
                     }
                 },
             ],
-            'almacen_idalmacen' => ['required', 'exists:almacen,idalmacen'],
+            'almacen_idalmacen' => [
+                'required',
+                'exists:almacen,idalmacen',
+                function ($attribute, $value, $fail) use ($request, $reservedResources) {
+                    $plate = $this->normalizeReservationKey($request->input('vehiculo_placa'));
+                    if (isset($reservedResources['servicesByVehicle'][$plate][(string) $value])) {
+                        $fail('Este servicio ya está asignado a este vehículo en una Gestión en proceso.');
+                    }
+                },
+            ],
             'fechaInicio' => ['required', 'date_format:Y-m-d'],
             'fecheVencimiento' => ['nullable', 'date_format:Y-m-d'],
             'monto' => ['nullable', 'numeric', 'min:0'],
@@ -505,7 +531,7 @@ class ServicioClienteController extends Controller
         $attributes = [
             'cliente_idcliente' => 'cliente',
             'vehiculo_placa' => 'vehículo',
-            'almacen_idalmacen' => 'almacén',
+            'almacen_idalmacen' => 'servicio',
             'fechaInicio' => 'fecha inicio',
             'fecheVencimiento' => 'fecha vencimiento',
             'monto' => 'monto',
@@ -548,6 +574,23 @@ class ServicioClienteController extends Controller
                 $currentState = (int) $stockDevice->estado;
                 if (!$this->deviceIsAvailableForClient($deviceId, (string) $validated['cliente_idcliente'], $currentState)) {
                     throw new \RuntimeException('device_unavailable');
+                }
+
+                $latestReservations = $this->getReservedTicketResources();
+                if (isset($latestReservations['plates'][$this->normalizeReservationKey($validated['vehiculo_placa'])])) {
+                    throw new \RuntimeException('ticket_vehicle_reserved');
+                }
+                if (isset($latestReservations['imeis'][$this->normalizeReservationKey($deviceId)])) {
+                    throw new \RuntimeException('ticket_device_reserved');
+                }
+                if (
+                    $phoneNumber !== null
+                    && isset($latestReservations['numbers'][$this->normalizeReservationKey($phoneNumber)])
+                ) {
+                    throw new \RuntimeException('ticket_phone_reserved');
+                }
+                if (isset($latestReservations['servicesByVehicle'][$this->normalizeReservationKey($validated['vehiculo_placa'])][(string) $validated['almacen_idalmacen']])) {
+                    throw new \RuntimeException('ticket_service_reserved');
                 }
 
                 if ($phoneNumber !== null && $phoneNumber !== '') {
@@ -715,6 +758,10 @@ class ServicioClienteController extends Controller
             $message = match ($exception->getMessage()) {
                 'device_unavailable' => 'El ID Dispositivo ya no está disponible para este tipo de cliente.',
                 'phone_unavailable' => 'El número telefónico ya tiene una relación y no se puede reutilizar.',
+                'ticket_vehicle_reserved' => 'Este vehículo ya está en proceso en una Gestión y no se puede crear el servicio.',
+                'ticket_device_reserved' => 'El ID Dispositivo ya está reservado en una Gestión en proceso.',
+                'ticket_phone_reserved' => 'El número telefónico ya está reservado en una Gestión en proceso.',
+                'ticket_service_reserved' => 'Este servicio ya está asignado a este vehículo en una Gestión en proceso.',
                 default => 'No se pudo crear el servicio cliente. Intenta nuevamente.',
             };
 
@@ -1756,7 +1803,9 @@ class ServicioClienteController extends Controller
 
     public function servicios(Request $request): JsonResponse
     {
-        return response()->json($this->servicioOptions());
+        return response()->json($this->servicioOptions(
+            trim((string) $request->query('vehiculo_placa', ''))
+        ));
     }
 
     private function applyIndexFilters(Request $request, $query)
@@ -2087,9 +2136,13 @@ class ServicioClienteController extends Controller
             });
         }
 
+        $reservedImeis = $this->getReservedTicketResources()['imeis'];
+
         return $query->select(['ea.imei', 'ea.estado', 'a.detalle'])
             ->orderBy('ea.imei')
             ->get()
+            ->reject(fn($item) => isset($reservedImeis[$this->normalizeReservationKey($item->imei)])
+                && (string) $item->imei !== (string) $currentDevice)
             ->mapWithKeys(function ($item): array {
                 $imei = (string) $item->imei;
                 $state = (int) $item->estado;
@@ -2176,13 +2229,130 @@ class ServicioClienteController extends Controller
         );
     }
 
-    private function servicioOptions(): array
+    /**
+     * @return array{
+     *     plates: array<string, true>,
+     *     imeis: array<string, true>,
+     *     numbers: array<string, true>,
+     *     servicesByVehicle: array<string, array<string, true>>
+     * }
+     */
+    private function getReservedTicketResources(): array
     {
+        $reserved = [
+            'plates' => [],
+            'imeis' => [],
+            'numbers' => [],
+            'servicesByVehicle' => [],
+        ];
+
+        if (!Schema::hasTable('ticket') || !Schema::hasColumn('ticket', 'temp_data')) {
+            return $reserved;
+        }
+
+        $ticketQuery = DB::table('ticket')
+            ->whereNotNull('temp_data');
+        if (Schema::hasColumn('ticket', 'estado')) {
+            $ticketQuery->whereNotIn(
+                DB::raw("LOWER(COALESCE(estado, ''))"),
+                ['resuelto', 'cancelado', 'anulado']
+            );
+        }
+
+        $tickets = $ticketQuery->get(['temp_data']);
+        $reserved['plates'] = TicketTempDataReservations::reservedPlatesFromTempData($tickets);
+
+        $planAssignments = [];
+        foreach ($tickets as $ticket) {
+            $tempData = json_decode((string) ($ticket->temp_data ?? ''), true);
+            if (!is_array($tempData)) {
+                continue;
+            }
+
+            foreach (['imeis' => 'imeis', 'component_imeis' => 'imeis', 'numeros' => 'numbers'] as $field => $resourceType) {
+                $values = $tempData[$field] ?? [];
+                if (!is_array($values)) {
+                    continue;
+                }
+
+                foreach (collect($values)->flatten() as $value) {
+                    if (!is_scalar($value)) {
+                        continue;
+                    }
+
+                    $normalized = $this->normalizeReservationKey($value);
+                    if ($normalized !== '') {
+                        $reserved[$resourceType][$normalized] = true;
+                    }
+                }
+            }
+
+            foreach (is_array($tempData['planes'] ?? null) ? $tempData['planes'] : [] as $equipmentId => $units) {
+                if (!is_array($units)) {
+                    continue;
+                }
+
+                foreach ($units as $unitIndex => $assignments) {
+                    $plate = $this->normalizeReservationKey($tempData['placas'][$equipmentId][$unitIndex] ?? '');
+                    if ($plate === '') {
+                        continue;
+                    }
+
+                    foreach (is_array($assignments) ? $assignments : [$assignments] as $assignment) {
+                        if (!is_scalar($assignment)) {
+                            continue;
+                        }
+                        [$detailId] = array_pad(explode('_', (string) $assignment, 2), 2, '');
+                        if ($detailId !== '' && ctype_digit($detailId)) {
+                            $planAssignments[$plate][$detailId] = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (
+            $planAssignments !== []
+            && Schema::hasTable('detallecotizacion')
+            && Schema::hasColumn('detallecotizacion', 'iddetalleCotizacion')
+            && Schema::hasColumn('detallecotizacion', 'almacen_idalmacen')
+        ) {
+            $detailIds = array_values(array_unique(array_merge(...array_map('array_keys', array_values($planAssignments)))));
+            $productIds = DB::table('detallecotizacion')
+                ->whereIn('iddetalleCotizacion', $detailIds)
+                ->pluck('almacen_idalmacen', 'iddetalleCotizacion');
+
+            foreach ($planAssignments as $plate => $details) {
+                foreach (array_keys($details) as $detailId) {
+                    $productId = $productIds->get($detailId);
+                    if ($productId !== null) {
+                        $reserved['servicesByVehicle'][$plate][(string) $productId] = true;
+                    }
+                }
+            }
+        }
+
+        return $reserved;
+    }
+
+    private function normalizeReservationKey(mixed $value): string
+    {
+        return mb_strtoupper(trim((string) $value), 'UTF-8');
+    }
+
+    private function servicioOptions(?string $vehiclePlate = null): array
+    {
+        $reservedResources = $this->getReservedTicketResources();
+        $normalizedPlate = $this->normalizeReservationKey($vehiclePlate);
+
         return $this->almacenOptions()
-            ->map(function ($option): array {
+            ->map(function ($option) use ($reservedResources, $normalizedPlate): array {
+                $productId = (string) $option->idalmacen;
+
                 return [
-                    'value' => (string) $option->idalmacen,
+                    'value' => $productId,
                     'text' => trim((string) $option->detalle),
+                    'disabled' => isset($reservedResources['servicesByVehicle'][$normalizedPlate][$productId]),
                 ];
             })
             ->values()
@@ -2214,6 +2384,8 @@ class ServicioClienteController extends Controller
 
     private function numeroTelefonicoOptions(?string $currentNumero = null): array
     {
+        $reservedNumbers = $this->getReservedTicketResources()['numbers'];
+
         return DB::table('numerotelefonico as nt')
             ->where(function ($q) use ($currentNumero) {
                 $q->where('nt.estado', '2');
@@ -2251,7 +2423,10 @@ class ServicioClienteController extends Controller
                 }
             })
             ->orderBy('nt.numeroTelefonico')
-            ->pluck('nt.numeroTelefonico', 'nt.numeroTelefonico')
+            ->get(['nt.numeroTelefonico'])
+            ->reject(fn($row) => isset($reservedNumbers[$this->normalizeReservationKey($row->numeroTelefonico)])
+                && (string) $row->numeroTelefonico !== (string) $currentNumero)
+            ->mapWithKeys(fn($row): array => [(string) $row->numeroTelefonico => (string) $row->numeroTelefonico])
             ->all();
     }
 
@@ -2274,17 +2449,21 @@ class ServicioClienteController extends Controller
             });
         }
 
-        return $query->get()->map(function ($vehicle) {
-            $marca = trim((string) ($vehicle->marca ?? ''));
-            $modelo = trim((string) ($vehicle->modelo ?? ''));
-            $suffix = $marca !== '' || $modelo !== ''
-                ? ' - ' . trim($marca . '-' . $modelo, " -")
-                : '';
+        $reservedPlates = $this->getReservedTicketResources()['plates'];
 
-            $vehicle->vehiculo_label = $vehicle->placa . $suffix;
+        return $query->get()
+            ->reject(fn($vehicle) => isset($reservedPlates[$this->normalizeReservationKey($vehicle->placa)]))
+            ->map(function ($vehicle) {
+                $marca = trim((string) ($vehicle->marca ?? ''));
+                $modelo = trim((string) ($vehicle->modelo ?? ''));
+                $suffix = $marca !== '' || $modelo !== ''
+                    ? ' - ' . trim($marca . '-' . $modelo, " -")
+                    : '';
 
-            return $vehicle;
-        })->values()->all();
+                $vehicle->vehiculo_label = $vehicle->placa . $suffix;
+
+                return $vehicle;
+            })->values()->all();
     }
 
     private function vehicleIsAllowedForClient(string $placa, string $clienteId): bool

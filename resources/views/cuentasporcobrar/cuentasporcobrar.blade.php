@@ -180,6 +180,7 @@
                                 <option value="pending_autodetraccion" @selected(($quoteFilters['quote_status'] ?? '') === 'pending_autodetraccion')>Pendiente Autodetracción</option>
                                 <option value="pending_detraccion" @selected(($quoteFilters['quote_status'] ?? '') === 'pending_detraccion')>Pendiente Detracción</option>
                                 <option value="pending_retencion" @selected(($quoteFilters['quote_status'] ?? '') === 'pending_retencion')>Pendiente Retención</option>
+                                <option value="invoiced" @selected(($quoteFilters['quote_status'] ?? '') === 'invoiced')>Facturado</option>
                                 <option value="approved" @selected(in_array(($quoteFilters['quote_status'] ?? ''), ['2', 'approved'], true))>Aprobado</option>
                             </select>
                         </label>
@@ -332,21 +333,23 @@
                                                     @if(($cotizacion->cxc_estado ?? '') === 'Pendiente Pago parcial')
                                                         <span class="erp-badge warning">Pendiente pago</span>
                                                     @elseif(($cotizacion->cxc_estado ?? '') === 'NUEVO')
-                                                        <span class="erp-badge warning">Pendiente</span>
+                                                        <span class="erp-badge danger">Pendiente</span>
                                                     @elseif(in_array(($cotizacion->cxc_estado ?? ''), ['PagoCredito', 'Pendiente cuota crédito', 'Pendiente a credito'], true) || str_starts_with(mb_strtolower((string) ($cotizacion->cxc_estado ?? ''), 'UTF-8'), 'pendiente a credito'))
                                                         <span class="erp-badge warning">Pendiente Credito</span>
                                                     @elseif(($cotizacion->cxc_estado ?? '') === 'Pendiente Autodetracción')
-                                                        <span class="erp-badge warning">Pendiente Autodetraer</span>
+                                                        <span class="erp-badge warning">Pendiente Autodetracción</span>
                                                     @elseif(($cotizacion->cxc_estado ?? '') === 'Pendiente a Detracción')
                                                         <span class="erp-badge warning">Pendiente Detracción</span>
                                                     @elseif(($cotizacion->cxc_estado ?? '') === 'Pendiente a Retención')
                                                         <span class="erp-badge warning">Pendiente Retención</span>
+                                                    @elseif(in_array(mb_strtoupper(trim((string) ($cotizacion->cxc_estado ?? '')), 'UTF-8'), ['FACTURADO', '2'], true))
+                                                        <span class="erp-badge warning">Facturado</span>
                                                     @elseif(in_array(($cotizacion->cxc_estado ?? ''), ['Cancelado', 'CANCELADO', 'Aprobado'], true) || (string) ($cotizacion->estado ?? '') === '2')
                                                         <span class="erp-badge success">Aprobado</span>
                                                     @elseif(!empty($cotizacion->archivoPago))
                                                         <span class="erp-badge success">Adjunto</span>
                                                     @else
-                                                        <span class="erp-badge warning">Pendiente</span>
+                                                        <span class="erp-badge danger">Pendiente</span>
                                                     @endif
                                                 </td>
                                                 <td>
@@ -356,7 +359,8 @@
                                                         $isPendingCreditQuote = in_array($cxcStatus, ['PagoCredito', 'Pendiente cuota crédito', 'Pendiente a credito'], true)
                                                             || str_starts_with(mb_strtolower($cxcStatus, 'UTF-8'), 'pendiente a credito');
                                                         $isPendingPaymentQuote = mb_strtolower($cxcStatus, 'UTF-8') === 'pendiente pago parcial';
-                                                        $isPendingQuote = $cxcStatus === 'NUEVO' || $isPendingCreditQuote || $isPendingWithholdingQuote || $isPendingPaymentQuote;
+                                                        $isFacturadoQuote = in_array(mb_strtoupper(trim($cxcStatus), 'UTF-8'), ['FACTURADO', '2'], true);
+                                                        $isPendingQuote = $cxcStatus === 'NUEVO' || $isFacturadoQuote || $isPendingCreditQuote || $isPendingWithholdingQuote || $isPendingPaymentQuote;
                                                         $hasPaymentReceipt = !empty($cotizacion->payment_receipt_url) || !empty($cotizacion->archivoPago);
                                                         $isApprovedQuote = !$isPendingQuote && (
                                                             in_array($cxcStatus, ['Cancelado', 'CANCELADO', 'Aprobado'], true)
@@ -6047,7 +6051,9 @@
                     && currentVencidosState.notasCredito.length > 0;
                 const modeAllows = prefix === 'factura'
                     ? facturaRealizarCobroInput?.value === '1'
-                    : prefix !== 'gestion' || !gestionCompleteWithholding;
+                    : prefix !== 'gestion'
+                        || (!gestionCompleteWithholding
+                            && document.getElementById('erp-gestion-realizar-cobro')?.value === '1');
                 button.classList.toggle('hidden', !modeAllows);
                 if (!isAvailable) {
                     const selectedInput = document.getElementById(`${prefix}-credit-note-id`);
@@ -6733,7 +6739,9 @@
                     && Number(available) > 0;
                 const modeAllows = prefix === 'factura'
                     ? facturaRealizarCobroInput?.value === '1'
-                    : prefix !== 'gestion' || !gestionCompleteWithholding;
+                    : prefix !== 'gestion'
+                        || (!gestionCompleteWithholding
+                            && document.getElementById('erp-gestion-realizar-cobro')?.value === '1');
                 if (!isAvailable) {
                     checkbox.checked = false;
                     const amountField = document.getElementById(`${prefix}-credit-amount`);
@@ -9698,6 +9706,8 @@
                         subtitleStatus.textContent = 'Pendiente Detracción';
                     } else if (statusVal === 'pending_retencion') {
                         subtitleStatus.textContent = 'Pendiente Retención';
+                    } else if (statusVal === 'invoiced') {
+                        subtitleStatus.textContent = 'Facturado';
                     } else {
                         subtitleStatus.textContent = 'Pendiente';
                     }
@@ -10266,6 +10276,8 @@
             const gestionPreviewReferenceButton = document.getElementById('erp-gestion-preview-reference');
             const gestionSaveButton = document.getElementById('erp-gestion-save');
             const gestionSavingStatus = document.getElementById('erp-gestion-saving-status');
+            const gestionInvoiceModeToggle = document.getElementById('erp-gestion-invoice-mode-toggle');
+            const gestionRealizarCobroInput = document.getElementById('erp-gestion-realizar-cobro');
             let gestionReferenceFileUrl = '';
 
             const gestionForm = document.getElementById('erp-gestion-form');
@@ -10703,6 +10715,8 @@
                 const isCredit = gestionIsCredit();
                 const isContinuation = gestionIsCreditContinuation;
                 const hasInstallmentBalance = gestionBalance > 0.009;
+                const isInvoiceMode = gestionRealizarCobroInput?.value === '0';
+                const isFacturadoMode = gestionModal?.dataset.facturadoMode === '1';
                 gestionCreditFields.classList.toggle('hidden', !isCredit || isContinuation || !hasInstallmentBalance);
                 gestionCancelAmountField?.classList.toggle('hidden', isContinuation);
                 const isOtherCurrency = gestionCurrencyMode?.value === 'other';
@@ -10711,7 +10725,8 @@
                     isOtherCurrency || !isContinuation
                 );
                 if (gestionAmountInput) {
-                    gestionAmountInput.readOnly = isContinuation || isOtherCurrency;
+                    gestionAmountInput.readOnly = isInvoiceMode || isContinuation || isOtherCurrency;
+                    gestionAmountInput.disabled = isInvoiceMode;
                     gestionAmountInput.name = isContinuation || isOtherCurrency ? '' : 'montoPago';
                 }
                 if (gestionPaymentAmount) {
@@ -10974,9 +10989,6 @@
                 if (solesExchangeRate) solesExchangeRate.value = '';
                 if (solesAmount) solesAmount.value = '';
                 const hiddenIds = [
-                    'erp-gestion-format-field',
-                    'erp-gestion-bank-field',
-                    'erp-gestion-cancel-amount-field',
                     'erp-gestion-payment-amount-field',
                     'erp-gestion-currency-extra',
                     'erp-gestion-converted-total-field',
@@ -10986,6 +10998,12 @@
                     'erp-gestion-next-installment-summary',
                     'gestion-select-credit-note',
                     'erp-gestion-credit-note-summary',
+                    'erp-gestion-format-field',
+                    'erp-gestion-bank-field',
+                    'erp-gestion-cancel-amount-field',
+                    'erp-gestion-currency-toggle',
+                    'gestion-select-credit-amount',
+                    'erp-gestion-retention-field',
                 ];
                 hiddenIds.forEach((fieldId) => {
                     document.getElementById(fieldId)?.classList.toggle('hidden', enabled);
@@ -11029,7 +11047,7 @@
                 const paymentDateLabel = document.querySelector('label[for="erp-gestion-date"]');
                 if (paymentDateLabel) {
                     paymentDateLabel.textContent = enabled
-                        ? `Fecha de pago ${gestionWithholdingType}`
+                        ? `Fecha de pago de ${gestionWithholdingType}`
                         : 'Fecha de pago';
                 }
                 const fileLabel = document.getElementById('erp-gestion-file-label');
@@ -11104,6 +11122,126 @@
             });
             gestionSolesExchangeRate?.addEventListener('input', updateGestionSolesAmount);
             gestionCompletionAmount?.addEventListener('input', updateGestionSolesAmount);
+
+            const applyGestionInvoiceMode = function (withPayment, options = {}) {
+                const invoiceOnly = !withPayment;
+                const facturado = Boolean(options.facturado);
+                const withholdingCompletion = gestionCompleteWithholding === true;
+                if (gestionModal) {
+                    gestionModal.dataset.facturadoMode = facturado ? '1' : '0';
+                    gestionModal.dataset.invoiceMode = invoiceOnly ? '1' : '0';
+                }
+                const paymentFields = [
+                    'erp-gestion-format-field',
+                    'erp-gestion-bank-field',
+                    'erp-gestion-date-field',
+                    'erp-gestion-currency-extra',
+                    'erp-gestion-credit-fields',
+                    'erp-gestion-credit-installments',
+                ];
+                paymentFields.forEach((id) => {
+                    const field = document.getElementById(id);
+                    if (field) {
+                        const shouldHide = invoiceOnly;
+                        field.classList.toggle('hidden', shouldHide);
+                    }
+                });
+                if (withholdingCompletion) {
+                    ['erp-gestion-format-field', 'erp-gestion-bank-field', 'erp-gestion-cancel-amount-field',
+                        'erp-gestion-currency-extra', 'erp-gestion-currency-toggle', 'gestion-select-credit-amount',
+                        'gestion-select-credit-note', 'erp-gestion-retention-field',
+                        'erp-gestion-credit-fields', 'erp-gestion-credit-installments']
+                        .forEach((id) => document.getElementById(id)?.classList.add('hidden'));
+                    document.getElementById('erp-gestion-date-field')?.classList.remove('hidden');
+                    document.getElementById('erp-gestion-completion-amount-field')?.classList.remove('hidden');
+                    document.getElementById('erp-gestion-converted-total-field')?.classList.add('hidden');
+                }
+                if (withholdingCompletion) {
+                    document.getElementById('erp-gestion-cancel-amount-field')?.classList.add('hidden');
+                } else {
+                    document.getElementById('erp-gestion-cancel-amount-field')?.classList.remove('hidden');
+                }
+                if (gestionRetentionField) {
+                    const canShowRetention = withPayment
+                        && !gestionCompleteWithholding
+                        && gestionWithholdingEligible
+                        && gestionIsEquipmentQuotation;
+                    gestionRetentionField.classList.toggle('hidden', !canShowRetention);
+                    if (gestionApplyRetention) gestionApplyRetention.disabled = !canShowRetention;
+                }
+                document.getElementById('gestion-select-credit-amount')?.classList.toggle('hidden', invoiceOnly);
+                document.getElementById('gestion-select-credit-note')?.classList.toggle('hidden', invoiceOnly);
+                document.getElementById('erp-gestion-currency-toggle')?.classList.toggle('hidden', invoiceOnly);
+                document.getElementById('erp-gestion-reference-actions')?.classList.toggle(
+                    'hidden',
+                    invoiceOnly || !gestionReferenceFileUrl
+                );
+                if (withPayment) {
+                    document.getElementById('erp-gestion-file-field')?.classList.remove('hidden');
+                    document.getElementById('erp-gestion-description-field')?.classList.remove('hidden');
+                } else if (invoiceOnly) {
+                    document.getElementById('erp-gestion-description-field')?.classList.remove('hidden');
+                }
+                ['erp-gestion-payment-format', 'erp-gestion-bank', 'erp-gestion-date'].forEach((id) => {
+                    const field = document.getElementById(id);
+                    if (field) field.required = withPayment;
+                });
+                if (gestionRealizarCobroInput) gestionRealizarCobroInput.value = withPayment ? '1' : '0';
+                if (gestionInvoiceModeToggle) {
+                    gestionInvoiceModeToggle.classList.toggle('hidden', facturado || withholdingCompletion);
+                    gestionInvoiceModeToggle.dataset.mode = withPayment ? 'pago' : 'factura';
+                    gestionInvoiceModeToggle.setAttribute('aria-checked', withPayment ? 'true' : 'false');
+                    const invoiceOption = document.getElementById('erp-gestion-invoice-option');
+                    const paymentOption = document.getElementById('erp-gestion-payment-option');
+                    if (invoiceOption) {
+                        invoiceOption.style.background = withPayment ? 'transparent' : '#b41b29';
+                        invoiceOption.style.color = withPayment ? '#64748b' : '#ffffff';
+                    }
+                    if (paymentOption) {
+                        paymentOption.style.background = withPayment ? '#b41b29' : 'transparent';
+                        paymentOption.style.color = withPayment ? '#ffffff' : '#64748b';
+                    }
+                }
+                if (withholdingCompletion) {
+                    if (gestionTitle) gestionTitle.textContent = `Completar ${gestionWithholdingType} de cotización`;
+                    if (gestionSaveButton) gestionSaveButton.textContent = 'Registrar depósito';
+                } else {
+                    if (gestionTitle) gestionTitle.textContent = withPayment ? 'Registrar pago de cotización' : 'Registrar factura de cotización';
+                    if (gestionSaveButton) gestionSaveButton.textContent = withPayment ? 'Guardar Pago' : 'Guardar Factura';
+                }
+
+                const referenceInput = document.getElementById('erp-gestion-reference');
+                if (referenceInput) {
+                    referenceInput.readOnly = facturado;
+                    referenceInput.classList.toggle('bg-slate-50', facturado);
+                }
+                if (gestionAmountInput) {
+                    gestionAmountInput.readOnly = invoiceOnly;
+                    gestionAmountInput.disabled = invoiceOnly;
+                    gestionAmountInput.classList.toggle('bg-slate-50', invoiceOnly);
+                    gestionAmountInput.classList.toggle('cursor-not-allowed', invoiceOnly);
+                }
+                if (gestionPaymentAmount) {
+                    gestionPaymentAmount.readOnly = true;
+                }
+                if (withPayment) {
+                    renderGestionInstallments();
+                }
+                const fileLabel = document.getElementById('erp-gestion-file-label');
+                const fileTitle = gestionUploadBox?.querySelector('.erp-upload-title');
+                if (fileLabel) fileLabel.textContent = withPayment ? 'Archivo de Pago (opcional)' : 'Archivo de Factura (opcional)';
+                if (fileTitle) fileTitle.textContent = withPayment ? 'Cargar el archivo de Pago' : 'Cargar el archivo de Factura';
+            };
+
+            gestionInvoiceModeToggle?.addEventListener('click', function () {
+                applyGestionInvoiceMode(this.dataset.mode === 'factura');
+            });
+            gestionInvoiceModeToggle?.addEventListener('keydown', function (event) {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    applyGestionInvoiceMode(this.dataset.mode === 'factura');
+                }
+            });
 
             const openGestionModal = function (number, approveUrl, clientName, clientId, amountDisplay, paymentFormat, paymentId, currencyId, balance, reference, cxcState, creditTotal, paidInstallments, currencySymbol, nextInstallmentNumber, nextInstallmentPaymentId, nextInstallmentAmount, nextInstallmentDate, serviceType, completeWithholding, cxcId, referenceFileUrl) {
                 if (!gestionModal) {
@@ -11194,6 +11332,12 @@
                 const normalizedServiceType = String(serviceType || '').trim().toUpperCase();
                 gestionIsEquipmentQuotation = normalizedServiceType === 'EQUIPAMIENTO';
                 const normalizedCxcState = String(cxcState || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+                const isFacturadoQuotation = normalizedCxcState === 'facturado' || normalizedCxcState === '2';
+                const isPaymentContinuationState = isFacturadoQuotation
+                    || completeWithholding
+                    || isPartialPaymentContinuation
+                    || gestionIsCreditContinuation
+                    || /pendiente|autodetraccion|detraccion|retencion/.test(normalizedCxcState);
                 const existingRetentionPending = normalizedCxcState.includes('retencion');
                 gestionWithholdingType = /autodetraccion|autodetraer/.test(normalizedCxcState)
                     ? 'autodetracción'
@@ -11313,6 +11457,19 @@
                     renderGestionInstallments();
                 }
 
+                if (isFacturadoQuotation) {
+                    applyGestionInvoiceMode(true, { facturado: true });
+                    const retentionField = document.getElementById('erp-gestion-retention-field');
+                    const retentionCheckbox = document.getElementById('erp-gestion-apply-retention');
+                    const canOfferRetention = gestionWithholdingEligible && gestionIsEquipmentQuotation;
+                    retentionField?.classList.toggle('hidden', !canOfferRetention);
+                    if (retentionCheckbox) retentionCheckbox.disabled = !canOfferRetention;
+                } else if (isPaymentContinuationState) {
+                    applyGestionInvoiceMode(true);
+                    gestionInvoiceModeToggle?.classList.add('hidden');
+                } else {
+                    applyGestionInvoiceMode(false);
+                }
                 gestionModal.classList.add('visible');
                 document.body.style.overflow = 'hidden';
                 loadSaldoFavorDisponibilidad();
@@ -11356,6 +11513,8 @@
                 gestionAmountManuallyEdited = false;
                 gestionBalanceSummary?.replaceChildren();
                 gestionBalanceSummary?.classList.add('hidden');
+                if (gestionRealizarCobroInput) gestionRealizarCobroInput.value = '1';
+                gestionInvoiceModeToggle?.classList.remove('hidden');
                 document.body.style.overflow = '';
             };
 
@@ -11592,6 +11751,56 @@
                     event.preventDefault();
                     if (gestionPaymentRequestInProgress) return;
 
+                    if (gestionRealizarCobroInput?.value === '0') {
+                        const invoiceReference = document.getElementById('erp-gestion-reference');
+                        if (!invoiceReference?.value.trim()) {
+                            invoiceReference?.focus();
+                            showCxcNotice('error', 'Ingresa el número de documento de la factura o boleta.');
+                            return;
+                        }
+                        if (gestionSaveButton) gestionSaveButton.disabled = true;
+                        if (gestionSavingStatus) {
+                            gestionSavingStatus.innerHTML = '<span class="erp-gestion-spinner" aria-hidden="true"></span>Guardando factura...';
+                            gestionSavingStatus.style.color = '';
+                            gestionSavingStatus.classList.add('is-visible');
+                        }
+                        gestionPaymentRequestInProgress = true;
+                        fetch(gestionForm.action, {
+                            method: 'POST',
+                            headers: {
+                                Accept: 'application/json',
+                                'X-Requested-With': 'XMLHttpRequest'
+                            },
+                            body: new FormData(gestionForm)
+                        })
+                            .then(async (response) => {
+                                const result = await response.json();
+                                if (!response.ok || !result.success) {
+                                    throw new Error(result.message || 'No se pudo registrar la factura.');
+                                }
+                                gestionPaymentRequestInProgress = false;
+                                closeGestionModal();
+                                showCxcNotice('success', result.message);
+                                const params = new URLSearchParams(cxcQuery);
+                                params.set('tab', 'cotizaciones');
+                                params.delete('services_page');
+                                loadCxcResults(`${window.location.pathname}?${params.toString()}`, 'cotizaciones');
+                            })
+                            .catch((error) => {
+                                gestionPaymentRequestInProgress = false;
+                                if (gestionSavingStatus) {
+                                    gestionSavingStatus.textContent = error.message || 'No se pudo registrar la factura.';
+                                    gestionSavingStatus.style.color = '#b41b29';
+                                    gestionSavingStatus.classList.add('is-visible');
+                                }
+                            })
+                            .finally(() => {
+                                gestionPaymentRequestInProgress = false;
+                                if (gestionSaveButton) gestionSaveButton.disabled = false;
+                            });
+                        return;
+                    }
+
                     const withholdingDecisionInput = document.getElementById('erp-gestion-withholding-decision');
                     const isOtherCurrency = gestionCurrencyMode?.value === 'other';
                     const submittedAmount = Number((isOtherCurrency ? gestionForeignAmount : gestionAmountInput)?.value || 0);
@@ -11697,7 +11906,7 @@
     </script>
 
     <!-- MODAL 1: REGISTRAR FACTURA / DOCUMENTO DE REFERENCIA (ESTADO PENDIENTE) -->
-    <saber div id="service-factura-modal" class="erp-modal-backdrop hidden" role="dialog" aria-modal="true"
+    <div id="service-factura-modal" class="erp-modal-backdrop hidden" role="dialog" aria-modal="true"
         aria-labelledby="service-factura-title">
         <div class="erp-modal-card" style="border-radius: 16px;">
             <div class="erp-modal-header">
@@ -13199,7 +13408,7 @@
 
     <div id="erp-gestion-modal" class="erp-modal-backdrop" role="dialog" aria-modal="true"
         aria-labelledby="erp-gestion-title">
-        <div class="erp-modal-card" style="max-width: 560px; width: 100%;">
+        <div class="erp-modal-card" style="max-width: 570px; width: 100%;">
             <div class="erp-modal-header" style="border-bottom: 1px solid #e2e8f0; padding: 1rem 1.25rem;">
                 <h3 id="erp-gestion-title" style="font-size: 1.125rem; font-weight: 700; color: #0f172a; margin: 0;">
                     Registrar pago de cotización</h3>
@@ -13211,6 +13420,7 @@
                 <input type="hidden" id="erp-gestion-currency-id" name="moneda_idmoneda">
                 <input type="hidden" id="erp-gestion-currency-mode" name="payment_currency_mode" value="same">
                 <input type="hidden" id="erp-gestion-pay-mode" name="modo_pago" value="total">
+                <input type="hidden" id="erp-gestion-realizar-cobro" name="realizar_cobro" value="1">
                 <input type="hidden" id="erp-gestion-complete-withholding" name="completar_deduccion_pendiente" value="0">
                 <input type="hidden" id="erp-gestion-withholding-decision" name="withholding_decision" value="">
                 <input type="hidden" id="gestion-credit-note-id" name="nota_credito_ids[]" disabled>
@@ -13220,6 +13430,16 @@
                             <span id="erp-gestion-section-title"
                                 style="font-size: 0.75rem; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: 0.05em;">DATOS
                                 DE COTIZACIÓN</span>
+                            <button type="button" id="erp-gestion-invoice-mode-toggle"
+                                class="inline-flex shrink-0 items-center rounded-lg border border-slate-300 bg-slate-100 p-1 text-xs font-bold text-slate-700 shadow-sm"
+                                role="switch" aria-checked="false" data-mode="factura">
+                                <span id="erp-gestion-invoice-option"
+                                    class="rounded-md px-2.5 py-1.5 text-white transition-all"
+                                    style="background:#b41b29;">Factura</span>
+                                <span id="erp-gestion-payment-option"
+                                    class="rounded-md px-2.5 py-1.5 text-slate-500 transition-all"
+                                    style="background:transparent;">Pago</span>
+                            </button>
                             <div id="erp-gestion-reference-actions" class="hidden flex items-center gap-1">
                                 <button type="button" id="erp-gestion-use-reference"
                                     class="rounded border  bg-danger px-2 py-1 text-xs font-semibold text-white">
@@ -13312,9 +13532,9 @@
                                     class="flex min-w-0 flex-1 items-center overflow-hidden rounded-lg border border-slate-300 bg-white">
                                     <span id="erp-gestion-amount-currency" class="px-2 text-sm font-semibold text-slate-600"
                                         aria-hidden="true"></span>
-                                    <input type="number" id="erp-gestion-amount" name="montoPago" min="0" step="0.01"
-                                        value="0"
-                                        class="min-w-0 w-full border-0 p-2 text-sm font-bold text-slate-900 focus:ring-0">
+                                    <input type="text" id="erp-gestion-amount" name="montoPago" inputmode="decimal"
+                                        value="0" readonly disabled
+                                        class="min-w-0 w-full border-0 bg-slate-50 p-2 text-sm font-bold text-slate-900 focus:ring-0 cursor-not-allowed">
                                 </div>
                                 <button type="button" id="erp-gestion-currency-toggle"
                                     class="shrink-0 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-700">Otra

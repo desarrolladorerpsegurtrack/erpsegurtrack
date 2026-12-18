@@ -7,6 +7,7 @@ use App\Http\Controllers\Permission\HandlesResourceLock;
 use App\Services\VehicleComponentService;
 use App\Support\ResourceLock;
 use App\Support\ServicePeriod;
+use App\Support\TicketTempDataReservations;
 use App\Support\VehiculoData;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
@@ -215,6 +216,18 @@ class VehiculosController extends Controller
             ->all();
     }
 
+    private function formatExportStatus(mixed $status): string
+    {
+        $value = trim((string) ($status ?? ''));
+        if ($value === '') {
+            return '';
+        }
+
+        return \is_numeric($value)
+            ? ((string) $value === '1' ? 'Activo' : 'Inactivo')
+            : $value;
+    }
+
     private function formatPeriodo(mixed $value): string
     {
         return ServicePeriod::label($value);
@@ -415,11 +428,31 @@ class VehiculosController extends Controller
                 ->orderBy('v.placa')
                 ->get();
 
+            $placas = $rows->pluck('placa')->filter()->unique()->values()->all();
+            $deviceGroups = $this->loadVehiculoDeviceGroups($placas);
+            $serviceGroups = $this->loadVehiculoServiceGroups($placas);
+            $groups = $rows->map(function ($vehicle) use ($deviceGroups, $serviceGroups) {
+                $devices = array_map(function (array $device): array {
+                    $device['estado'] = $this->formatExportStatus($device['estado'] ?? null);
+                    return $device;
+                }, $deviceGroups[$vehicle->placa] ?? []);
+                $services = array_map(function (array $service): array {
+                    $service['estado'] = $this->formatExportStatus($service['estado'] ?? null);
+                    return $service;
+                }, $serviceGroups[$vehicle->placa] ?? []);
+
+                return [
+                    'vehiculo' => $vehicle,
+                    'dispositivos' => $devices,
+                    'servicios' => $services,
+                ];
+            })->all();
+
             if ($format === 'xlsx') {
-                return $this->exportXlsxResponse($rows, $columns, $filename);
+                return $this->exportSelectedVehiclesXlsxResponse($groups, $filename);
             }
 
-            return $this->exportPdfResponse($rows, $columns, 'Listado de Vehículos', $filename);
+            return $this->exportSelectedVehiclesPdfResponse($groups, $filename);
         }
 
         $rows = $this->applyIndexFilters($request, $this->baseQuery())
@@ -538,8 +571,21 @@ class VehiculosController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
+        $reservedPlates = TicketTempDataReservations::reservedPlates();
         $validated = $request->validate([
-            'placa' => ['required', 'string', 'max:20', 'unique:vehiculo,placa', 'regex:' . self::SAFE_TEXT_REGEX],
+            'placa' => [
+                'required',
+                'string',
+                'max:20',
+                'unique:vehiculo,placa',
+                'regex:' . self::SAFE_TEXT_REGEX,
+                function ($attribute, $value, $fail) use ($reservedPlates) {
+                    $plate = Str::upper(trim((string) $value));
+                    if (isset($reservedPlates[$plate])) {
+                        $fail('La placa ya está reservada en una Gestión en proceso.');
+                    }
+                },
+            ],
             'cliente_idcliente' => ['required', 'exists:cliente,idcliente'],
             'tipoUnidad_idtable1' => ['required', 'exists:tipovehiculo,idtipoVehiculo'],
             'anio' => ['nullable', 'integer', 'digits:4', 'min:1900', 'max:' . ((int) date('Y') + 1)],
@@ -553,6 +599,12 @@ class VehiculosController extends Controller
         ]);
 
         $validated['placa'] = Str::upper(trim($validated['placa']));
+
+        if (isset(TicketTempDataReservations::reservedPlates()[$validated['placa']])) {
+            return redirect()->back()->withInput()->withErrors([
+                'placa' => 'La placa ya está reservada en una Gestión en proceso.',
+            ]);
+        }
 
         DB::table('vehiculo')->insert($validated);
         $this->publishResourceEvent(self::LOCK_RESOURCE, $validated['placa'], 'created');

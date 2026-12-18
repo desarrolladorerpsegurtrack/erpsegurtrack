@@ -25,6 +25,11 @@
         </span>
         @include('vistas._reader_mode_action')
     </div>
+    @if(session('error'))
+        <div class="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800" role="alert">
+            {{ session('error') }}
+        </div>
+    @endif
     @if($readerMode ?? false)
         <fieldset disabled class="contents">
     @endif
@@ -128,7 +133,14 @@
                                 $assignmentCategoryDefinitions,
                                 $usedAssignmentCategories
                             );
-                            $summaryTableWidth = 1044;
+                            $fuelCsvByEquipmentUnit = $fuelCsvByEquipmentUnit ?? [];
+                            $hasFuelCsvColumn = $fuelCsvByEquipmentUnit !== [];
+                            $maxFuelCsvComponents = collect($fuelCsvByEquipmentUnit)
+                                ->map(fn ($components) => count(is_array($components) ? $components : []))
+                                ->max();
+                            $maxFuelCsvComponents = max(1, (int) ($maxFuelCsvComponents ?? 1));
+                            $fuelCsvColumnWidth = 320 * $maxFuelCsvComponents;
+                            $summaryTableWidth = 1044 + ($hasFuelCsvColumn ? $fuelCsvColumnWidth : 0);
                             foreach ($visibleAssignmentCategories as $categoryDefinition) {
                                 $summaryTableWidth += $categoryDefinition['width'];
                             }
@@ -150,6 +162,11 @@
                                             @foreach($visibleAssignmentCategories as $definition)
                                                 <th class="whitespace-nowrap px-4 py-3" style="width: {{ $definition['width'] }}px;">{{ $definition['label'] }}</th>
                                             @endforeach
+                                            @if($hasFuelCsvColumn)
+                                                <th class="whitespace-nowrap px-4 py-3" style="width: {{ $fuelCsvColumnWidth }}px;">
+                                                    Tabla combustible (CSV)
+                                                </th>
+                                            @endif
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -214,9 +231,12 @@
                                                     $rowCompletionKey = (string) $item->iddetalleCotizacion . ':' . $i;
                                                     $isPersistedUnit = isset($persistedUnitLookup[$rowCompletionKey]);
                                                     $isConfirmedRow = in_array($rowCompletionKey, $rowCompletionSelected ?? [], true);
+                                                    $fuelCsvComponents = $fuelCsvByEquipmentUnit[$rowCompletionKey] ?? [];
+                                                    $isFuelCsvPending = collect($fuelCsvComponents)
+                                                        ->contains(fn ($component) => empty($component['downloadUrl']));
                                                 @endphp
                                                 @continue(isset($activeEquipmentUnitKeys) && !in_array($rowCompletionKey, $activeEquipmentUnitKeys, true) && empty($showCompletedViewHistory))
-                                                <tr data-persisted-unit="{{ $isPersistedUnit ? 'true' : 'false' }}" class="border-t border-slate-300 bg-white">
+                                                <tr data-persisted-unit="{{ $isPersistedUnit ? 'true' : 'false' }}" data-fuel-row="{{ $rowCompletionKey }}" class="border-t border-slate-300 bg-white">
                                                     <td class="px-2 py-4 text-center">
                                                         @if(($partialMode ?? false) && $isConfirmedRow)
                                                             <input type="hidden" form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $rowCompletionKey }}">
@@ -224,8 +244,12 @@
                                                         <input type="checkbox" data-row-completion-item form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $rowCompletionKey }}"
                                                             class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
                                                             aria-label="Marcar fila {{ $i + 1 }} como completada"
+                                                            data-fuel-csv-pending="{{ $isFuelCsvPending ? 'true' : 'false' }}"
                                                             @checked($isPersistedUnit || in_array($rowCompletionKey, $rowCompletionSelected ?? [], true))
-                                                            @disabled($isPersistedUnit || (($partialMode ?? false) && $isConfirmedRow))>
+                                                            @disabled($isPersistedUnit || $isFuelCsvPending || (($partialMode ?? false) && $isConfirmedRow))>
+                                                        @if($isFuelCsvPending)
+                                                            <div class="mt-2 text-xs font-medium text-danger" data-fuel-pending-label>CSV pendiente</div>
+                                                        @endif
                                                     </td>
                                                     <td class="px-4 py-4 text-slate-900">
                                                         <div class="font-semibold">{{ $item->producto }}</div>
@@ -290,6 +314,55 @@
                                                             @endif
                                                         </td>
                                                     @endforeach
+                                                    @if($hasFuelCsvColumn)
+                                                        <td class="px-4 py-4 align-top" style="width: {{ $fuelCsvColumnWidth }}px;">
+                                                            @forelse($fuelCsvComponents as $fuelCsvComponent)
+                                                                <div class="inline-block w-80 align-top rounded-lg border border-amber-200 bg-amber-50 p-3 mr-3">
+                                                                    <div class="font-normal text-slate-800 text-xs">{{ $fuelCsvComponent['label'] }}</div>
+                                                                    @if(!empty($fuelCsvComponent['downloadUrl']))
+                                                                        <a href="{{ $fuelCsvComponent['downloadUrl'] }}"
+                                                                            class="mt-1 inline-flex items-center gap-1 font-medium text-primary underline"
+                                                                            download>
+                                                                            <i data-lucide="download" class="h-4 w-4" aria-hidden="true"></i>
+                                                                            Descargar {{ $fuelCsvComponent['fileName'] }}
+                                                                        </a>
+                                                                    @endif
+                                                                    @unless($readerMode ?? false)
+                                                                        <label
+                                                                            class="relative mt-2 flex cursor-pointer flex-col items-center justify-center overflow-hidden rounded-md border border-dashed px-3 py-4 text-center text-sm transition"
+                                                                            style="height:9rem;min-height:9rem;max-height:9rem;box-sizing:border-box;padding:8px;border-color:#fca5a5;background-color:#fff5f5;color:#475569;"
+                                                                            data-fuel-file-dropzone
+                                                                            data-fuel-file-loaded="{{ !empty($fuelCsvComponent['downloadUrl']) ? 'true' : 'false' }}"
+                                                                            tabindex="0"
+                                                                            role="button"
+                                                                            aria-label="{{ !empty($fuelCsvComponent['downloadUrl']) ? 'Reemplazar tabla de combustible' : 'Subir tabla de combustible' }}">
+                                                                            <input
+                                                                                type="file"
+                                                                                name="combustible_csv[{{ $fuelCsvComponent['key'] }}]"
+                                                                                form="ticket-flow-form"
+                                                                                accept=".csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+                                                                                class="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
+                                                                                data-fuel-file-input
+                                                                                aria-label="Subir tabla CSV o XLSX de {{ $fuelCsvComponent['label'] }}">
+                                                                            <span class="pointer-events-none flex flex-col items-center" data-fuel-file-empty>
+                                                                                <i data-lucide="upload-cloud" class="mb-2 h-6 w-6 text-slate-600" aria-hidden="true"></i>
+                                                                                <span class="font-semibold text-slate-800" data-fuel-file-label>Cargar tabla de combustible</span>
+                                                                                <span class="mt-1 text-xs text-slate-500">Haz clic o arrastra el archivo aquí</span>
+                                                                                <span class="mt-1 text-xs text-slate-400">CSV o XLSX (máx. 10 MB)</span>
+                                                                            </span>
+                                                                            <div class="pointer-events-none hidden w-full" style="width:100%;" data-fuel-file-preview>
+                                                                                <i data-lucide="file-spreadsheet" class="mx-auto mb-2 h-8 w-8 text-emerald-600" aria-hidden="true"></i>
+                                                                                <span class="block truncate text-xs font-medium text-slate-700" data-fuel-file-name></span>
+                                                                                <span class="mt-1 block text-xs text-slate-400">Archivo seleccionado</span>
+                                                                            </div>
+                                                                        </label>
+                                                                    @endunless
+                                                                </div>
+                                                            @empty
+                                                                <span class="text-slate-500">No aplica</span>
+                                                            @endforelse
+                                                        </td>
+                                                    @endif
                                                 </tr>
                                             @endfor
                                         @endforeach
@@ -304,7 +377,7 @@
                     @endif
             @endif
             @include('vistas._previous_comments')
-            <form id="ticket-flow-form" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista">
+            <form id="ticket-flow-form" method="POST" action="{{ $advanceUrl ?? '#' }}" enctype="multipart/form-data" data-lock-action="ticket.vista">
                     @csrf
                     <input type="hidden" name="current_vista_id" value="{{ $vista->idvista ?? '' }}">
                     <input type="hidden" id="erp-lock-resource" value="{{ $lockResource ?? 'ticket.vista' }}">
@@ -320,6 +393,14 @@
                                 @php
                                     $credentialDetailId = (string) $credentialService['detailId'];
                                     $storedCredential = $tempData['credenciales'][$credentialDetailId] ?? [];
+                                    $suggestedCredentialUser = trim((string) ($credentialService['suggestedUser'] ?? ''));
+                                    $suggestedCredentialPassword = (string) ($credentialService['suggestedPassword'] ?? '');
+                                    $credentialUser = trim((string) ($storedCredential['usuario'] ?? ''))
+                                        ?: ($clienteNuevo ? $suggestedCredentialUser : '');
+                                    $credentialPassword = (string) ($storedCredential['clave'] ?? '');
+                                    if ($credentialPassword === '' && !empty($clienteNuevo)) {
+                                        $credentialPassword = $suggestedCredentialPassword;
+                                    }
                                 @endphp
                                 <section class="mb-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
                                     <h3 class="mb-4 text-sm font-semibold text-slate-800">{{ $credentialService['label'] }}</h3>
@@ -333,7 +414,7 @@
                                                 minlength="2"
                                                 maxlength="100"
                                                 autocomplete="username"
-                                                value="{{ old("credenciales.{$credentialDetailId}.usuario", $storedCredential['usuario'] ?? '') }}"
+                                                value="{{ old("credenciales.{$credentialDetailId}.usuario", $credentialUser) }}"
                                                 @if(!($partialMode ?? false) && !empty($isGestionesWorkflow) && !empty($clienteNuevo)) required @endif
                                                 @if(($partialMode ?? false) && trim((string) old("credenciales.{$credentialDetailId}.usuario", $storedCredential['usuario'] ?? '')) !== '' && empty($canEditPartialCurrentData)) readonly @endif
                                                 class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary">
@@ -351,7 +432,7 @@
                                                     minlength="8"
                                                     maxlength="100"
                                                     autocomplete="new-password"
-                                                    value="{{ $storedCredential['clave'] ?? '' }}"
+                                                    value="{{ old("credenciales.{$credentialDetailId}.clave", $credentialPassword) }}"
                                                     @if(!($partialMode ?? false) && !empty($isGestionesWorkflow) && !empty($clienteNuevo)) required @endif
                                                     @if(($partialMode ?? false) && trim((string) ($storedCredential['clave'] ?? '')) !== '' && empty($canEditPartialCurrentData)) readonly @endif
                                                     class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 pr-10 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary">
@@ -394,9 +475,9 @@
                             rows="3"
                             @if(($partialMode ?? false) && trim((string) data_get($tempData, 'comentarios.2', '')) !== '' && empty($canEditPartialCurrentData)) disabled @endif
                             required
-                            maxlength="100"
+                            maxlength="150"
                             class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
-                            placeholder="Añade un comentario sobre este pedido...">{{ old('comentario', data_get($tempData, 'comentarios.2', '')) }}</textarea>
+                            placeholder="Añade un comentario sobre este pedido...">{{ old('comentario', data_get($tempData, 'comentario_vista5', data_get($tempData, 'comentarios.2', ''))) }}</textarea>
                         @if($errors->has('comentario'))
                             <p class="mt-1 text-xs text-danger">{{ $errors->first('comentario') }}</p>
                         @endif
@@ -441,6 +522,93 @@
                     button.querySelector('[data-password-icon="show"]').classList.toggle('hidden', !shouldShow);
                     button.querySelector('[data-password-icon="hide"]').classList.toggle('hidden', shouldShow);
                 });
+            });
+
+            document.querySelectorAll('[data-fuel-file-dropzone]').forEach((dropzone) => {
+                const input = dropzone.querySelector('[data-fuel-file-input]');
+                const label = dropzone.querySelector('[data-fuel-file-label]');
+                const empty = dropzone.querySelector('[data-fuel-file-empty]');
+                const preview = dropzone.querySelector('[data-fuel-file-preview]');
+                const filename = dropzone.querySelector('[data-fuel-file-name]');
+                if (!input || !label || !empty || !preview) return;
+
+                const syncFuelRow = () => {
+                    const row = dropzone.closest('[data-fuel-row]');
+                    if (!row) return;
+                    const checkbox = row.querySelector('[data-row-completion-item]');
+                    const pendingLabel = row.querySelector('[data-fuel-pending-label]');
+                    const rowDropzones = Array.from(row.querySelectorAll('[data-fuel-file-dropzone]'));
+                    const ready = rowDropzones.length > 0 && rowDropzones.every((card) => {
+                        if (card.dataset.fuelFileLoaded === 'true') return true;
+                        const cardInput = card.querySelector('[data-fuel-file-input]');
+                        return !!(cardInput && cardInput.files && cardInput.files.length > 0);
+                    });
+
+                    if (checkbox && row.dataset.persistedUnit !== 'true') {
+                        checkbox.disabled = !ready;
+                        checkbox.dataset.fuelCsvPending = ready ? 'false' : 'true';
+                    }
+                    if (pendingLabel) pendingLabel.classList.toggle('hidden', ready);
+                };
+
+                const validateFile = (file) => {
+                    const name = file ? (file.name || '') : '';
+                    const extension = name.split('.').pop()?.toLowerCase() || '';
+                    if (!['csv', 'xlsx'].includes(extension)) {
+                        input.value = '';
+                        input.setCustomValidity('Selecciona un archivo CSV o XLSX.');
+                        label.textContent = 'Formato no permitido';
+                        dropzone.classList.add('border-red-500', 'bg-red-100');
+                        syncFuelRow();
+                        return false;
+                    }
+                    if (file.size > 10 * 1024 * 1024) {
+                        input.value = '';
+                        input.setCustomValidity('El archivo no debe superar los 10 MB.');
+                        label.textContent = 'El archivo supera los 10 MB';
+                        dropzone.classList.add('border-red-500', 'bg-red-100');
+                        syncFuelRow();
+                        return false;
+                    }
+
+                    input.setCustomValidity('');
+                    label.textContent = name;
+                    if (filename) filename.textContent = name;
+                    empty.classList.add('hidden');
+                    preview.classList.remove('hidden');
+                    dropzone.classList.remove('border-red-500', 'bg-red-100');
+                    dropzone.classList.add('border-emerald-400', 'bg-emerald-50');
+                    syncFuelRow();
+                    return true;
+                };
+
+                input.addEventListener('change', () => {
+                    validateFile(input.files && input.files[0] ? input.files[0] : null);
+                });
+                dropzone.addEventListener('keydown', (event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        input.click();
+                    }
+                });
+                dropzone.addEventListener('dragover', (event) => {
+                    event.preventDefault();
+                    dropzone.classList.add('border-red-500', 'bg-red-100');
+                });
+                dropzone.addEventListener('dragleave', () => {
+                    dropzone.classList.remove('border-red-500', 'bg-red-100');
+                });
+                dropzone.addEventListener('drop', (event) => {
+                    event.preventDefault();
+                    dropzone.classList.remove('border-red-500', 'bg-red-100');
+                    const file = event.dataTransfer?.files?.[0];
+                    if (!file || !validateFile(file)) return;
+                    if (typeof DataTransfer === 'undefined') return;
+                    const transfer = new DataTransfer();
+                    transfer.items.add(file);
+                    input.files = transfer.files;
+                });
+                syncFuelRow();
             });
 
             const form = document.getElementById('ticket-flow-form');

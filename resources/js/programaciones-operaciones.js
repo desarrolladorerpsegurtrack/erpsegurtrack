@@ -93,12 +93,8 @@ const technicianPicker = (technicians) => `
 const serviceDetails = (assignment) => {
     const components = assignment.components || [];
     const contact = assignment.contact || {};
-    const normalize = (value) => String(value || '')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toLocaleLowerCase();
-    const sensors = components.filter((device) => normalize(`${device.type} ${device.product}`).includes('sensor'));
-    const accessories = components.filter((device) => normalize(`${device.type} ${device.product}`).includes('accesor'));
+    const sensors = components.filter((device) => device.category === 'sensor');
+    const accessories = components.filter((device) => device.category === 'accesorio');
     const componentRows = (label, items) => items.map((device) => `
         <div class="attendance-component-row">
             <div><span>${label}</span><strong>${escapeHtml(device.product || label)}</strong></div>
@@ -1094,7 +1090,9 @@ const updateOperationListRow = (operationId, status) => {
     statusBadge.style.color = statusDetails.color;
     actions.innerHTML = String(status) === '2'
         ? `<button type="button" class="programaciones-operation-action" data-operation-view="${operationId}">Ver</button>`
-        : `<button type="button" class="programaciones-operation-action" data-operation-attend="${operationId}">Atender</button>`;
+        : (config.canAttendOperations
+            ? `<button type="button" class="programaciones-operation-action" data-operation-attend="${operationId}">Atender</button>`
+            : '');
 
     rowCheckbox.disabled = String(status) === '2';
     if (rowCheckbox.disabled && rowCheckbox.checked) {

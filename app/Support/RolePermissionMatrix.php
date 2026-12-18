@@ -185,14 +185,14 @@ class RolePermissionMatrix
         'lineas_chips.cargar_numeros_solo',
         'lineas_chips.cargar_simcard_solo',
         'configuracion.auditoria',
-        'programaciones.calendario',
         'ventas.personal',
         'sistema.historialflujo',
-        'almacen.despacho',
     ];
 
     private const MODULE_ACTION_LIMITS = [
         'tipo_cambio' => ['ver', 'crear', 'editar'],
+        'programaciones.calendario' => ['ver', 'crear', 'editar'],
+        'almacen.despacho' => ['ver', 'crear', 'exportar'],
     ];
 
     public static function modules(): array

@@ -6,8 +6,7 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <meta name="erp-current-user" content="{{ session('erp_auth.usuario', '') }}">
     <meta name="erp-notifications-muted" content="{{ !empty($notificationsMuted) ? '1' : '0' }}">
-    <!-- Temporal: cambiar a 1 para volver a mostrar ventanas emergentes. -->
-    <meta name="erp-notification-popups-enabled" content="0">
+    <meta name="erp-notification-popups-enabled" content="1">
     <meta name="erp-allowed-vistas" content="{{ json_encode(session('erp_auth.allowed_vistas', [])) }}">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="ERP SEGURTRACK">
@@ -1617,7 +1616,7 @@
                             <i data-lucide="bell" class="h-4 w-4 text-[#c1121f]"></i> Notificaciones
                         </h2>
                         <div class="flex flex-wrap items-center justify-between gap-2">
-                            <span class="text-xs font-medium text-slate-500">Ventanas emergentes desactivadas temporalmente</span>
+                            <span class="text-xs font-medium text-slate-500">Alertas emergentes activadas</span>
                             <button id="btn-mark-all-read"
                                 class="transition duration-200 border shadow-xs items-center justify-center py-1.5 px-2.5 rounded-lg font-semibold text-xs cursor-pointer border-slate-200 text-slate-600 bg-white hover:bg-slate-100 hover:text-slate-900 flex gap-1.5">
                                 <i data-lucide="check-check" class="stroke-[1.8] h-3.5 w-3.5 text-emerald-600"></i>
@@ -1686,6 +1685,9 @@
                 const badgeEl = document.getElementById('notifications-badge');
                 const containerEl = document.getElementById('notifications-list-container');
                 const markAllBtn = document.getElementById('btn-mark-all-read');
+                const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
+                const markAllReadUrl = '{{ route("api.notificaciones.read_all") }}';
+                const markReadUrl = '{{ route("api.notificaciones.read", ["id" => "__ID__"]) }}';
                 const notificationPopupsEnabled =
                     document.querySelector('meta[name="erp-notification-popups-enabled"]')?.content === '1';
                 const toastReminderMs = 2 * 60 * 60 * 1000;
@@ -1775,7 +1777,9 @@
                                             e.preventDefault();
                                             const notifId = this.dataset.id;
                                             const targetUrl = this.dataset.url;
-                                            window.location.href = targetUrl;
+                                            markNotificationRead(notifId, () => {
+                                                window.location.href = targetUrl;
+                                            });
                                         });
                                     });
                                 }
@@ -1786,15 +1790,51 @@
                         .catch(err => console.error('Error fetching notifications:', err));
                 }
 
+                function markNotificationRead(id, onComplete) {
+                    fetch(markReadUrl.replace('__ID__', encodeURIComponent(id)), {
+                        method: 'POST',
+                        headers: {
+                            'X-CSRF-TOKEN': csrfToken,
+                            'X-Requested-With': 'XMLHttpRequest',
+                            'Accept': 'application/json'
+                        }
+                    })
+                        .catch(err => console.error('Error marking notification as read:', err))
+                        .finally(onComplete);
+                }
+
+                if (markAllBtn) {
+                    markAllBtn.addEventListener('click', function () {
+                        fetch(markAllReadUrl, {
+                            method: 'POST',
+                            headers: {
+                                'X-CSRF-TOKEN': csrfToken,
+                                'X-Requested-With': 'XMLHttpRequest',
+                                'Accept': 'application/json'
+                            }
+                        })
+                            .then(response => response.json())
+                            .then(data => {
+                                if (data?.success) {
+                                    fetchNotifications();
+                                }
+                            })
+                            .catch(err => console.error('Error marking notifications as read:', err));
+                    });
+                }
+
                 function enqueueToastNotifications(items) {
                     if (!notificationPopupsEnabled || notificationsMuted) return;
 
                     const now = Date.now();
 
                     items
-                        .filter(item => item.group_key || item.servicio_id)
+                        .filter(item => item.group_key || item.servicio_id || item.ticket_id)
                         .filter(item => {
-                            const notificationKey = item.group_key || item.servicio_id;
+                            const notificationKey = item.group_key
+                                || (item.ticket_id && item.vista_id
+                                    ? `ticket:${item.ticket_id}:vista:${item.vista_id}`
+                                    : item.servicio_id);
                             const toastKey = `erp-service-toast:${currentUser}:${notificationKey}`;
                             const lastShown = Number(localStorage.getItem(toastKey) || 0);
                             return now - lastShown >= toastReminderMs;
@@ -1813,7 +1853,10 @@
 
                     const item = toastQueue.shift();
                     toastShowing = true;
-                    const notificationKey = item.group_key || item.servicio_id;
+                    const notificationKey = item.group_key
+                        || (item.ticket_id && item.vista_id
+                            ? `ticket:${item.ticket_id}:vista:${item.vista_id}`
+                            : item.servicio_id);
                     localStorage.setItem(`erp-service-toast:${currentUser}:${notificationKey}`, String(Date.now()));
                     showToastNotification(item, () => {
                         queuedToastIds.delete(String(item.id));
@@ -1840,7 +1883,7 @@
                         </div>
                         <div class="flex-1 min-w-0 pr-3">
                             <div class="flex items-center justify-between gap-2 mb-1">
-                                <span class="text-[10px] font-extrabold uppercase tracking-wider text-[#c1121f]">Alerta de Servicio</span>
+                                <span class="text-[10px] font-extrabold uppercase tracking-wider text-[#c1121f]">${item.ticket_id ? 'Alerta de Gestión' : 'Alerta de Servicio'}</span>
                                 <span class="text-[10px] font-semibold text-slate-400">Ahora</span>
                             </div>
                             <p class="text-xs font-semibold text-slate-700 leading-snug mb-3">${item.mensaje.replace(/(Vence en \d+ días?)/i, '<strong class="font-extrabold text-slate-800">$1</strong>')}</p>
@@ -1855,12 +1898,14 @@
 
                     toastNode.querySelector('.btn-toast-action').addEventListener('click', function (e) {
                         e.stopPropagation();
-                        window.location.href = item.url;
+                        markNotificationRead(item.id, () => {
+                            window.location.href = item.url;
+                        });
                     });
 
                     activeToast = Toastify({
                         node: toastNode,
-                        duration: 10000,
+                        duration: 20000,
                         close: true,
                         gravity: 'top',
                         position: 'right',

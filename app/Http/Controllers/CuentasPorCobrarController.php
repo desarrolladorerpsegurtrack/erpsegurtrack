@@ -1534,6 +1534,97 @@ class CuentasPorCobrarController extends Controller
             );
         }
 
+        $realizarCobro = $request->input('realizar_cobro', '1') === '1';
+        if (!$realizarCobro) {
+            $validatedInvoice = $request->validate([
+                'archivoFactura' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
+                'archivoPago' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
+                'docReferencia' => ['required', 'string', 'max:15', 'regex:' . self::SAFE_TEXT_REGEX],
+            ]);
+
+            try {
+                $invoiceFile = $request->file('archivoFactura') ?? $request->file('archivoPago');
+                $invoiceResult = DB::transaction(function () use ($id, $invoiceFile, $validatedInvoice): array {
+                    $quote = DB::table('cotizacion')
+                        ->where('nroCotizacion', $id)
+                        ->lockForUpdate()
+                        ->first([
+                            'nroCotizacion',
+                            'estado',
+                            'cliente_idcliente',
+                            'moneda_idmoneda',
+                            'total',
+                        ]);
+                    if (!$quote) {
+                        abort(404, 'No se encontró la cotización solicitada.');
+                    }
+                    if ((string) $quote->estado !== '1') {
+                        abort(422, 'La cotización ya no está en estado Aprobado(SP).');
+                    }
+
+                    $marker = 'COTIZACION:' . $id;
+                    $cxc = DB::table('cuentasporcobrar')
+                        ->where('descripcion', $marker)
+                        ->orderByDesc('idcuentasPorCobrar')
+                        ->lockForUpdate()
+                        ->first();
+                    if (!$cxc) {
+                        $cxcData = [
+                            'cliente_idcliente' => $quote->cliente_idcliente,
+                            'tipoCobro_idtipoCobros' => 1,
+                            'moneda_idmoneda' => $quote->moneda_idmoneda,
+                            'docReferencia' => trim((string) $validatedInvoice['docReferencia']),
+                            'descripcion' => $marker,
+                            'montoOriginal' => (float) $quote->total,
+                            'montoActual' => (float) $quote->total,
+                            'canCuotas' => null,
+                            'fechaRegistro' => now()->format('Y-m-d H:i:s'),
+                            'fechaCancelacion' => null,
+                            'estado' => 'FACTURADO',
+                        ];
+                        if (DB::getSchemaBuilder()->hasColumn('cuentasporcobrar', 'docFactura')) {
+                            $cxcData['docFactura'] = null;
+                        }
+                        $cxcId = (int) DB::table('cuentasporcobrar')->insertGetId($cxcData);
+                    } else {
+                        $cxcId = (int) $cxc->idcuentasPorCobrar;
+                        if (in_array((string) $cxc->estado, ['CANCELADO', 'Cancelado', 'Aprobado'], true)) {
+                            abort(422, 'La cotización ya fue cancelada o aprobada.');
+                        }
+                        if (in_array(mb_strtolower(trim((string) $cxc->estado), 'UTF-8'), ['facturado', '2'], true)) {
+                            abort(422, 'La cotización ya está facturada. No se puede modificar el documento de facturación.');
+                        }
+                    }
+
+                    $this->cxcService->registrarFactura(
+                        $cxcId,
+                        $invoiceFile ?? '',
+                        trim((string) $validatedInvoice['docReferencia']),
+                        null,
+                        (string) request()->session()->get('erp_auth.usuario', 'anonimo')
+                    );
+                    DB::table('cuentasporcobrar')
+                        ->where('idcuentasPorCobrar', $cxcId)
+                        ->update([
+                            'estado' => 'FACTURADO',
+                            'docReferencia' => trim((string) $validatedInvoice['docReferencia']),
+                        ]);
+                    if (DB::getSchemaBuilder()->hasColumn('cotizacion', 'docReferencia')) {
+                        DB::table('cotizacion')
+                            ->where('nroCotizacion', $id)
+                            ->update(['docReferencia' => trim((string) $validatedInvoice['docReferencia'])]);
+                    }
+
+                    return ['cxc_id' => $cxcId];
+                });
+            } catch (\Throwable $exception) {
+                return $respond(false, $exception->getMessage());
+            }
+
+            $this->publishQuotationPaymentEventsAfterResponse($id, $invoiceResult['cxc_id'], '1');
+            return $respond(true, 'Factura/documento registrado correctamente.');
+        }
+
         $validated = $request->validate([
             'archivoPago' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
             'fecha_pago' => ['required', 'date'],
@@ -1677,11 +1768,15 @@ class CuentasPorCobrarController extends Controller
                         || $hasPendingCreditInstallment);
                 $isPartialPaymentContinuation = $cxc
                     && mb_strtolower(trim((string) $cxc->estado), 'UTF-8') === 'pendiente pago parcial';
-                if ($cxc && (string) $cxc->estado !== 'NUEVO' && !$isCreditContinuation && !$isPartialPaymentContinuation) {
+                $isFacturadoContinuation = $cxc
+                    && in_array(mb_strtolower(trim((string) $cxc->estado), 'UTF-8'), ['facturado', '2'], true);
+                if ($cxc && (string) $cxc->estado !== 'NUEVO' && !$isCreditContinuation && !$isPartialPaymentContinuation && !$isFacturadoContinuation) {
                     abort(422, 'La cuenta por cobrar ya no está pendiente de pago.');
                 }
                 $isInitialCredit = $isCredit && (!$cxc || (string) $cxc->estado === 'NUEVO');
-                $isInitialPayment = !$cxc || (string) $cxc->estado === 'NUEVO';
+                $isInitialPayment = !$cxc
+                    || (string) $cxc->estado === 'NUEVO'
+                    || $isFacturadoContinuation;
                 $sourceCurrencyId = (int) ($cxc->moneda_idmoneda ?? $quote->moneda_idmoneda);
                 $targetCurrencyId = $sourceCurrencyId;
                 $paymentCurrencyId = $sourceCurrencyId;
@@ -1902,6 +1997,16 @@ class CuentasPorCobrarController extends Controller
                 }
 
                 $invoiceReference = trim((string) $validated['docReferencia']);
+                if ($isFacturadoContinuation) {
+                    $existingInvoiceReference = trim((string) (
+                        !empty($cxc->docReferencia)
+                            ? $cxc->docReferencia
+                            : ($cxc->docFactura ?? '')
+                    ));
+                    if ($existingInvoiceReference !== '') {
+                        $invoiceReference = $existingInvoiceReference;
+                    }
+                }
                 $cxcUpdate = ['docReferencia' => $invoiceReference];
                 if (DB::getSchemaBuilder()->hasColumn('cuentasporcobrar', 'docFactura')) {
                     $cxcUpdate['docFactura'] = $invoiceReference;
@@ -4630,8 +4735,18 @@ class CuentasPorCobrarController extends Controller
             : "(quote_cxc.descripcion = CONCAT('COTIZACION:', c.nroCotizacion) OR quote_cxc.descripcion LIKE CONCAT('%', c.nroCotizacion))";
         if ($status === 'pending') {
             $query->where(function ($builder) use ($quoteCxcMatch): void {
-                $builder->where('c.estado', '1')
-                    ->orWhereExists(function ($subquery) use ($quoteCxcMatch): void {
+                $builder->where(function ($quoteState) use ($quoteCxcMatch): void {
+                    $quoteState->where('c.estado', '1')
+                        ->whereNotExists(function ($subquery) use ($quoteCxcMatch): void {
+                            $subquery->selectRaw('1')
+                                ->from('cuentasporcobrar as quote_cxc')
+                                ->whereRaw($quoteCxcMatch)
+                                ->where(function ($stateQuery): void {
+                                    $stateQuery->whereRaw('LOWER(quote_cxc.estado) = ?', ['facturado'])
+                                        ->orWhere('quote_cxc.estado', '2');
+                                });
+                        });
+                })->orWhereExists(function ($subquery) use ($quoteCxcMatch): void {
                         $subquery->selectRaw('1')
                             ->from('cuentasporcobrar as quote_cxc')
                             ->whereRaw($quoteCxcMatch)
@@ -4644,6 +4759,16 @@ class CuentasPorCobrarController extends Controller
                     ->from('cuentasporcobrar as quote_cxc')
                     ->whereRaw($quoteCxcMatch)
                     ->where('quote_cxc.estado', 'Pendiente Pago parcial');
+            });
+        } elseif ($status === 'invoiced') {
+            $query->whereExists(function ($subquery) use ($quoteCxcMatch): void {
+                $subquery->selectRaw('1')
+                    ->from('cuentasporcobrar as quote_cxc')
+                    ->whereRaw($quoteCxcMatch)
+                    ->where(function ($stateQuery): void {
+                        $stateQuery->whereRaw('LOWER(quote_cxc.estado) = ?', ['facturado'])
+                            ->orWhere('quote_cxc.estado', '2');
+                    });
             });
         } elseif (in_array($status, ['pending_credit', 'pending_autodetraccion', 'pending_detraccion', 'pending_retencion'], true)) {
             $query->whereExists(function ($subquery) use ($status, $quoteCxcMatch): void {
@@ -4782,6 +4907,7 @@ class CuentasPorCobrarController extends Controller
         $normalizedStatus = Str::ascii(mb_strtolower((string) $status, 'UTF-8'));
 
         return match (true) {
+            $normalizedStatus === 'facturado' || $normalizedStatus === '2' => 6,
             $normalizedStatus === 'pendiente a detraccion' => 1,
             $normalizedStatus === 'pendiente autodetraccion' => 2,
             in_array($normalizedStatus, ['pendiente a retencion', 'pendiente autoretencion'], true) => 3,
@@ -4800,6 +4926,8 @@ class CuentasPorCobrarController extends Controller
         $normalizedStatus = Str::ascii(mb_strtolower((string) $status, 'UTF-8'));
         if (
             $normalizedStatus === 'nuevo'
+            || $normalizedStatus === 'facturado'
+            || $normalizedStatus === '2'
             || str_contains($normalizedStatus, 'pendiente')
             || in_array($normalizedStatus, ['pagocredito', 'pendiente cuota credito'], true)
             || $quoteState === CotizacionService::STATE_APROBADO_SP

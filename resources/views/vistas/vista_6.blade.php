@@ -13,7 +13,10 @@
     </nav>
 @endsection
 @section('content')
-    @php $persistedProgrammedAssignmentLookup = array_fill_keys($persistedProgrammedAssignmentKeys ?? [], true); @endphp
+    @php
+        $persistedProgrammedAssignmentLookup = array_fill_keys($persistedProgrammedAssignmentKeys ?? [], true);
+        $activeProgrammedAssignmentKeys = $activeProgrammedAssignmentKeys ?? [];
+    @endphp
     <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-2xl font-semibold text-slate-900">
             <span class="h-5 w-1.5 shrink-0 rounded-full bg-danger" aria-hidden="true"></span>
@@ -28,6 +31,11 @@
     @if(session('error'))
         <div class="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800" role="alert">
             {{ session('error') }}
+        </div>
+    @endif
+    @if(session('warning'))
+        <div class="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="status">
+            {{ session('warning') }}
         </div>
     @endif
     @if($readerMode ?? false)
@@ -115,6 +123,10 @@
                         @elseif(!empty($readyEquipmentUnitKeys))
                             <div class="mb-2 flex items-start gap-2 rounded-lg  px-2 py-2 text-sm text-danger" role="status">
                                 <span>Los servicios seleccionados se guardarán al confirmar la gestion. Los demás permanecerán pendientes.</span>
+                            </div>
+                        @elseif(count($programmedAssignments ?? []) > 0)
+                            <div class="mb-2 flex items-start gap-2 rounded-lg bg-white px-2 py-2 text-sm text-slate-600" role="status">
+                                <span>La programación ya está registrada. Solo se guardarán los vehículos Finalizados; los que estén En proceso permanecerán pendientes.</span>
                             </div>
                         @else
                             <div class="mb-2 flex items-start gap-2 rounded-lg bg-white px-2 py-2 text-sm text-danger" role="status">
@@ -259,14 +271,20 @@
                                                                     form="ticket-flow-form"
                                                                     name="assignment_status[{{ $assignmentKey }}]"
                                                                     data-assignment-status-select
+                                                                    data-assignment-plate="{{ mb_strtoupper(trim((string) $assignment['plate'])) }}"
                                                                     data-initial-status="{{ $originalAssignmentStatus }}"
                                                                     class="appearance-none cursor-pointer rounded-lg border-2 border-slate-300 bg-white px-3 py-1.5 pr-8 text-sm font-bold text-slate-800 shadow-sm transition hover:shadow-md"
                                                                     style="{{ $isAssignmentFinished ? 'background-color: #dcfce7; color: #166534; border-color: #059669;' : 'background-color: #fef3c7; color: #92400e; border-color: #d97706;' }}"
                                                                     aria-label="Estado del servicio {{ $assignment['service_name'] }} para la placa {{ $assignment['plate'] }}">
                                                                     <option value="1" style="background-color: #fef3c7; color: #92400e;" @selected(!$isAssignmentFinished)>En proceso</option>
-                                                                    <option value="2" style="background-color: #dcfce7; color: #166534;" @selected($isAssignmentFinished)>Finalizado</option>
+                                                                    <option value="2" style="background-color: #dcfce7; color: #166534;" @selected($isAssignmentFinished) @disabled(!empty($assignment['fuel_csv_pending']))>Finalizado</option>
                                                                 </select>
                                                             </span>
+                                                            @if(!empty($assignment['fuel_csv_pending']))
+                                                                <p class="mt-1 max-w-[12rem] text-xs font-medium text-danger">
+                                                                    Falta cargar el CSV de combustible en Vista 5.
+                                                                </p>
+                                                            @endif
                                                         @else
                                                             <span class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold {{ $isAssignmentFinished ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800' }}"
                                                                 style="{{ $isAssignmentFinished ? 'background-color: #dcfce7; color: #166534;' : 'background-color: #fef3c7; color: #92400e;' }}">
@@ -347,8 +365,160 @@
                             </div>
                         @endif
                     </section>
+                    @if(count($programmedAssignments ?? []) > 0)
+                        @php
+                            $vehicleImageCards = collect($programmedAssignments)
+                                ->filter(fn ($assignment) => trim((string) ($assignment['plate'] ?? '')) !== '')
+                                ->groupBy(fn ($assignment) => mb_strtoupper(trim((string) $assignment['plate'])))
+                                ->map(function ($vehicleAssignments, $plate) use ($activeProgrammedAssignmentKeys, $persistedProgrammedAssignmentLookup) {
+                                    $firstAssignment = $vehicleAssignments->first();
+                                    $imagePath = (string) ($vehicleAssignments
+                                        ->pluck('image_path')
+                                        ->first(fn ($path) => trim((string) $path) !== '') ?? '');
+                                    $completionKeys = $vehicleAssignments
+                                        ->pluck('completion_key')
+                                        ->map(fn ($key) => (string) $key);
+                                    $isEditable = $completionKeys->contains(fn ($key) =>
+                                        in_array($key, $activeProgrammedAssignmentKeys ?? [], true)
+                                        && !isset($persistedProgrammedAssignmentLookup[$key])
+                                    );
+
+                                    return [
+                                        'plate' => (string) $firstAssignment['plate'],
+                                        'image_path' => $imagePath,
+                                        'editable' => $isEditable,
+                                        'finalized_count' => $vehicleAssignments->filter(
+                                            fn ($assignment) => ($assignment['status'] ?? '') === 'Finalizado'
+                                        )->count(),
+                                    ];
+                                })
+                                ->values();
+                        @endphp
+                        <section class="mb-6" aria-labelledby="vehicle-images-title">
+                            <h2 id="vehicle-images-title" class="mb-3 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
+                                <i data-lucide="image" class="h-4 w-4 text-slate-500" aria-hidden="true"></i>
+                                Evidencia fotográfica por vehículo
+                            </h2>
+                            <div class="flex gap-3 overflow-x-auto pb-3" style="overscroll-behavior-x: contain;">
+                                @foreach($vehicleImageCards as $vehicleImageCard)
+                                    @php
+                                        $vehiclePlateKey = mb_strtoupper(trim($vehicleImageCard['plate']));
+                                        $vehicleImageUrl = $vehicleImageCard['image_path'] !== ''
+                                            ? \Illuminate\Support\Facades\Storage::disk('public')->url($vehicleImageCard['image_path'])
+                                            : '';
+                                    @endphp
+                                    <article
+                                        class="shrink-0 rounded-lg border border-slate-200 bg-white p-3 shadow-sm"
+                                        style="flex: 0 0 calc((100% - 36px) / 4); min-width: 260px;"
+                                        data-vehicle-image-card
+                                        data-plate="{{ $vehiclePlateKey }}"
+                                        data-editable="{{ !($readerMode ?? false) && $vehicleImageCard['editable'] ? 'true' : 'false' }}"
+                                        data-initial-finalized-count="{{ $vehicleImageCard['finalized_count'] }}">
+                                        <div class="mb-2 flex items-center justify-between gap-2" style="display:flex;width:100%;align-items:center;justify-content:space-between;gap:8px;">
+                                            <h3 class="text-sm font-bold text-slate-900" style="flex:1;min-width:0;margin:0;">Placa: {{ $vehicleImageCard['plate'] }}</h3>
+                                            @if($vehicleImageUrl === '')
+                                                <button
+                                                    type="button"
+                                                    class="hidden shrink-0 rounded px-2 py-1 text-xs font-semibold text-white"
+                                                    style="margin-left:auto;background-color:#c71010;"
+                                                    data-remove-vehicle-image>
+                                                    Quitar
+                                                </button>
+                                            @endif
+                                        </div>
+                                        @if($vehicleImageUrl !== '')
+                                            <a href="{{ $vehicleImageUrl }}"
+                                                class="inline-flex w-full items-center justify-center rounded-md px-3 py-2 text-sm font-semibold"
+                                                style="min-height:40px;border:1px solid #b91c1c;border-radius:6px;background:#c71010!important;color:#fff!important;text-decoration:none;"
+                                                data-vehicle-image-preview-trigger
+                                                data-image-src="{{ $vehicleImageUrl }}"
+                                                data-image-alt="Imagen guardada de la placa {{ $vehicleImageCard['plate'] }}"
+                                                aria-label="Ver imagen guardada de la placa {{ $vehicleImageCard['plate'] }}">
+                                                <i data-lucide="image" class="mr-2 h-4 w-4" style="color:#fff!important;" aria-hidden="true"></i>
+                                                <span style="color:#fff!important;font-size:14px;font-weight:600;">Ver imagen</span>
+                                            </a>
+                                        @else
+                                            <label
+                                                class="relative flex min-h-28 cursor-pointer flex-col items-center justify-center overflow-hidden rounded-md border border-dashed px-3 py-4 text-center text-sm transition"
+                                                style="height:9rem;min-height:9rem;max-height:9rem;box-sizing:border-box;padding:8px;border-color:#fca5a5;background-color:#fff5f5;color:#475569;"
+                                                tabindex="0"
+                                                role="button"
+                                                aria-label="Cargar imagen del vehículo {{ $vehicleImageCard['plate'] }}"
+                                                data-vehicle-image-dropzone>
+                                                <input
+                                                    type="file"
+                                                    name="vehicle_images[{{ $vehiclePlateKey }}]"
+                                                    form="ticket-flow-form"
+                                                    accept="image/jpeg,image/png,image/webp"
+                                                    class="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
+                                                    data-vehicle-image-input
+                                                    @disabled(($readerMode ?? false) || !$vehicleImageCard['editable'] || $vehicleImageCard['finalized_count'] === 0)>
+                                                <span class="pointer-events-none flex flex-col items-center" data-vehicle-image-empty>
+                                                    <i data-lucide="upload-cloud" class="mb-2 h-6 w-6 text-slate-600" aria-hidden="true"></i>
+                                                    <span class="font-semibold text-slate-800" data-vehicle-image-title>Cargar imagen del vehículo</span>
+                                                    <span class="mt-1 text-xs text-slate-500" data-vehicle-image-hint>Haz clic, arrastra o pasa el cursor y presiona Ctrl + V</span>
+                                                    <span class="mt-1 text-xs text-slate-400">JPG, PNG o WEBP (máx. 5 MB)</span>
+                                                </span>
+                                                <div class="pointer-events-none hidden w-full" style="width:100%;" data-vehicle-image-preview>
+                                                    <img src="" alt="Vista previa de la imagen del vehículo" class="mx-auto rounded object-contain" style="display:block;width:100%;height:72px;max-height:72px;object-fit:contain;" data-vehicle-image-preview-img>
+                                                    <span class="mt-2 block truncate text-xs font-medium text-slate-700" data-vehicle-image-filename></span>
+                                                </div>
+                                            </label>
+                                            <div class="mt-2 flex min-h-6 items-center justify-between gap-2 text-xs" style="display:flex;width:100%;min-height:24px;align-items:center;justify-content:space-between;gap:8px;">
+                                                <p class="text-slate-500" style="flex:1;min-width:0;margin:0;" data-vehicle-image-status>
+                                                @if(($readerMode ?? false) || !$vehicleImageCard['editable'])
+                                                    La carga no está disponible en esta vista.
+                                                @elseif($vehicleImageCard['finalized_count'] > 0)
+                                                    Imagen obligatoria para guardar este vehículo.
+                                                @else
+                                                    Se habilitará al marcar esta placa como Finalizada.
+                                                @endif
+                                                </p>
+                                                <button type="button"
+                                                    class="hidden shrink-0 font-semibold text-danger underline"
+                                                    style="margin-left:auto;flex:0 0 auto;"
+                                                    data-pending-vehicle-image-link
+                                                    data-vehicle-image-preview-trigger>
+                                                    Ver imagen
+                                                </button>
+                                            </div>
+                                        @endif
+                                    </article>
+                                @endforeach
+                            </div>
+                            @if($errors->has('vehicle_images'))
+                                <p class="mt-1 text-sm font-medium text-danger" role="alert">{{ $errors->first('vehicle_images') }}</p>
+                            @endif
+                        </section>
+                        <div
+                            style="position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;display:none;align-items:center!important;justify-content:center!important;box-sizing:border-box;padding:16px;z-index:2147483647!important;background:rgba(15,23,42,.78)!important;"
+                            data-vehicle-image-preview-modal
+                            role="dialog"
+                            aria-modal="true"
+                            aria-labelledby="vehicle-image-preview-title">
+                            <div style="position:relative;z-index:2147483647!important;display:flex;flex-direction:column;width:fit-content;min-width:280px;max-width:min(900px, calc(100vw - 32px));max-height:min(700px, calc(100vh - 32px));overflow:hidden;border:1px solid #e2e8f0;border-radius:12px;background:#fff;box-shadow:0 24px 70px rgba(2,6,23,.4);">
+                                <header style="display:flex;flex:0 0 auto;align-items:center;justify-content:space-between;gap:24px;padding:12px 16px;border-bottom:1px solid #e2e8f0;background:#fff;">
+                                    <h2 id="vehicle-image-preview-title" style="margin:0;color:#1e293b;font-size:15px;font-weight:600;white-space:nowrap;">Vista previa de la imagen</h2>
+                                    <button
+                                        type="button"
+                                        style="display:inline-flex;flex:0 0 auto;align-items:center;justify-content:center;width:34px;height:34px;border:0;border-radius:999px;background:transparent;color:#64748b;cursor:pointer;"
+                                        data-close-vehicle-image-preview
+                                        aria-label="Cerrar vista previa">
+                                        <i data-lucide="x" class="h-5 w-5" aria-hidden="true"></i>
+                                    </button>
+                                </header>
+                                <div style="display:flex;min-width:0;min-height:0;align-items:center;justify-content:center;overflow:auto;padding:12px;background:#f1f5f9;">
+                                    <img
+                                        src=""
+                                        alt=""
+                                        style="display:block;width:auto;height:auto;max-width:min(860px, calc(100vw - 64px));max-height:min(620px, calc(100vh - 104px));border-radius:6px;object-fit:contain;"
+                                        data-vehicle-image-preview-modal-img>
+                                </div>
+                            </div>
+                        </div>
+                    @endif
                     @include('vistas._previous_comments')
-                    <form id="ticket-flow-form" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista">
+                    <form id="ticket-flow-form" method="POST" action="{{ $advanceUrl ?? '#' }}" enctype="multipart/form-data" data-lock-action="ticket.vista">
                         @csrf
                         <input type="hidden" name="current_vista_id" value="{{ $vista->idvista ?? '' }}">
                         <input type="hidden" id="erp-lock-resource" value="{{ $lockResource ?? 'ticket.vista' }}">
@@ -361,7 +531,7 @@
                                 name="comentario"
                                 rows="3"
                                 required
-                                maxlength="200"
+                                maxlength="300"
                                 class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
                                 placeholder="Añade un comentario sobre esta etapa...">{{ old('comentario', data_get($tempData, 'comentarios.3', '')) }}</textarea>
                             @if($errors->has('comentario'))
@@ -396,13 +566,237 @@
         }
 
         const initializeVistaSix = function () {
+            const imagePreviewModal = document.querySelector('[data-vehicle-image-preview-modal]');
+            const imagePreviewModalImg = imagePreviewModal
+                ? imagePreviewModal.querySelector('[data-vehicle-image-preview-modal-img]')
+                : null;
+            let imagePreviewTrigger = null;
+            let previousBodyOverflow = '';
+
+            const closeImagePreview = () => {
+                if (!imagePreviewModal || imagePreviewModal.style.display === 'none') return;
+                imagePreviewModal.style.display = 'none';
+                if (imagePreviewModalImg) {
+                    imagePreviewModalImg.src = '';
+                    imagePreviewModalImg.alt = '';
+                }
+                document.body.style.overflow = previousBodyOverflow;
+                if (imagePreviewTrigger && imagePreviewTrigger.isConnected) imagePreviewTrigger.focus();
+            };
+
+            if (imagePreviewModal) {
+                document.body.appendChild(imagePreviewModal);
+                document.addEventListener('click', (event) => {
+                    const trigger = event.target instanceof Element
+                        ? event.target.closest('[data-vehicle-image-preview-trigger]')
+                        : null;
+                    if (!trigger || !imagePreviewModalImg || !trigger.dataset.imageSrc) return;
+
+                    event.preventDefault();
+                    imagePreviewTrigger = trigger;
+                    imagePreviewModalImg.src = trigger.dataset.imageSrc;
+                    imagePreviewModalImg.alt = trigger.dataset.imageAlt || 'Vista previa de la imagen';
+                    previousBodyOverflow = document.body.style.overflow;
+                    document.body.style.overflow = 'hidden';
+                    imagePreviewModal.style.display = 'flex';
+                    imagePreviewModal.querySelector('[data-close-vehicle-image-preview]')?.focus();
+                });
+                imagePreviewModal.addEventListener('click', (event) => {
+                    if (event.target === imagePreviewModal
+                        || (event.target instanceof Element
+                            && event.target.closest('[data-close-vehicle-image-preview]'))) {
+                        closeImagePreview();
+                    }
+                });
+                document.addEventListener('keydown', (event) => {
+                    if (event.key === 'Escape') closeImagePreview();
+                });
+            }
+
             const form = document.getElementById('ticket-flow-form');
             if (!form) return;
 
-            const statusSelects = Array.from(form.querySelectorAll('[data-assignment-status-select]'));
+            const statusSelects = Array.from(document.querySelectorAll('[data-assignment-status-select]'))
+                .filter((select) => select.form === form);
+            const imageCards = Array.from(document.querySelectorAll('[data-vehicle-image-card]'));
+            const allowedImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+            let activePasteTarget = null;
             const hasStatusChanges = () => statusSelects.some(
                 (select) => select.value !== select.dataset.initialStatus
             );
+            const renderPendingImage = (card) => {
+                const input = card.querySelector('[data-vehicle-image-input]');
+                const emptyContent = card.querySelector('[data-vehicle-image-empty]');
+                const previewContent = card.querySelector('[data-vehicle-image-preview]');
+                const previewImage = card.querySelector('[data-vehicle-image-preview-img]');
+                const filename = card.querySelector('[data-vehicle-image-filename]');
+                const previewLink = card.querySelector('[data-pending-vehicle-image-link]');
+                const removeButton = card.querySelector('[data-remove-vehicle-image]');
+                const status = card.querySelector('[data-vehicle-image-status]');
+                const file = input && input.files ? input.files[0] : null;
+
+                if (!file) {
+                    if (card.dataset.previewObjectUrl) {
+                        URL.revokeObjectURL(card.dataset.previewObjectUrl);
+                        delete card.dataset.previewObjectUrl;
+                    }
+                    if (previewImage) previewImage.src = '';
+                    if (emptyContent) emptyContent.classList.remove('hidden');
+                    if (previewContent) previewContent.classList.add('hidden');
+                    if (previewLink) {
+                        previewLink.classList.add('hidden');
+                        previewLink.removeAttribute('data-image-src');
+                    }
+                    if (removeButton) removeButton.classList.add('hidden');
+                    if (status && card.dataset.editable === 'true') {
+                        status.classList.remove('text-danger');
+                        status.classList.add('text-slate-500');
+                        const ready = card.dataset.finalized === 'true';
+                        status.textContent = ready
+                            ? 'Imagen obligatoria para guardar este vehículo.'
+                            : 'Se habilitará al marcar esta placa como Finalizada.';
+                    }
+                    return;
+                }
+
+                if (!allowedImageTypes.has(file.type) || file.size > 5 * 1024 * 1024) {
+                    input.value = '';
+                    if (card.dataset.previewObjectUrl) {
+                        URL.revokeObjectURL(card.dataset.previewObjectUrl);
+                        delete card.dataset.previewObjectUrl;
+                    }
+                    if (previewImage) previewImage.src = '';
+                    if (emptyContent) emptyContent.classList.remove('hidden');
+                    if (previewContent) previewContent.classList.add('hidden');
+                    if (previewLink) {
+                        previewLink.classList.add('hidden');
+                        previewLink.removeAttribute('data-image-src');
+                    }
+                    if (removeButton) removeButton.classList.add('hidden');
+                    if (status) {
+                        status.textContent = !allowedImageTypes.has(file.type)
+                            ? 'Formato no válido. Usa JPG, PNG o WEBP.'
+                            : 'La imagen no debe superar los 5 MB.';
+                        status.classList.remove('text-slate-500');
+                        status.classList.add('text-danger');
+                    }
+                    return;
+                }
+
+                if (card.dataset.previewObjectUrl) {
+                    URL.revokeObjectURL(card.dataset.previewObjectUrl);
+                }
+                const previewUrl = URL.createObjectURL(file);
+                card.dataset.previewObjectUrl = previewUrl;
+                if (previewImage) previewImage.src = previewUrl;
+                if (filename) filename.textContent = file.name || 'Imagen pegada';
+                if (emptyContent) emptyContent.classList.add('hidden');
+                if (previewContent) previewContent.classList.remove('hidden');
+                if (previewLink) {
+                    previewLink.dataset.imageSrc = previewUrl;
+                    previewLink.dataset.imageAlt = `Vista previa de la imagen para la placa ${card.dataset.plate || ''}`;
+                    previewLink.classList.remove('hidden');
+                }
+                if (removeButton) removeButton.classList.remove('hidden');
+                if (status) {
+                    status.textContent = 'Imagen lista.';
+                    status.classList.remove('text-danger');
+                    status.classList.add('text-slate-500');
+                }
+            };
+            const assignPendingImage = (card, file) => {
+                const input = card.querySelector('[data-vehicle-image-input]');
+                if (!input || input.disabled || !file) return;
+
+                const transfer = new DataTransfer();
+                transfer.items.add(file);
+                input.files = transfer.files;
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+            };
+            const updatePasteTarget = (card, isHovering) => {
+                const input = card.querySelector('[data-vehicle-image-input]');
+                const isActiveTarget = Boolean(isHovering && input && !input.disabled);
+                if (activePasteTarget === card && !isActiveTarget) activePasteTarget = null;
+                if (isActiveTarget) activePasteTarget = card;
+
+                card.style.borderColor = isActiveTarget ? '#c71010' : '';
+                card.style.boxShadow = isActiveTarget ? '0 0 0 3px rgba(199,16,16,.2)' : '';
+                card.style.backgroundColor = isActiveTarget ? '#fffafa' : '';
+                card.dataset.pasteTarget = isActiveTarget ? 'true' : 'false';
+
+                const hint = card.querySelector('[data-vehicle-image-hint]');
+                if (hint && input && !input.disabled) {
+                    hint.textContent = isActiveTarget
+                        ? 'Presiona Ctrl + V para pegar en esta placa'
+                        : 'Haz clic, arrastra o pasa el cursor y presiona Ctrl + V';
+                }
+            };
+            const selectedPlatesForForm = () => new Set(
+                Array.from(document.querySelectorAll('[data-row-completion-item]'))
+                    .filter((checkbox) => checkbox.form === form && checkbox.checked && !checkbox.disabled)
+                    .map((checkbox) => {
+                        const assignmentKey = String(checkbox.value || '');
+                        const separatorIndex = assignmentKey.indexOf('|');
+                        return separatorIndex === -1
+                            ? ''
+                            : assignmentKey.slice(separatorIndex + 1).trim().toUpperCase();
+                    })
+                    .filter(Boolean)
+            );
+            document.addEventListener('paste', (event) => {
+                const card = activePasteTarget;
+                const input = card ? card.querySelector('[data-vehicle-image-input]') : null;
+                if (!card || !input || input.disabled) return;
+
+                const items = Array.from(event.clipboardData ? event.clipboardData.items : []);
+                const imageItem = items.find((item) => allowedImageTypes.has(item.type));
+                const file = imageItem ? imageItem.getAsFile() : null;
+                if (!file) return;
+
+                event.preventDefault();
+                assignPendingImage(card, file);
+            });
+            const syncVehicleImageCard = (card) => {
+                const plate = card.dataset.plate || '';
+                const selects = statusSelects.filter((select) => select.dataset.assignmentPlate === plate);
+                const initialFinalizedCount = Number(card.dataset.initialFinalizedCount || 0);
+                const initialVisibleFinalizedCount = selects.filter(
+                    (select) => select.dataset.initialStatus === '2'
+                ).length;
+                const currentVisibleFinalizedCount = selects.filter((select) => select.value === '2').length;
+                const finalizedCount = initialFinalizedCount
+                    - initialVisibleFinalizedCount
+                    + currentVisibleFinalizedCount;
+                const isFinalized = finalizedCount > 0;
+                card.dataset.finalized = isFinalized ? 'true' : 'false';
+                const input = card.querySelector('[data-vehicle-image-input]');
+                const status = card.querySelector('[data-vehicle-image-status]');
+                const emptyTitle = card.querySelector('[data-vehicle-image-title]');
+                const emptyHint = card.querySelector('[data-vehicle-image-hint]');
+
+                if (input) {
+                    const canUploadImage = card.dataset.editable === 'true' && isFinalized;
+                    input.disabled = !canUploadImage;
+                    input.required = canUploadImage && selectedPlatesForForm().has(card.dataset.plate || '');
+                    input.setAttribute('aria-required', input.required ? 'true' : 'false');
+                    updatePasteTarget(card, card.matches(':hover'));
+                }
+                if (card.dataset.editable === 'true') {
+                    if (emptyTitle) {
+                        emptyTitle.textContent = isFinalized
+                            ? 'Cargar imagen del vehículo'
+                            : 'Disponible al finalizar esta placa';
+                    }
+                    if (emptyHint) {
+                        emptyHint.textContent = isFinalized
+                            ? 'Haz clic, arrastra o pasa el cursor y presiona Ctrl + V'
+                            : 'Se habilitará cuando esta placa esté Finalizada.';
+                    }
+                }
+                if (!card.querySelector('[data-pending-vehicle-image-link]:not(.hidden)')) {
+                    renderPendingImage(card);
+                }
+            };
 
             form.addEventListener('submit', function (e) {
                 const actionInput = document.getElementById('form-action-input');
@@ -416,6 +810,32 @@
                 if (!isActionAdvance) return;
 
                 if (form.dataset.confirmed === 'true') return;
+
+                const selectedPlates = selectedPlatesForForm();
+                const missingImageCard = imageCards.find((card) => {
+                    if (card.dataset.finalized !== 'true' || !selectedPlates.has(card.dataset.plate || '')) {
+                        return false;
+                    }
+
+                    const input = card.querySelector('[data-vehicle-image-input]');
+                    return Boolean(input && !input.disabled && input.files.length === 0);
+                });
+                if (missingImageCard) {
+                    e.preventDefault();
+                    const status = missingImageCard.querySelector('[data-vehicle-image-status]');
+                    const dropzone = missingImageCard.querySelector('[data-vehicle-image-dropzone]');
+                    if (status) {
+                        status.textContent = `La imagen de la placa ${missingImageCard.dataset.plate || ''} es obligatoria para continuar.`;
+                        status.classList.remove('text-slate-500');
+                        status.classList.add('text-danger');
+                    }
+                    if (dropzone) {
+                        dropzone.style.borderColor = '#c71010';
+                        dropzone.focus();
+                    }
+                    missingImageCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    return;
+                }
 
                 e.preventDefault();
 
@@ -438,6 +858,74 @@
                     actionLabel,
                     onModalConfirm
                 );
+            });
+
+            imageCards.forEach(syncVehicleImageCard);
+            Array.from(document.querySelectorAll('[data-row-completion-item]'))
+                .filter((checkbox) => checkbox.form === form)
+                .forEach((checkbox) => {
+                    checkbox.addEventListener('change', () => imageCards.forEach(syncVehicleImageCard));
+                });
+            statusSelects.forEach((select) => {
+                select.addEventListener('change', () => {
+                    imageCards
+                        .filter((card) => card.dataset.plate === select.dataset.assignmentPlate)
+                        .forEach(syncVehicleImageCard);
+                });
+            });
+            imageCards.forEach((card) => {
+                const input = card.querySelector('[data-vehicle-image-input]');
+                const dropzone = card.querySelector('[data-vehicle-image-dropzone]');
+                const removeButton = card.querySelector('[data-remove-vehicle-image]');
+                card.addEventListener('mouseenter', () => updatePasteTarget(card, true));
+                card.addEventListener('mouseleave', () => updatePasteTarget(card, false));
+                if (!input || !dropzone) return;
+
+                input.addEventListener('change', () => renderPendingImage(card));
+                input.addEventListener('invalid', (event) => {
+                    event.preventDefault();
+                    const status = card.querySelector('[data-vehicle-image-status]');
+                    if (status) {
+                        status.textContent = `La imagen de la placa ${card.dataset.plate || ''} es obligatoria para continuar.`;
+                        status.classList.remove('text-slate-500');
+                        status.classList.add('text-danger');
+                    }
+                    dropzone.style.borderColor = '#c71010';
+                    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                });
+                if (removeButton) {
+                    removeButton.addEventListener('click', () => {
+                        input.value = '';
+                        renderPendingImage(card);
+                    });
+                }
+
+                dropzone.addEventListener('dragover', (event) => {
+                    if (input.disabled) return;
+                    event.preventDefault();
+                    dropzone.style.backgroundColor = '#fee2e2';
+                    dropzone.style.borderColor = '#c71010';
+                });
+                dropzone.addEventListener('dragleave', () => {
+                    dropzone.style.backgroundColor = '#fff5f5';
+                    dropzone.style.borderColor = '#fca5a5';
+                });
+                dropzone.addEventListener('drop', (event) => {
+                    if (input.disabled) return;
+                    event.preventDefault();
+                    dropzone.style.backgroundColor = '#fff5f5';
+                    dropzone.style.borderColor = '#fca5a5';
+                    const file = event.dataTransfer && event.dataTransfer.files
+                        ? event.dataTransfer.files[0]
+                        : null;
+                    assignPendingImage(card, file);
+                });
+                dropzone.addEventListener('keydown', (event) => {
+                    if ((event.key === 'Enter' || event.key === ' ') && event.target === dropzone) {
+                        event.preventDefault();
+                        input.click();
+                    }
+                });
             });
         };
 

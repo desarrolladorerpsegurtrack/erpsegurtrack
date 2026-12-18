@@ -21,13 +21,15 @@
                 <div class="text-3xl font-bold group-[.mode--light]:text-white">
                     Calendario
                 </div>
-                <div class="flex flex-col gap-x-3 gap-y-2 sm:flex-row md:ml-auto">
-                    <a href="{{ route('modules.programaciones.operaciones.index') }}" title="Ir a Operaciones"
-                        class="transition duration-200 border shadow-sm inline-flex items-center justify-center py-2 px-3 rounded-md font-medium bg-primary border-primary text-white hover:opacity-90">
-                        <i data-lucide="copy-plus" class="mr-3 h-4 w-4 stroke-[1.3]"></i>
-                        Programar
-                    </a>
-                </div>
+                @if($canCreateCalendar)
+                    <div class="flex flex-col gap-x-3 gap-y-2 sm:flex-row md:ml-auto">
+                        <a href="{{ route('modules.programaciones.operaciones.index') }}" title="Ir a Operaciones"
+                            class="transition duration-200 border shadow-sm inline-flex items-center justify-center py-2 px-3 rounded-md font-medium bg-primary border-primary text-white hover:opacity-90">
+                            <i data-lucide="copy-plus" class="mr-3 h-4 w-4 stroke-[1.3]"></i>
+                            Programar
+                        </a>
+                    </div>
+                @endif
             </div>
 
             <div class="mt-3.5">

@@ -31,6 +31,7 @@
             locationReverseUrl: @json(route('modules.programaciones.operaciones.location.reverse')),
             storeUrl: @json(route('modules.programaciones.operaciones.attend')),
             canEditServiceStatus: @json($canEditServiceStatus),
+            canAttendOperations: @json($canAttendOperations),
             csrfToken: @json(csrf_token()),
         };
     </script>

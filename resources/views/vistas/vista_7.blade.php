@@ -130,7 +130,9 @@
                             $assignmentCategoryDefinitions,
                             $usedAssignmentCategories
                         );
-                        $summaryTableWidth = 980;
+                        $fuelCsvByEquipmentUnit = $fuelCsvByEquipmentUnit ?? [];
+                        $hasFuelCsvColumn = $fuelCsvByEquipmentUnit !== [];
+                        $summaryTableWidth = 980 + ($hasFuelCsvColumn ? 320 : 0);
                         foreach ($visibleAssignmentCategories as $categoryDefinition) {
                             $summaryTableWidth += $categoryDefinition['width'];
                         }
@@ -147,6 +149,9 @@
                                         @foreach($visibleAssignmentCategories as $definition)
                                             <th class="whitespace-nowrap px-4 py-3" style="width: {{ $definition['width'] }}px;">{{ $definition['label'] }}</th>
                                         @endforeach
+                                        @if($hasFuelCsvColumn)
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: 320px;">Tabla combustible (CSV)</th>
+                                        @endif
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -154,6 +159,7 @@
                                         @for($i = 0; $i < (int) $item->cantidad; $i++)
                                             @php
                                                 $unitKey = (string) $item->iddetalleCotizacion . ':' . $i;
+                                                $fuelCsvComponents = $fuelCsvByEquipmentUnit[$unitKey] ?? [];
                                                 $imeiRaw = trim((string) ($item->imeis_seleccionados[$i] ?? ''));
                                                 $placaRaw = trim((string) ($item->placas_seleccionadas[$i] ?? ''));
                                                 $numeroRaw = trim((string) ($item->numeros_seleccionados[$i] ?? ''));
@@ -274,6 +280,28 @@
                                                         @endif
                                                     </td>
                                                 @endforeach
+                                                @if($hasFuelCsvColumn)
+                                                    <td class="px-2 py-2 align-top">
+                                                        @forelse($fuelCsvComponents as $fuelCsvComponent)
+                                                            <div class="mb-2">
+                                                                <div class="font-normal text-slate-800 text-xs">{{ $fuelCsvComponent['label'] }}</div>
+                                                                @if(!empty($fuelCsvComponent['downloadUrl']))
+                                                                    <a href="{{ $fuelCsvComponent['downloadUrl'] }}"
+                                                                        class="inline-flex items-center gap-1 font-medium text-primary underline"
+                                                                        aria-label="Descargar tabla CSV de combustible: {{ $fuelCsvComponent['label'] }}"
+                                                                        download>
+                                                                        <i data-lucide="download" class="h-4 w-4" aria-hidden="true"></i>
+                                                                        Descargar {{ $fuelCsvComponent['fileName'] }}
+                                                                    </a>
+                                                                @else
+                                                                    <span class="text-xs font-medium text-danger">CSV pendiente</span>
+                                                                @endif
+                                                            </div>
+                                                        @empty
+                                                            <span class="text-slate-500">No aplica</span>
+                                                        @endforelse
+                                                    </td>
+                                                @endif
                                             </tr>
                                         @endfor
                                     @endforeach
@@ -286,6 +314,107 @@
                 @endif
                 {{-- Formulario de Finalización --}}
                 @include('vistas._previous_comments')
+                @php
+                    $tempData = $tempData ?? [];
+                    $credentialRows = collect($credentialServices ?? [])
+                        ->map(function ($credentialService) use ($tempData) {
+                            $credentialDetailId = (string) $credentialService['detailId'];
+                            $storedCredential = (array) data_get($tempData, "credenciales.{$credentialDetailId}", []);
+
+                            return [
+                                'detailId' => $credentialDetailId,
+                                'label' => (string) ($credentialService['label'] ?? ''),
+                                'platform' => (string) ($credentialService['platform'] ?? 'No especificada'),
+                                'usuario' => trim((string) ($storedCredential['usuario'] ?? '')),
+                                'clave' => trim((string) ($storedCredential['clave'] ?? '')),
+                            ];
+                        })
+                        ->filter(fn ($credential) => $credential['usuario'] !== '' || $credential['clave'] !== '')
+                        ->values();
+                @endphp
+                @if($credentialRows->isNotEmpty())
+                    <h2 class="mb-3 mt-6 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
+                        <i data-lucide="key-round" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
+                        Credenciales
+                    </h2>
+                    <div class="space-y-4">
+                        @foreach($credentialRows as $credential)
+                            <section class="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                                <div class="grid grid-cols-4 gap-4 md:grid-cols-4 mb-3">
+                                    <div>
+                                        <label for="credencial-usuario-{{ $credential['detailId'] }}" class="mb-1 block text-sm font-medium text-slate-700">Usuario</label>
+                                        <div class="relative">
+                                            <input
+                                                id="credencial-usuario-{{ $credential['detailId'] }}"
+                                                type="text"
+                                                value="{{ $credential['usuario'] !== '' ? $credential['usuario'] : 'No registrado' }}"
+                                                readonly
+                                                class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 pr-10 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary">
+                                            <button
+                                                type="button"
+                                                class="absolute inset-y-0 right-0 flex items-center px-3 text-slate-500 hover:text-slate-700"
+                                                data-copy-value="{{ $credential['usuario'] !== '' ? $credential['usuario'] : 'No registrado' }}"
+                                                aria-label="Copiar usuario"
+                                                title="Copiar usuario">
+                                                <i data-lucide="copy" class="h-4 w-4" aria-hidden="true"></i>
+                                            </button>
+                                            <span class="hidden absolute -bottom-5 right-0 text-xs text-green-700" data-copy-feedback aria-live="polite"></span>
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label for="credencial-clave-{{ $credential['detailId'] }}" class="mb-1 block text-sm font-medium text-slate-700">Clave</label>
+                                        <div class="relative">
+                                            <input
+                                                id="credencial-clave-{{ $credential['detailId'] }}"
+                                                type="text"
+                                                value="{{ $credential['clave'] }}"
+                                                readonly
+                                                class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 pr-10 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary">
+                                            <button
+                                                type="button"
+                                                class="absolute inset-y-0 right-0 flex items-center px-3 text-slate-500 hover:text-slate-700"
+                                                data-copy-value="{{ $credential['clave'] }}"
+                                                aria-label="Copiar clave"
+                                                title="Copiar clave">
+                                                <i data-lucide="copy" class="h-4 w-4" aria-hidden="true"></i>
+                                            </button>
+                                            <span class="hidden absolute -bottom-5 right-0 text-xs text-green-700" data-copy-feedback aria-live="polite"></span>
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <span class="mb-1 block text-sm font-medium text-slate-700">Plataforma</span>
+                                        <p class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-900">{{ $credential['platform'] }}</p>
+                                    </div>
+                                    <div>
+                                        <span class="mb-1 block text-sm font-medium text-slate-700">Informe</span>
+                                        @if($credential['usuario'] !== '' && $credential['clave'] !== '')
+                                            <a
+                                                href="{{ route('modules.tickets.credential-report.download', [
+                                                    'ticketId' => $ticket->idticket ?? 0,
+                                                    'detailId' => $credential['detailId'],
+                                                ]) }}"
+                                                class="credential-report-download inline-flex w-full items-center justify-center gap-2 rounded-lg border border-danger bg-white px-3 py-2 text-sm font-medium text-danger transition duration-200 hover:bg-danger hover:text-white"
+                                                aria-label="Descargar informe de credenciales"
+                                                data-report-download>
+                                                <i data-lucide="download" class="credential-report-icon h-4 w-4" aria-hidden="true"></i>
+                                                <span class="credential-report-label">Descargar</span>
+                                            </a>
+                                        @else
+                                            <button
+                                                type="button"
+                                                disabled
+                                                class="inline-flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-lg border border-slate-300 bg-slate-100 px-3 py-2 text-sm font-medium text-slate-400"
+                                                title="Falta registrar usuario y clave">
+                                                <i data-lucide="download" class="h-4 w-4" aria-hidden="true"></i>
+                                                Descargar
+                                            </button>
+                                        @endif
+                                    </div>
+                                </div>
+                            </section>
+                        @endforeach
+                    </div>
+                @endif
                 <form id="ticket-flow-form" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista">
                     @csrf
                     <input type="hidden" name="current_vista_id" value="{{ $vista->idvista ?? '' }}">
@@ -328,6 +457,104 @@
         }
 
         document.addEventListener('DOMContentLoaded', function () {
+            document.querySelectorAll('[data-report-download]').forEach(function (downloadLink) {
+                downloadLink.addEventListener('click', async function (event) {
+                    event.preventDefault();
+
+                    if (downloadLink.dataset.loading === 'true') {
+                        return;
+                    }
+
+                    const label = downloadLink.querySelector('.credential-report-label');
+                    const icon = downloadLink.querySelector('.credential-report-icon');
+                    const originalIcon = icon ? icon.outerHTML : '';
+
+                    downloadLink.dataset.loading = 'true';
+                    downloadLink.setAttribute('aria-disabled', 'true');
+                    downloadLink.classList.add('credential-report-loading');
+                    downloadLink.classList.remove('credential-report-success');
+                    if (icon) {
+                        icon.outerHTML = '<span class="credential-report-spinner" aria-hidden="true"></span>';
+                    }
+                    if (label) {
+                        label.textContent = 'Generando informe...';
+                    }
+
+                    try {
+                        const response = await fetch(downloadLink.href, {
+                            method: 'GET',
+                            headers: {
+                                'X-Requested-With': 'XMLHttpRequest',
+                            },
+                            credentials: 'same-origin',
+                        });
+
+                        if (!response.ok) {
+                            throw new Error('No se pudo generar el informe.');
+                        }
+
+                        const blob = await response.blob();
+                        const disposition = response.headers.get('Content-Disposition') || '';
+                        const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+                        const plainMatch = disposition.match(/filename="?([^";]+)"?/i);
+                        let filename = utf8Match
+                            ? decodeURIComponent(utf8Match[1])
+                            : (plainMatch ? plainMatch[1] : 'informe.pdf');
+                        filename = filename.replace(/[<>:"/\\|?*\u0000-\u001F]/g, '_');
+
+                        const objectUrl = URL.createObjectURL(blob);
+                        const download = document.createElement('a');
+                        download.href = objectUrl;
+                        download.download = filename;
+                        document.body.appendChild(download);
+                        download.click();
+                        download.remove();
+                        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+
+                        downloadLink.classList.remove('credential-report-loading');
+                        downloadLink.classList.add('credential-report-success');
+                        const spinner = downloadLink.querySelector('.credential-report-spinner');
+                        if (spinner) {
+                            spinner.outerHTML = '<svg class="credential-report-check h-4 w-4" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+                        }
+                        if (label) {
+                            label.textContent = '¡Listo!';
+                        }
+
+                        window.setTimeout(function () {
+                            downloadLink.classList.remove('credential-report-success');
+                            downloadLink.removeAttribute('aria-disabled');
+                            delete downloadLink.dataset.loading;
+                            const check = downloadLink.querySelector('.credential-report-check');
+                            if (check) {
+                                check.outerHTML = originalIcon;
+                            }
+                            if (label) {
+                                label.textContent = 'Descargar';
+                            }
+                            if (window.lucide) {
+                                window.lucide.createIcons();
+                            }
+                        }, 2200);
+                    } catch (error) {
+                        downloadLink.classList.remove('credential-report-loading');
+                        downloadLink.removeAttribute('aria-disabled');
+                        delete downloadLink.dataset.loading;
+                        const spinner = downloadLink.querySelector('.credential-report-spinner');
+                        if (spinner) {
+                            spinner.outerHTML = originalIcon;
+                        }
+                        if (label) {
+                            label.textContent = 'Descargar';
+                        }
+                        window.alert(error.message || 'No se pudo descargar el informe.');
+                        if (window.lucide) {
+                            window.lucide.createIcons();
+                        }
+                    }
+                });
+            });
+
             const form = document.getElementById('ticket-flow-form');
             if (!form) return;
 
@@ -453,6 +680,47 @@
 
 @push('styles')
     <style>
+        .credential-report-download {
+            height: 42px;
+        }
+
+        .credential-report-download:hover {
+            border-color: #c71010;
+            background-color: #c71010;
+            color: #ffffff;
+        }
+
+        .credential-report-loading,
+        .credential-report-loading:hover {
+            cursor: wait;
+            border-color: #ef4444;
+            background-color: #ffffff;
+            color: #ef4444;
+        }
+
+        .credential-report-success,
+        .credential-report-success:hover {
+            border-color: #22c55e;
+            background-color: #ffffff;
+            color: #16a34a;
+        }
+
+        .credential-report-spinner {
+            width: 16px;
+            height: 16px;
+            flex-shrink: 0;
+            border: 2px solid #fecaca;
+            border-top-color: #ef4444;
+            border-radius: 9999px;
+            animation: credential-report-spin 0.75s linear infinite;
+        }
+
+        @keyframes credential-report-spin {
+            to {
+                transform: rotate(360deg);
+            }
+        }
+
         .table-scroll-wrapper {
             overflow-x: visible;
             width: 100%;

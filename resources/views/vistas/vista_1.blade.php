@@ -216,9 +216,12 @@
                     </div>
                 </div>
                     @php
-                        $selectedContactoId = old('contacto_idcontacto', $ticket->contacto_idcontacto ?? '');
-                        $selectedContacto = collect($contactosCliente ?? [])
-                            ->firstWhere('id', (int) $selectedContactoId);
+                    $selectedContactoId = old(
+                        'contacto_idcontacto',
+                        data_get($tempData ?? [], 'contacto_general_id', $ticket->contacto_idcontacto ?? '')
+                    );
+                    $selectedContacto = collect($contactosCliente ?? [])
+                        ->first(fn ($contacto) => (string) data_get($contacto, 'id', '') === (string) $selectedContactoId);
                     @endphp
                     <div class="flex flex-col gap-1 border-b pb-2 mb-4 md:flex-row md:items-center md:justify-between">
                         <h2 class="flex items-center gap-2 text-base font-semibold text-slate-800">
@@ -498,7 +501,7 @@
                                     align-items: center !important;
                                     justify-content: center !important;
                                     padding: 20px !important;
-                                    background: rgba(15, 23, 42, .76) !important;
+                                    background: rgb(0 0 0 / 71%);
                                     backdrop-filter: blur(2px);
                                     color: #172033;
                                     font: 14px/1.45 "Inter", "Segoe UI", system-ui, sans-serif;
@@ -2374,7 +2377,7 @@
                         closeModal();
                         return;
                     }
-                    feedback.textContent = 'Contacto guardado en el cliente. Selecciónalo en la lista si deseas asociarlo a esta gestión.';
+                    feedback.textContent = payload.message || 'Contacto guardado temporalmente en la gestión. Se registrará al confirmar el avance correspondiente.';
                     feedback.className = 'contacto-feedback success';
                 } catch (error) {
                     feedback.textContent = error.message || 'No se pudo guardar el contacto.';

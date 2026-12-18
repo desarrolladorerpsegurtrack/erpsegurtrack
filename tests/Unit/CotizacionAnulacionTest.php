@@ -111,8 +111,8 @@ class CotizacionAnulacionTest extends TestCase
     public function test_anula_generado_y_aprobado_sin_pago_y_anula_gestion_del_grupo(): void
     {
         $operationId = DB::table('tipooperacion')->insertGetId([
-            'nomenclatura' => 'NI',
-            'detalle' => 'Nuevo Ingreso',
+            'nomenclatura' => 'IE',
+            'detalle' => 'Instalación Especial',
         ]);
         DB::table('cotizacion')->insert([
             ['nroCotizacion' => 'C001', 'batch_id' => 'GRUPO-1', 'estado' => CotizacionService::STATE_GENERADO],

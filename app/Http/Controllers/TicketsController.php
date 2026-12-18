@@ -5,15 +5,22 @@ namespace App\Http\Controllers;
 use App\Http\Controllers\Permission\HandlesResourceLock;
 use App\Services\ClienteService;
 use App\Services\OperacionesProgramacionService;
+use App\Services\TicketFuelCsvService;
+use App\Services\TicketViewNotificationService;
 use App\Services\TicketsService;
 use App\Support\ResourceLock;
 use App\Support\TicketFlowProgress;
+use App\Support\TicketTempDataReservations;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -26,7 +33,8 @@ class TicketsController extends Controller
 
     public function __construct(
         private readonly TicketsService $ticketsService,
-        private readonly ClienteService $clienteService
+        private readonly ClienteService $clienteService,
+        private readonly TicketViewNotificationService $ticketViewNotificationService
     ) {
     }
 
@@ -308,11 +316,19 @@ class TicketsController extends Controller
         }
 
         $estado = trim((string) $request->input('estado', ''));
-        if ($estado !== '' && mb_strtolower($estado) !== 'todos') {
-            $baseQuery->whereIn(DB::raw('LOWER(t.estado)'), $this->estadoAliases($this->normalizeEstadoValue($estado)));
+        $hasExplicitEstado = $estado !== '' && mb_strtolower($estado) !== 'todos';
+        $normalizedEstado = $hasExplicitEstado
+            ? $this->normalizeEstadoValue($estado)
+            : null;
+        if ($hasExplicitEstado) {
+            $baseQuery->whereIn(DB::raw('LOWER(t.estado)'), $this->estadoAliases($normalizedEstado));
         }
 
-        if ($request->input('pro_interno', '1') !== '0') {
+        $isExplicitClosedEstado = in_array($normalizedEstado, ['Resuelto', 'Anulado'], true);
+        if ($request->input('pro_interno', '1') !== '0' && !$isExplicitClosedEstado) {
+            if (!$hasExplicitEstado) {
+                $baseQuery->whereNotIn(DB::raw('LOWER(t.estado)'), $this->closedTicketEstadoAliases());
+            }
             $this->whereTicketHasPendingAuthorizedStage($baseQuery, $context);
         }
 
@@ -601,6 +617,21 @@ class TicketsController extends Controller
         $ticketId = DB::table('ticket')->insertGetId($validated);
         $ticketId = (int) ($validated['idticket'] ?? $ticketId);
 
+        // Notificar inmediatamente a los usuarios responsables de la primera vista.
+        $notifiedUsers = [];
+        $flujo = $this->resolveFlujoForTicket((int) $validated['tipoOperacion_idtipoOperacion']);
+        if ($flujo) {
+            $reglas = $this->getFlujoReglas((int) $flujo->idflujo);
+            $firstRule = $reglas->first();
+            if ($firstRule) {
+                $notifiedUsers = $this->notifyTicketViewUsers(
+                    $ticketId,
+                    (int) $firstRule->vista_idvista,
+                    (string) ($firstRule->vista_nombre ?? 'Vista ' . $firstRule->vista_idvista)
+                );
+            }
+        }
+
         $authUser = (string) $request->session()->get('erp_auth.usuario', '');
         $resolvedUserLabel = $this->resolveUserDisplayName($authUser, $validated['usuarioEmisor'] ?? null);
         $validated['usuarioEmisor'] = $resolvedUserLabel;
@@ -614,24 +645,10 @@ class TicketsController extends Controller
         // Emitir evento realtime para que las listas se actualicen sin recargar.
         $this->publishResourceEvent('ticket', (string) $ticketId, 'created');
 
-        // Notificar a todos los usuarios con permiso para la primera vista del flujo
-        $flujo = $this->resolveFlujoForTicket((int) $validated['tipoOperacion_idtipoOperacion']);
-        if ($flujo) {
-            $reglas = $this->getFlujoReglas((int) $flujo->idflujo);
-            $firstRule = $reglas->first();
-            if ($firstRule) {
-                $this->publishResourceEvent('vista', (string) $firstRule->vista_idvista, 'ticket.assigned', [
-                    'message' => 'Tienes una nueva gestión para atender.',
-                    'ticketId' => (int) $ticketId,
-                    'url' => route('modules.tickets'),
-                ]);
-            }
-        }
-
         // Si el ticket tiene un usuario receptor asignado, enviar una notificación
         // dirigida específicamente a ese usuario para avisarle que debe atenderlo.
         $receptor = trim((string) ($validated['usuarioReceptor'] ?? ''));
-        if ($receptor !== '') {
+        if ($receptor !== '' && !in_array($receptor, $notifiedUsers, true)) {
             $this->publishResourceEvent('notification', $receptor, 'created', [
                 'message' => 'Tienes una nueva gestión para atender.',
                 'ticketId' => (int) $ticketId,
@@ -1092,7 +1109,10 @@ class TicketsController extends Controller
                 ->map(fn ($rows) => $rows->last());
         }
         $progress = $latestHistories
-            ->map(fn ($history) => (string) $history->resultado)
+            ->map(fn ($history) => (string) $history->resultado === 'pendiente'
+                && str_starts_with(trim((string) ($history->detalle ?? '')), 'Avance parcial:')
+                ? 'parcial'
+                : (string) $history->resultado)
             ->all();
         $rowCompletion = $this->rowCompletionSnapshots($ticket, $ticketId, $reglas);
         $legacyMissingRows = $this->pendingPartialEquipmentMissingCount($ticket);
@@ -1100,7 +1120,6 @@ class TicketsController extends Controller
             ->filter(fn ($rule): bool => in_array((int) $rule->vista_idvista, [1, 2, 3, 4, 5, 6], true))
             ->max('vista_idvista');
         $progress = $this->applyRowCompletionProgress($progress, $reglas, $rowCompletion, $legacyMissingRows);
-        $hasPendingPartialEquipment = $legacyMissingRows > 0;
         $tempData = $this->decodeTicketTempData($ticket);
         $progressedRuleIds = $latestHistories
             ->filter(fn ($history): bool => $this->isProgressedHistory($history))
@@ -1111,7 +1130,6 @@ class TicketsController extends Controller
         $vistas = $reglas->map(function ($rule) use (
             $progress,
             $latestHistories,
-            $hasPendingPartialEquipment,
             $legacyMissingRows,
             $fallbackPendingVistaId,
             $rowCompletion,
@@ -1130,8 +1148,13 @@ class TicketsController extends Controller
             $history = $latestHistories->get((int) $rule->idflujoregla);
             $hasPartialProgress = false;
             $missingRows = 0;
+            if ($history
+                && (string) ($history->resultado ?? '') === 'pendiente'
+                && str_starts_with(trim((string) ($history->detalle ?? '')), 'Avance parcial:')) {
+                $hasPartialProgress = true;
+                $isComplete = false;
+            }
             if ($vistaId === (int) $fallbackPendingVistaId
-                && $rowState === null
                 && $legacyMissingRows > 0) {
                 $isComplete = false;
                 $hasPartialProgress = true;
@@ -1139,18 +1162,14 @@ class TicketsController extends Controller
             }
             if ($rowState
                 && $rowState['total'] > 0
-                && ($rowState['saved'] || ($rowState['completed'] > 0 && $rowState['missing'] > 0))) {
+                && ($rowState['saved']
+                    || ($rowState['completed'] > 0 && $rowState['missing'] > 0)
+                    || ($rowState['persistedCompleted'] > 0 && $rowState['missing'] > 0))) {
                 $missingRows = $rowState['missing'];
-                $hasPartialProgress = $rowState['completed'] > 0 && $missingRows > 0;
+                $hasPartialProgress = $missingRows > 0
+                    && TicketFlowProgress::hasCompletedRows($rowState);
                 if ($missingRows > 0) {
                     $isComplete = false;
-                }
-            }
-            if ($vistaId === 7 && $hasPendingPartialEquipment) {
-                $isComplete = false;
-                $hasPartialProgress = true;
-                if ($missingRows === 0) {
-                    $missingRows = $legacyMissingRows;
                 }
             }
             $estado = $isComplete
@@ -1496,40 +1515,175 @@ class TicketsController extends Controller
 
     private function pendingPartialEquipmentMissingCount(object $ticket): int
     {
-        $tempData = json_decode((string) ($ticket->temp_data ?? ''), true);
-        $persistedUnits = is_array($tempData)
-            ? array_keys((array) ($tempData['persisted_units'] ?? []))
-            : [];
-        if ($persistedUnits === [] || empty($ticket->pedidoReferencia)) {
-            return 0;
+        return $this->ticketsService->pendingPartialEquipmentMissingCount($ticket);
+    }
+
+    public function downloadFuelCsv(Request $request, int $ticketId, string $componentKey)
+    {
+        $authData = $request->session()->get('erp_auth', []);
+        $ctx = $this->ticketsService->resolveAuthContext($authData);
+        if (!$ctx['isAdmin']
+            && (!$ctx['canAttendTickets']
+                || (!in_array(5, $ctx['allowedVistaIds'], true)
+                    && !in_array(7, $ctx['allowedVistaIds'], true)))) {
+            abort(403, 'No tienes permiso para descargar esta tabla de combustible.');
         }
 
-        $reference = (string) $ticket->pedidoReferencia;
-        $quoteNumbers = DB::table('cotizacion')
-            ->where('batch_id', $reference)
-            ->exists()
-            ? DB::table('cotizacion')->where('batch_id', $reference)->pluck('nroCotizacion')
-            : collect([$reference]);
-        $expectedUnits = DB::table('detallecotizacion as d')
-            ->join('cotizacion as c', 'c.nroCotizacion', '=', 'd.cotizacion_nroCotizacion')
-            ->join('almacen as a', 'a.idalmacen', '=', 'd.almacen_idalmacen')
-            ->join('tipoelemento as te', 'te.idtipoElemento', '=', 'a.tipoElemento_idtipoElemento')
-            ->whereIn('d.cotizacion_nroCotizacion', $quoteNumbers)
-            ->whereIn(DB::raw("LOWER(TRIM(COALESCE(a.usaRedMovil, '')))"), ['s', 'si', 'sí', '1', 'y', 'yes'])
-            ->whereRaw('LOWER(TRIM(te.nombre)) NOT LIKE ?', ['%plan%'])
-            ->whereRaw('LOWER(TRIM(te.nombre)) NOT LIKE ?', ['%servicio%'])
-            ->get(['d.iddetalleCotizacion', 'd.cantidad']);
-        $persistedLookup = array_fill_keys(array_map('strval', $persistedUnits), true);
-        $missingUnits = 0;
-        foreach ($expectedUnits as $item) {
-            for ($unitIndex = 0; $unitIndex < (int) $item->cantidad; $unitIndex++) {
-                if (!isset($persistedLookup[$item->iddetalleCotizacion . ':' . $unitIndex])) {
-                    $missingUnits++;
-                }
-            }
+        $ticket = DB::table('ticket')->where('idticket', $ticketId)->first();
+        if (!$ticket) {
+            abort(404, 'Ticket no encontrado.');
         }
 
-        return $missingUnits;
+        $fuelCsvService = app(TicketFuelCsvService::class);
+        $isNia = (int) ($ticket->tipoOperacion_idtipoOperacion ?? 0)
+            === TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID;
+        $viewData = $this->ticketsService->buildShowExtraData(
+            $ticket,
+            $isNia ? 11 : 5,
+            $ticketId
+        );
+        $requirements = $isNia
+            ? $fuelCsvService->niaRequirements($viewData)
+            : $fuelCsvService->requirements($viewData);
+        $requirement = collect($requirements)->firstWhere('key', $componentKey);
+        if (!$requirement) {
+            abort(404, 'No se encontró el sensor de combustible solicitado.');
+        }
+
+        $files = $fuelCsvService->availableFiles(
+            $ticketId,
+            $requirements,
+            (array) ($viewData['tempData'] ?? [])
+        );
+        $file = $files[$componentKey] ?? null;
+        if (!$file || !Storage::disk('local')->exists($file['path'])) {
+            abort(404, 'No se encontró el archivo CSV.');
+        }
+
+        $extension = strtolower(pathinfo((string) $file['name'], PATHINFO_EXTENSION));
+        $contentType = $extension === 'xlsx'
+            ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            : 'text/csv; charset=UTF-8';
+        return Storage::disk('local')->download(
+            $file['path'],
+            $file['name'],
+            ['Content-Type' => $contentType]
+        );
+    }
+
+    public function downloadCredentialReport(Request $request, int $ticketId, string $detailId)
+    {
+        $authData = $request->session()->get('erp_auth', []);
+        $ctx = $this->ticketsService->resolveAuthContext($authData);
+        if (!$ctx['isAdmin']
+            && (!$ctx['canAttendTickets']
+                || (!in_array(5, $ctx['allowedVistaIds'], true)
+                    && !in_array(7, $ctx['allowedVistaIds'], true)))) {
+            abort(403, 'No tienes permiso para descargar este informe.');
+        }
+
+        $ticket = DB::table('ticket')->where('idticket', $ticketId)->first();
+        if (!$ticket) {
+            abort(404, 'Ticket no encontrado.');
+        }
+
+        $isNia = (int) ($ticket->tipoOperacion_idtipoOperacion ?? 0)
+            === TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID;
+        $viewData = $this->ticketsService->buildShowExtraData(
+            $ticket,
+            $isNia ? 11 : 7,
+            $ticketId
+        );
+        $credentialService = collect($viewData['credentialServices'] ?? [])
+            ->first(fn ($service) => (string) ($service['detailId'] ?? '') === $detailId);
+        if (!$credentialService) {
+            abort(404, 'No se encontraron las credenciales solicitadas.');
+        }
+
+        $credential = (array) data_get(
+            $viewData,
+            'tempData.credenciales.' . $detailId,
+            []
+        );
+        $usuario = trim((string) ($credential['usuario'] ?? ''));
+        $clave = trim((string) ($credential['clave'] ?? ''));
+        if ($usuario === '' || $clave === '') {
+            abort(422, 'Debes registrar el usuario y la clave antes de descargar el informe.');
+        }
+
+        $template = $this->resolveCredentialReportTemplate(
+            (string) ($credentialService['label'] ?? ''),
+            (string) ($credentialService['platform'] ?? '')
+        );
+        if ($template === null) {
+            abort(422, 'No hay una plantilla de informe configurada para esta plataforma o plan.');
+        }
+
+        $apiUrl = env('SEGURTRACK_API_INFORME', 'https://tools.segurtrack.com/autoInfo/generadorInformes.php');
+        $token = env('SEGURTRACK_TOKEN_INFORME');
+        if ($apiUrl === '' || $token === '') {
+            abort(500, 'La configuración del API de informes no está disponible.');
+        }
+
+        $response = Http::timeout(60)->get($apiUrl, [
+            'clave' => $token,
+            'formato' => 'pdf',
+            'informe' => $template,
+            'xusuario' => $usuario,
+            'xcontrasena' => $clave,
+        ]);
+        if (!$response->successful()) {
+            abort(502, 'El servicio de informes no pudo generar el PDF.');
+        }
+
+        $body = $response->body();
+        if ($body === '') {
+            abort(502, 'El servicio de informes devolvió un archivo vacío.');
+        }
+
+        $filename = pathinfo($template, PATHINFO_FILENAME) . '.pdf';
+        $contentType = (string) $response->header('Content-Type');
+        if (!str_contains(strtolower($contentType), 'pdf') && str_starts_with($body, '%PDF')) {
+            $contentType = 'application/pdf';
+        } elseif (!str_contains(strtolower($contentType), 'pdf')) {
+            $contentType = 'application/pdf';
+        }
+
+        return response()->streamDownload(
+            function () use ($body) {
+                echo $body;
+            },
+            $filename,
+            ['Content-Type' => $contentType]
+        );
+    }
+
+    private function resolveCredentialReportTemplate(string $plan, string $platform): ?string
+    {
+        $text = mb_strtoupper($plan . ' ' . $platform, 'UTF-8');
+        $text = strtr($text, [
+            'Á' => 'A',
+            'É' => 'E',
+            'Í' => 'I',
+            'Ó' => 'O',
+            'Ú' => 'U',
+            'Ñ' => 'N',
+        ]);
+
+        if (str_contains($text, 'SERVICIO DE RASTREO GPS CORPORATIVO')
+            || str_contains($text, 'RASTREO SEGURTRACK')) {
+            return 'CREDENCIALES.SERVICIO.DE.RASTREO.GPS.CORPORATIVO.docx';
+        }
+        if (str_contains($text, 'SERVICIO DE RASTREO GPS PLUS')
+            || preg_match('/(^|[^A-Z])WOX([^A-Z]|$)/', $text)) {
+            return 'CREDENCIALES.SERVICIO.DE.RASTREO.GPS.PLUS.docx';
+        }
+        if (str_contains($text, 'SERVICIO DE TRANSMISION DE VIDEO')
+            || str_contains($text, 'VIDEO SEGURTRACK')) {
+            return 'CREDENCIALES.SERVICIO.DE.TRANSMISION.DE.VIDEO.docx';
+        }
+
+        return null;
     }
 
     public function showVista(Request $request, int $ticketId, int $vistaId): View|RedirectResponse
@@ -1615,6 +1769,91 @@ class TicketsController extends Controller
             ->where('idtipoOperacion', $ticket->tipoOperacion_idtipoOperacion)
             ->first();
         $extraData = $this->ticketsService->buildShowExtraData($ticket, $vistaId, $ticketId);
+        $fuelCsvService = app(TicketFuelCsvService::class);
+        $isNia = (int) ($ticket->tipoOperacion_idtipoOperacion ?? 0)
+            === TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID;
+        $fuelRequirements = in_array($vistaId, [5, 6, 7], true)
+            ? $fuelCsvService->requirements($extraData)
+            : ($isNia && in_array($vistaId, [11, 12, 13], true)
+                ? $fuelCsvService->niaRequirements($extraData)
+                : []);
+        $fuelCsvFiles = $fuelRequirements === []
+            ? []
+            : $fuelCsvService->availableFiles(
+                $ticketId,
+                $fuelRequirements,
+                (array) ($extraData['tempData'] ?? [])
+            );
+        if (in_array($vistaId, [6, 12], true) && $fuelRequirements !== []) {
+            $fuelCsvService->syncPendingEvidence(
+                $ticketId,
+                $fuelRequirements,
+                (array) ($extraData['tempData'] ?? [])
+            );
+            $fuelCsvFiles = $fuelCsvService->availableFiles(
+                $ticketId,
+                $fuelRequirements,
+                (array) ($extraData['tempData'] ?? [])
+            );
+        }
+        if (in_array($vistaId, [5, 6, 7, 11, 12, 13], true)) {
+            $fuelCsvByEquipmentUnit = [];
+            foreach ($fuelRequirements as $requirement) {
+                $file = $fuelCsvFiles[$requirement['key']] ?? null;
+                $fuelMapKey = in_array($vistaId, [11, 12, 13], true)
+                    ? mb_strtoupper(trim((string) $requirement['plate']))
+                    : $requirement['equipmentUnitKey'];
+                $fuelCsvByEquipmentUnit[$fuelMapKey][] = [
+                    'key' => $requirement['key'],
+                    'label' => $requirement['label'],
+                    'fileName' => $file['name'] ?? null,
+                    'downloadUrl' => $file
+                        ? route('modules.tickets.fuel-csv.download', [
+                            'ticketId' => $ticketId,
+                            'componentKey' => $requirement['key'],
+                        ])
+                        : null,
+                ];
+            }
+            $extraData['fuelCsvByEquipmentUnit'] = $fuelCsvByEquipmentUnit;
+            $extraData['fuelCsvByPlate'] = $fuelCsvByEquipmentUnit;
+            $extraData['fuelCsvPendingPlates'] = $fuelCsvService->platesMissingCsv(
+                $fuelRequirements,
+                $fuelCsvFiles
+            );
+        }
+        if (in_array($vistaId, [6, 12], true) && $fuelRequirements !== []) {
+            $pendingFuelPlateLookup = array_fill_keys(
+                array_keys((array) ($extraData['fuelCsvPendingPlates'] ?? [])),
+                true
+            );
+            $extraData['programmedAssignments'] = collect($extraData['programmedAssignments'] ?? [])
+                ->map(function (array $assignment) use ($pendingFuelPlateLookup): array {
+                    $plateKey = mb_strtoupper(trim((string) ($assignment['plate'] ?? '')));
+                    $assignment['fuel_csv_pending'] = isset($pendingFuelPlateLookup[$plateKey]);
+                    if ($assignment['fuel_csv_pending']) {
+                        $assignment['status'] = 'En proceso';
+                    }
+
+                    return $assignment;
+                })
+                ->all();
+        }
+        if ($vistaId === 12 && $fuelRequirements !== []) {
+            $pendingFuelPlateLookup = array_fill_keys(
+                array_keys((array) ($extraData['fuelCsvPendingPlates'] ?? [])),
+                true
+            );
+            $extraData['accessoryInstallationScheduledRows'] = collect(
+                $extraData['accessoryInstallationScheduledRows'] ?? []
+            )
+                ->map(function (array $assignment) use ($pendingFuelPlateLookup): array {
+                    $plateKey = mb_strtoupper(trim((string) ($assignment['plate'] ?? '')));
+                    $assignment['fuel_csv_pending'] = isset($pendingFuelPlateLookup[$plateKey]);
+                    return $assignment;
+                })
+                ->all();
+        }
         $extraData['persistedProgrammedAssignmentKeys'] = $this->persistedProgrammedAssignmentKeys(
             (array) ($extraData['tempData'] ?? [])
         );
@@ -1679,6 +1918,9 @@ class TicketsController extends Controller
         $canFinalizeTicket = false;
         if ($vistaId === 6) {
             $readyPlates = app(OperacionesProgramacionService::class)->finalizedAssignmentPlates($ticketId);
+            foreach ((array) ($extraData['fuelCsvPendingPlates'] ?? []) as $plate) {
+                unset($readyPlates[mb_strtoupper(trim((string) $plate))]);
+            }
             $readyUnitKeys = $this->readyUnpersistedEquipmentUnitKeys(
                 $extraData,
                 $persistedUnitKeys,
@@ -1688,7 +1930,9 @@ class TicketsController extends Controller
         } elseif ($isFinalRule = $stepIndex !== false && $stepIndex === $reglas->count() - 1) {
             $canFinalizeTicket = $this->canFinalizeTicket($ticketId, $reglas, $progress, $extraData);
         }
-        if ($vistaId === 1 && !empty($extraData['clienteId'])) {
+        if (($vistaId === 1 || ($vistaId === 8
+                && (int) $ticket->tipoOperacion_idtipoOperacion === TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID))
+            && !empty($extraData['clienteId'])) {
             $allowedContactTypes = $this->clienteService->getAllowedContactTypes($ctx['currentUser']);
             $extraData['contactoTipos'] = $this->clienteService->getTiposContacto($allowedContactTypes)
                 ->map(fn ($tipo) => [
@@ -1708,6 +1952,34 @@ class TicketsController extends Controller
                 ])
                 ->values()
                 ->all();
+            $draftContacts = collect(data_get($extraData, 'tempData.contactos_temporales', []))
+                ->filter(fn ($contacto) => is_array($contacto) && !empty($contacto['tempId']))
+                ->map(function (array $contacto): array {
+                    $nombre = trim((string) ($contacto['nombreApellido'] ?? ''));
+                    $tipo = trim((string) ($contacto['tipoDetalle'] ?? ''));
+                    $numero = trim((string) ($contacto['numero'] ?? ''));
+                    $label = $nombre;
+                    if ($tipo !== '') {
+                        $label .= ' (' . $tipo . ')';
+                    }
+                    if ($numero !== '') {
+                        $label .= ' - ' . $numero;
+                    }
+
+                    return [
+                        'id' => (string) $contacto['tempId'],
+                        'label' => $label,
+                        'nombreApellido' => $nombre,
+                        'tipoDetalle' => $tipo,
+                        'numero' => $numero,
+                        'isTemporary' => true,
+                    ];
+                })
+                ->values();
+            $extraData['contactosCliente'] = collect($extraData['contactosCliente'])
+                ->concat($draftContacts)
+                ->values()
+                ->all();
         }
         $ticketContacto = !empty($ticket->contacto_idcontacto)
             ? DB::table('contacto as c')
@@ -1722,6 +1994,24 @@ class TicketsController extends Controller
                     'tc.detalle as tipoDetalle',
                 ])
             : null;
+        if (!$ticketContacto) {
+            $generalContactId = (string) data_get(
+                $extraData,
+                'tempData.contacto_general_id',
+                ''
+            );
+            $draftContact = collect(data_get($extraData, 'tempData.contactos_temporales', []))
+                ->first(fn ($contacto) => is_array($contacto)
+                    && (string) ($contacto['tempId'] ?? '') === $generalContactId);
+            if ($draftContact) {
+                $ticketContacto = (object) [
+                    'nombreApellido' => (string) ($draftContact['nombreApellido'] ?? ''),
+                    'tipoDetalle' => (string) ($draftContact['tipoDetalle'] ?? ''),
+                    'numero' => (string) ($draftContact['numero'] ?? ''),
+                    'correo' => (string) ($draftContact['correo'] ?? ''),
+                ];
+            }
+        }
 
         $currentUser = $ctx['currentUser'];
         $lockResource = 'ticket.vista';
@@ -1838,7 +2128,9 @@ class TicketsController extends Controller
                     : $this->ticketsService->canAdvanceView(
                         $vistaId,
                         $extraData,
-                        $request->session()->get('_old_input', [])
+                        in_array($vistaId, [8, 9], true)
+                            ? []
+                            : $request->session()->get('_old_input', [])
                     )),
         ], $extraData));
     }
@@ -1968,9 +2260,14 @@ class TicketsController extends Controller
             return response()->json(['ok' => false, 'message' => 'Esta gestión ya está finalizada.'], 409);
         }
 
-        $lock = ResourceLock::status('ticket.vista', $this->viewLockId($ticketId, 1));
+        $contactVistaId = (int) ($ticket->tipoOperacion_idtipoOperacion ?? 0)
+            === TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID ? 8 : 1;
+        $lock = ResourceLock::status('ticket.vista', $this->viewLockId($ticketId, $contactVistaId));
         if (!$lock || ($lock['usuario'] ?? '') !== $ctx['currentUser']) {
-            return response()->json(['ok' => false, 'message' => 'Debes tener abierta la Vista 1 para crear un contacto.'], 409);
+            return response()->json([
+                'ok' => false,
+                'message' => "Debes tener abierta la Vista {$contactVistaId} para crear un contacto.",
+            ], 409);
         }
 
         $clienteId = $this->resolveTicketClienteId($ticket);
@@ -1997,38 +2294,75 @@ class TicketsController extends Controller
             ], 403);
         }
 
-        $contactoId = DB::transaction(function () use ($validated, $clienteId): int {
-            $nextId = ((int) DB::table('contacto')->max('idcontacto')) + 1;
-            DB::table('contacto')->insert([
-                'idcontacto' => $nextId,
-                'cliente_idcliente' => $clienteId,
-                'tipoContacto_idtipoContacto' => $validated['tipoContacto_idtipoContacto'],
+        if (in_array($contactVistaId, [1, 8], true)) {
+            $tempId = 'tmp_' . Str::uuid();
+            $contactType = DB::table('tipocontacto')
+                ->where('idtipoContacto', $validated['tipoContacto_idtipoContacto'])
+                ->value('detalle');
+            $draftType = trim((string) ($contactType ?? ''));
+            $draftLabel = trim((string) $validated['nombreApellido']);
+            if ($draftType !== '') {
+                $draftLabel .= ' (' . $draftType . ')';
+            }
+            if (trim((string) $validated['numero']) !== '') {
+                $draftLabel .= ' - ' . trim((string) $validated['numero']);
+            }
+            $draftContact = [
+                'tempId' => $tempId,
+                'tipoContacto_idtipoContacto' => (int) $validated['tipoContacto_idtipoContacto'],
                 'nombreApellido' => $validated['nombreApellido'],
                 'cargo' => $validated['cargo'] ?? null,
                 'correo' => $validated['correo'],
                 'correo2' => $validated['correo2'] ?? null,
                 'numero' => $validated['numero'],
                 'numero2' => $validated['numero2'] ?? null,
-            ]);
+                'label' => $draftLabel,
+                'tipoDetalle' => $draftType,
+            ];
 
-            return $nextId;
-        });
+            DB::transaction(function () use ($ticketId, $draftContact): void {
+                $lockedTicket = DB::table('ticket')
+                    ->where('idticket', $ticketId)
+                    ->lockForUpdate()
+                    ->first(['estado', 'temp_data']);
+                if (!$lockedTicket) {
+                    abort(404, 'Ticket no encontrado.');
+                }
+                if (in_array(mb_strtolower(trim((string) $lockedTicket->estado)), ['resuelto', 'cancelado', 'anulado'], true)) {
+                    abort(409, 'Esta gestión ya está finalizada.');
+                }
 
-        $contacto = $this->clienteService
-            ->getContactosByCliente($clienteId, $allowedContactTypes)
-            ->firstWhere('idcontacto', $contactoId);
+                $tempData = json_decode((string) ($lockedTicket->temp_data ?? ''), true);
+                $tempData = is_array($tempData) ? $tempData : [];
+                $draftContacts = is_array($tempData['contactos_temporales'] ?? null)
+                    ? $tempData['contactos_temporales']
+                    : [];
+                $draftContacts[] = $draftContact;
+                $tempData['contactos_temporales'] = array_values($draftContacts);
+
+                DB::table('ticket')
+                    ->where('idticket', $ticketId)
+                    ->update(['temp_data' => json_encode($tempData, JSON_UNESCAPED_UNICODE)]);
+            });
+
+            return response()->json([
+                'ok' => true,
+                'message' => 'Contacto guardado temporalmente en la gestión.',
+                'data' => [
+                    'id' => $tempId,
+                    'label' => (string) $draftContact['label'],
+                    'nombreApellido' => (string) $draftContact['nombreApellido'],
+                    'tipoDetalle' => (string) $draftContact['tipoDetalle'],
+                    'numero' => (string) $draftContact['numero'],
+                    'isTemporary' => true,
+                ],
+            ], 201);
+        }
 
         return response()->json([
-            'ok' => true,
-            'message' => 'Contacto creado correctamente.',
-            'data' => [
-                'id' => (int) $contacto->idcontacto,
-                'label' => (string) $contacto->label_completo,
-                'nombreApellido' => (string) ($contacto->nombreApellido ?? ''),
-                'tipoDetalle' => (string) ($contacto->tipoDetalle ?? ''),
-                'numero' => (string) ($contacto->numero ?? ''),
-            ],
-        ], 201);
+            'ok' => false,
+            'message' => 'No es posible crear contactos en esta vista.',
+        ], 409);
     }
 
     public function cancel(Request $request, int $ticketId): RedirectResponse
@@ -2184,8 +2518,24 @@ class TicketsController extends Controller
         $rowSnapshot = $vistaId === 7
             ? null
             : ($this->rowCompletionSnapshots($ticket, $ticketId, $reglas, true)[$vistaId] ?? null);
+        $fuelCsvService = app(TicketFuelCsvService::class);
+        $fuelRequirements = [];
+        $fuelCsvFiles = [];
+        $fuelCsvPendingPlates = [];
+        $fuelAssignmentStatusLookup = [];
+        if ($vistaId === 6) {
+            $fuelViewData = $this->ticketsService->buildShowExtraData($ticket, 6, $ticketId);
+            $fuelRequirements = $fuelCsvService->requirements($fuelViewData);
+            $fuelCsvFiles = $fuelCsvService->availableFiles($ticketId, $fuelRequirements, $storedTempData);
+            $fuelCsvPendingPlates = $fuelCsvService->platesMissingCsv($fuelRequirements, $fuelCsvFiles);
+            foreach ($fuelViewData['programmedAssignments'] ?? [] as $assignment) {
+                $fuelAssignmentStatusLookup[(string) ($assignment['completion_key'] ?? '')] =
+                    (string) ($assignment['status'] ?? '');
+            }
+        }
         $vista6StatusUpdates = [];
         $vista6FinalizedKeys = array_values((array) ($rowSnapshot['completedKeys'] ?? []));
+        $blockedFuelCsvAssignments = [];
         if ($vistaId === 6 && $request->exists('assignment_status')) {
             $submittedStatuses = $request->input('assignment_status');
             $activeAssignmentKeys = array_fill_keys((array) ($rowSnapshot['keys'] ?? []), true);
@@ -2209,6 +2559,16 @@ class TicketsController extends Controller
                 }
 
                 $shouldBeFinalized = $status === '2';
+                [, $assignmentPlate] = array_pad(explode('|', $assignmentKey, 2), 2, '');
+                $normalizedPlate = mb_strtoupper(trim($assignmentPlate));
+                if ($shouldBeFinalized && isset($fuelCsvPendingPlates[$normalizedPlate])) {
+                    $shouldBeFinalized = false;
+                    $submittedStatuses[$assignmentKey] = '1';
+                    $blockedFuelCsvAssignments[] = $assignmentKey;
+                    if (($fuelAssignmentStatusLookup[$assignmentKey] ?? '') === 'Finalizado') {
+                        $vista6StatusUpdates[$assignmentKey] = '1';
+                    }
+                }
                 if ($shouldBeFinalized) {
                     $finalizedLookup[$assignmentKey] = true;
                 } else {
@@ -2220,6 +2580,23 @@ class TicketsController extends Controller
                 }
             }
             $vista6FinalizedKeys = array_keys($finalizedLookup);
+            if ($blockedFuelCsvAssignments !== []) {
+                $request->merge(['assignment_status' => $submittedStatuses]);
+                $rowCompletion = $request->input('row_completion', []);
+                $selectedAssignments = is_array($rowCompletion[6] ?? null)
+                    ? $rowCompletion[6]
+                    : [];
+                $rowCompletion[6] = array_values(array_diff(
+                    array_map('strval', $selectedAssignments),
+                    $blockedFuelCsvAssignments
+                ));
+                $request->merge(['row_completion' => $rowCompletion]);
+                $request->session()->flash(
+                    'warning',
+                    'Los servicios de las placas ' . implode(', ', array_values($fuelCsvPendingPlates))
+                    . ' permanecen En proceso hasta cargar todos los CSV de combustible.'
+                );
+            }
         }
         $hasUnpersistedEquipmentUnits = false;
         if (in_array($vistaId, [1, 2, 3, 4, 5], true)) {
@@ -2260,7 +2637,7 @@ class TicketsController extends Controller
             $partialEditableFields[] = 'credenciales';
         }
         $canReturnRows = $action === 'back_to_2'
-            && $vistaId === 4
+            && in_array($vistaId, [3, 4], true)
             && ($partialAllowed || $canEditCompletedView)
             && TicketFlowProgress::isWithinEditWindow($currentRule, $reglas, $progress);
         $allowedCompletedAction = ($isEditSave && $canEditCompletedView)
@@ -2319,6 +2696,53 @@ class TicketsController extends Controller
                 ->with('error', 'Acción no válida para esta vista.');
         }
 
+        if ($vistaId === 5 && $request->hasFile('combustible_csv')) {
+            $fuelViewData = $this->ticketsService->buildShowExtraData($ticket, 5, $ticketId);
+            $fuelRequirements = $fuelCsvService->requirements($fuelViewData);
+            try {
+                $fuelCsvService->saveUploads(
+                    $ticketId,
+                    $currentUser,
+                    $fuelRequirements,
+                    $request->file('combustible_csv', [])
+                );
+            } catch (ValidationException $exception) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                return redirect()->back()
+                    ->withInput()
+                    ->with('error', collect($exception->errors())->flatten()->first()
+                        ?? 'No se pudo guardar el archivo CSV de combustible.');
+            }
+
+            $ticket = DB::table('ticket')->where('idticket', $ticketId)->first();
+            $storedTempData = $this->decodeTicketTempData($ticket);
+        }
+        if ($vistaId === 11 && $request->hasFile('combustible_csv')) {
+            $isNia = (int) ($ticket->tipoOperacion_idtipoOperacion ?? 0)
+                === TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID;
+            if ($isNia) {
+                $fuelViewData = $this->ticketsService->buildShowExtraData($ticket, 11, $ticketId);
+                $fuelRequirements = $fuelCsvService->niaRequirements($fuelViewData);
+                try {
+                    $fuelCsvService->saveUploads(
+                        $ticketId,
+                        $currentUser,
+                        $fuelRequirements,
+                        $request->file('combustible_csv', [])
+                    );
+                } catch (ValidationException $exception) {
+                    $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                    return redirect()->back()
+                        ->withInput()
+                        ->with('error', collect($exception->errors())->flatten()->first()
+                            ?? 'No se pudo guardar el archivo CSV de combustible.');
+                }
+
+                $ticket = DB::table('ticket')->where('idticket', $ticketId)->first();
+                $storedTempData = $this->decodeTicketTempData($ticket);
+            }
+        }
+
         if (in_array($vistaId, [1, 2, 3, 4, 5], true)
             && $rowSnapshot
             && $request->exists('row_completion_present')
@@ -2328,6 +2752,26 @@ class TicketsController extends Controller
                 && !collect($selectedRows)->contains(fn ($key): bool => !is_scalar($key))) {
                 $selectedRows = array_values(array_unique(array_map('strval', $selectedRows)));
                 if (array_diff($selectedRows, $rowSnapshot['keys']) === []) {
+                    if ($vistaId === 5) {
+                        $fuelViewData = $this->ticketsService->buildShowExtraData($ticket, 5, $ticketId);
+                        $fuelRequirements = $fuelCsvService->requirements($fuelViewData);
+                        $fuelCsvFiles = $fuelCsvService->availableFiles(
+                            $ticketId,
+                            $fuelRequirements,
+                            $this->decodeTicketTempData($ticket)
+                        );
+                        $missingFuelRows = array_values(array_intersect(
+                            $selectedRows,
+                            $fuelCsvService->missingEquipmentUnitKeys($fuelRequirements, $fuelCsvFiles)
+                        ));
+                        if ($missingFuelRows !== []) {
+                            $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                            return redirect()->back()
+                                ->withInput()
+                                ->with('error', 'Falta cargar el archivo CSV de cada sensor de combustible antes de confirmar las filas seleccionadas.');
+                        }
+                    }
+
                     $incompleteSelectedRows = $this->incompleteSelectedEquipmentRows(
                         $ticket,
                         $ticketId,
@@ -2346,10 +2790,10 @@ class TicketsController extends Controller
         }
 
         if ($action === 'back_to_2') {
-            if ($vistaId !== 4 || !$rowSnapshot || $rowSnapshot['total'] === 0) {
+            if (!in_array($vistaId, [3, 4], true) || !$rowSnapshot || $rowSnapshot['total'] === 0) {
                 $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
                 return redirect()->route('modules.tickets.show', ['ticketId' => $ticketId] + $returnQuery)
-                    ->with('error', 'Solo la Vista 4 puede devolver filas a la Vista 2.');
+                    ->with('error', 'Solo las vistas 3 y 4 pueden devolver filas a la Vista 2.');
             }
 
             $returnRows = $request->input('return_rows', []);
@@ -2373,8 +2817,12 @@ class TicketsController extends Controller
                 $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
                 return redirect()->back()->withInput()->with('error', 'La selección de filas no es válida.');
             }
-            $passedRows = array_values(array_diff($selectedRows, $returnRows));
-            $incompletePassedRows = $this->incompleteVista4Rows($ticket, $ticketId, $request, $passedRows);
+            $passedRows = $vistaId === 4
+                ? array_values(array_diff($selectedRows, $returnRows))
+                : array_values(array_diff($rowSnapshot['keys'], $returnRows));
+            $incompletePassedRows = $vistaId === 4
+                ? $this->incompleteVista4Rows($ticket, $ticketId, $request, $passedRows)
+                : [];
             if ($incompletePassedRows !== []) {
                 $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
                 return redirect()->back()->withInput()->with('error', 'Solo puedes aprobar filas con todos sus datos completos.');
@@ -2393,10 +2841,12 @@ class TicketsController extends Controller
                 $reglas,
                 $rowSnapshot,
                 $returnRows,
-                $selectedRows,
+                $passedRows,
                 $returnQuery,
                 $ctx,
-                $lockResource
+                $lockResource,
+                false,
+                $vistaId
             );
         }
 
@@ -2433,30 +2883,6 @@ class TicketsController extends Controller
                     ->with('error', 'Completa un dato pendiente o modifica el comentario o la referencia antes de confirmar.');
             }
 
-            $returnedRows = array_values(array_diff($rowSnapshot['keys'], $selectedRows));
-            if ($returnedRows !== []) {
-                $commentInput = $request->input('comentario');
-                $comment = is_string($commentInput) ? trim($commentInput) : '';
-                if ($comment === '' || mb_strlen($comment) > 100) {
-                    $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
-                    return redirect()->back()->withInput()->with('error', 'Escribe un comentario de hasta 100 caracteres para devolver las filas no marcadas.');
-                }
-
-                $request->merge(['row_completion_present' => '1']);
-                return $this->returnVista4Rows(
-                    $request,
-                    $ticketId,
-                    $currentUser,
-                    $reglas,
-                    $rowSnapshot,
-                    $returnedRows,
-                    $selectedRows,
-                    $returnQuery,
-                    $ctx,
-                    $lockResource,
-                    $isEditSave
-                );
-            }
         }
 
         $isPartialVista6Save = false;
@@ -2478,6 +2904,11 @@ class TicketsController extends Controller
             }
             if ($selectedRows === [] && !($vistaId === 6 && $vista6StatusUpdates !== [])) {
                 $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                if ($vistaId === 6 && $blockedFuelCsvAssignments !== []) {
+                    return redirect()->back()
+                        ->withInput()
+                        ->with('error', 'No se guardaron filas: carga primero los CSV de combustible requeridos en la Vista 5.');
+                }
                 return redirect()->back()
                     ->withInput()
                     ->with('error', 'Marca al menos una fila antes de continuar.');
@@ -2531,6 +2962,12 @@ class TicketsController extends Controller
                     return redirect()
                         ->route('modules.almacen.despacho.index')
                         ->with('success', 'Avance parcial guardado. El despacho quedó pendiente.');
+                }
+
+                if ($vistaId === 4) {
+                    return redirect()
+                        ->route('modules.tickets', $returnQuery)
+                        ->with('success', 'Avance parcial guardado.');
                 }
 
                 $updatedTicket = DB::table('ticket')->where('idticket', $ticketId)->first();
@@ -2605,7 +3042,34 @@ class TicketsController extends Controller
         } elseif ($rowSnapshot !== null && $vistaId === 6) {
             $viewData['activeProgrammedAssignmentKeys'] = $rowSnapshot['keys'];
         }
-        if ($isPartialSave && !$this->hasPartialSaveChanges(
+        if ($vistaId === 6 && $fuelRequirements !== []) {
+            $fuelCsvService->syncPendingEvidence(
+                $ticketId,
+                $fuelRequirements,
+                (array) ($viewData['tempData'] ?? [])
+            );
+            $fuelCsvFiles = $fuelCsvService->availableFiles(
+                $ticketId,
+                $fuelRequirements,
+                (array) ($viewData['tempData'] ?? [])
+            );
+            $fuelCsvPendingPlates = $fuelCsvService->platesMissingCsv($fuelRequirements, $fuelCsvFiles);
+            $pendingFuelPlateLookup = array_fill_keys(array_keys($fuelCsvPendingPlates), true);
+            $viewData['programmedAssignments'] = collect($viewData['programmedAssignments'] ?? [])
+                ->map(function (array $assignment) use ($pendingFuelPlateLookup): array {
+                    $plateKey = mb_strtoupper(trim((string) ($assignment['plate'] ?? '')));
+                    $assignment['fuel_csv_pending'] = isset($pendingFuelPlateLookup[$plateKey]);
+                    if ($assignment['fuel_csv_pending']) {
+                        $assignment['status'] = 'En proceso';
+                    }
+
+                    return $assignment;
+                })
+                ->all();
+        }
+        if ($isPartialSave
+            && !($vistaId === 5 && $request->hasFile('combustible_csv'))
+            && !$this->hasPartialSaveChanges(
             $request,
             $storedTempData,
             $partialEditableFields,
@@ -2632,11 +3096,278 @@ class TicketsController extends Controller
         if ($vistaId === 2 && !$request->has('numeros')) {
             $request->merge(['numeros' => []]);
         }
+        if ($vistaId === 8
+            && (int) $ticket->tipoOperacion_idtipoOperacion === TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID
+            && !$isPartialSave) {
+            $commentInput = $request->input('comentario', '');
+            $commentValidator = Validator::make(
+                ['comentario' => is_string($commentInput) ? trim($commentInput) : ''],
+                ['comentario' => ['required', 'string', 'max:300']],
+                [
+                    'comentario.required' => 'El comentario / observación es obligatorio para continuar.',
+                    'comentario.max' => 'El comentario / observación no puede superar los 300 caracteres.',
+                ]
+            );
+            if ($commentValidator->fails()) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                return redirect()->back()
+                    ->withErrors($commentValidator)
+                    ->withInput()
+                    ->with('error', 'Escribe un comentario / observación antes de continuar.');
+            }
+
+            $submittedAssignments = $request->input('assignments');
+            $assignmentError = !is_array($submittedAssignments) || $submittedAssignments === []
+                ? 'Agrega y completa las filas de asignación antes de continuar.'
+                : $this->ticketsService->accessoryInstallationAdvanceError($viewData, $request->all());
+            if ($assignmentError !== null) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                return redirect()->back()
+                    ->withInput()
+                    ->with('error', $assignmentError);
+            }
+
+            $assignmentContactIds = collect($request->input('assignments', []))
+                ->filter(fn ($assignment) => is_array($assignment))
+                ->map(function ($assignment): string {
+                    $contactId = data_get($assignment, 'vehicle_programming.contacto_idcontacto', '');
+                    return is_scalar($contactId) ? trim((string) $contactId) : '';
+                })
+                ->filter()
+                ->merge([(string) ($viewData['ticketContactId'] ?? '')])
+                ->merge([trim((string) data_get($request->input('referencia_cliente', []), 'contacto_idcontacto', ''))])
+                ->filter()
+                ->unique()
+                ->values();
+            if ($assignmentContactIds->isNotEmpty()) {
+                $clientId = trim((string) ($viewData['clienteId'] ?? ''));
+                $allowedContactTypes = $this->clienteService->getAllowedContactTypes($currentUser);
+                $temporaryContactIds = $assignmentContactIds
+                    ->filter(fn (string $contactId): bool => str_starts_with($contactId, 'tmp_'))
+                    ->values();
+                $persistedAssignmentContactIds = $assignmentContactIds
+                    ->reject(fn (string $contactId): bool => str_starts_with($contactId, 'tmp_'));
+                $storedTemporaryContacts = is_array($storedTempData['contactos_temporales'] ?? null)
+                    ? $storedTempData['contactos_temporales']
+                    : [];
+                $validTemporaryContactCount = collect($storedTemporaryContacts)
+                    ->filter(function ($contact) use ($temporaryContactIds, $allowedContactTypes): bool {
+                        if (!is_array($contact)
+                            || !in_array((string) ($contact['tempId'] ?? ''), $temporaryContactIds->all(), true)) {
+                            return false;
+                        }
+                        $contactTypeId = (int) ($contact['tipoContacto_idtipoContacto'] ?? 0);
+                        return in_array('*', $allowedContactTypes, true)
+                            || in_array($contactTypeId, array_map('intval', $allowedContactTypes), true);
+                    })
+                    ->count();
+                if ($validTemporaryContactCount !== $temporaryContactIds->count()) {
+                    $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                    return redirect()->back()
+                        ->withInput()
+                        ->with('error', 'Uno de los contactos temporales no pertenece al cliente o no está permitido.');
+                }
+                $validContactIds = DB::table('contacto')
+                    ->where('cliente_idcliente', $clientId)
+                    ->whereIn('idcontacto', $persistedAssignmentContactIds->all())
+                    ->when(!in_array('*', $allowedContactTypes, true), fn ($query) =>
+                        $query->whereIn('tipoContacto_idtipoContacto', $allowedContactTypes))
+                    ->pluck('idcontacto')
+                    ->map(fn ($id) => (string) $id)
+                    ->unique();
+                if ($validContactIds->count() !== $persistedAssignmentContactIds->count()) {
+                    $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                    return redirect()->back()
+                        ->withInput()
+                        ->with('error', 'Uno de los contactos no pertenece al cliente o no está permitido.');
+                }
+            }
+        }
+        if ($vistaId === 9
+            && (int) $ticket->tipoOperacion_idtipoOperacion === TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID) {
+            $dispatchImeis = $request->input('operation_13_imeis', []);
+            $dispatchImeis = is_array($dispatchImeis) ? $dispatchImeis : [];
+            $selectedPlates = $request->input('operation_13_selected_plates', []);
+            $selectedPlates = is_array($selectedPlates)
+                ? array_values(array_filter(array_map('strval', $selectedPlates), 'is_scalar'))
+                : [];
+            $availablePlates = collect($viewData['accessoryInstallationDispatchRows'] ?? [])
+                ->pluck('vehicle_plate')
+                ->map(fn ($plate) => mb_strtoupper(trim((string) $plate)))
+                ->filter()
+                ->all();
+            $normalizedSelectedPlates = array_values(array_unique(array_map(
+                fn ($plate) => mb_strtoupper(trim((string) $plate)),
+                $selectedPlates
+            )));
+            if ($normalizedSelectedPlates === []
+                || array_diff($normalizedSelectedPlates, $availablePlates) !== []) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                return redirect()->back()
+                    ->withInput()
+                    ->with('error', 'Selecciona al menos una fila válida antes de continuar.');
+            }
+            $dispatchError = $this->ticketsService->accessoryInstallationView9Error(
+                $viewData,
+                $dispatchImeis,
+                $normalizedSelectedPlates
+            );
+            if ($dispatchError !== null) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                return redirect()->back()
+                    ->withInput()
+                    ->with('error', $dispatchError);
+            }
+        }
+
+        $isAccessoryInstallationTicket = (int) $ticket->tipoOperacion_idtipoOperacion
+            === TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID;
+        if ($isAccessoryInstallationTicket && in_array($vistaId, [9, 10, 11, 12], true)) {
+            $commentValidator = Validator::make(
+                    ['comentario' => is_string($request->input('comentario')) ? trim($request->input('comentario')) : ''],
+                    ['comentario' => ['required', 'string', 'max:300']],
+                    [
+                        'comentario.required' => 'El comentario / observación es obligatorio para continuar.',
+                        'comentario.max' => 'El comentario / observación no puede superar los 300 caracteres.',
+                    ]
+            );
+            if ($commentValidator->fails()) {
+                    $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                    return redirect()->back()
+                        ->withErrors($commentValidator)
+                        ->withInput()
+                        ->with('error', 'Escribe un comentario / observación antes de continuar.');
+            }
+        }
+
+        if ($isAccessoryInstallationTicket && $vistaId === 11) {
+            $niaFuelRequirements = $fuelCsvService->niaRequirements($viewData);
+            $niaFuelFiles = $fuelCsvService->availableFiles(
+                $ticketId,
+                $niaFuelRequirements,
+                $this->decodeTicketTempData($ticket)
+            );
+            $niaPendingFuelPlates = $fuelCsvService->platesMissingCsv(
+                $niaFuelRequirements,
+                $niaFuelFiles
+            );
+            if ($niaPendingFuelPlates !== []) {
+                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                return redirect()->back()
+                    ->withInput()
+                    ->with('error', 'Falta cargar el CSV de combustible para las placas '
+                        . implode(', ', array_keys($niaPendingFuelPlates))
+                        . ' antes de continuar desde la Vista 11.');
+            }
+        }
+
+        $niaStatusUpdates = [];
+        if ($isAccessoryInstallationTicket && $vistaId === 12) {
+            $submittedStatuses = $request->input('assignment_status', []);
+            if (!is_array($submittedStatuses)
+                    || collect($submittedStatuses)->contains(fn ($status): bool => !is_scalar($status))) {
+                    $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                    return redirect()->back()
+                        ->withInput()
+                        ->with('error', 'La selección de estado de los elementos no es válida.');
+            }
+            $activeRows = collect($viewData['accessoryInstallationScheduledRows'] ?? [])
+                    ->keyBy(fn ($row) => (string) ($row['completion_key'] ?? ''));
+            $submittedKeys = array_map('strval', array_keys($submittedStatuses));
+            if ($activeRows->isEmpty()
+                    || array_diff($submittedKeys, $activeRows->keys()->all()) !== []
+                    || array_diff($activeRows->keys()->all(), $submittedKeys) !== []) {
+                    $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                    return redirect()->back()
+                        ->withInput()
+                        ->with('error', 'La selección de elementos a finalizar no coincide con el lote activo.');
+            }
+            $niaFuelRequirements = $fuelCsvService->niaRequirements($viewData);
+            $niaFuelFiles = $fuelCsvService->availableFiles(
+                $ticketId,
+                $niaFuelRequirements,
+                $this->decodeTicketTempData($ticket)
+            );
+            $niaPendingFuelPlates = $fuelCsvService->platesMissingCsv(
+                $niaFuelRequirements,
+                $niaFuelFiles
+            );
+            foreach ($submittedStatuses as $assignmentKey => $status) {
+                    if (!in_array((string) $status, ['1', '2'], true)) {
+                        $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                        return redirect()->back()
+                            ->withInput()
+                            ->with('error', 'Selecciona un estado válido para cada elemento.');
+                    }
+                    $assignmentRow = (array) ($activeRows->get((string) $assignmentKey) ?? []);
+                    $plateKey = mb_strtoupper(trim((string) ($assignmentRow['plate'] ?? '')));
+                    if ((string) $status === '2' && isset($niaPendingFuelPlates[$plateKey])) {
+                            $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                            return redirect()->back()
+                                ->withInput()
+                                ->with('error', 'Falta cargar el CSV de combustible para la placa '
+                                    . $plateKey
+                                    . ' antes de finalizarla en Vista 12.');
+                    }
+                    $niaStatusUpdates[(string) $assignmentKey] = (string) $status;
+            }
+            if (in_array('1', $niaStatusUpdates, true)) {
+                    $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                    return redirect()->back()
+                        ->withInput()
+                        ->with('error', 'Finaliza todos los elementos del lote antes de continuar.');
+            }
+        }
+
         if (! $this->ticketsService->canAdvanceView($vistaId, $viewData, $request->all())) {
             $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
             return redirect()->back()
                 ->withInput()
                 ->with('error', 'Completa las asignaciones pendientes antes de confirmar esta vista.');
+        }
+
+        $isPartialNiaBatch = false;
+        if ($isAccessoryInstallationTicket && $vistaId === 8) {
+            $submittedAssignments = $request->input('assignments', []);
+            $readyCount = collect(is_array($submittedAssignments) ? $submittedAssignments : [])
+                ->filter(fn ($assignment) => is_array($assignment)
+                    && is_scalar($assignment['ready'] ?? null)
+                    && filter_var($assignment['ready'], FILTER_VALIDATE_BOOLEAN))
+                ->count();
+            $isPartialNiaBatch = $readyCount < count((array) ($viewData['assignmentRows'] ?? []));
+        } elseif ($isAccessoryInstallationTicket && $vistaId === 9) {
+            $selectedPlates = $request->input('operation_13_selected_plates', []);
+            $selectedCount = is_array($selectedPlates)
+                ? count(array_unique(array_map('strval', $selectedPlates)))
+                : 0;
+            $isPartialNiaBatch = $selectedCount < count(
+                (array) ($viewData['accessoryInstallationDispatchRows'] ?? [])
+            );
+
+            $allowedView8ContactTypes = $this->clienteService->getAllowedContactTypes($currentUser);
+            foreach (is_array($submittedAssignments) ? $submittedAssignments : [] as $assignmentIndex => $assignment) {
+                if (!is_array($assignment)) {
+                    continue;
+                }
+                $programming = is_array($assignment['vehicle_programming'] ?? null)
+                    ? $assignment['vehicle_programming']
+                    : [];
+                $contactId = trim((string) ($programming['contacto_idcontacto'] ?? ''));
+                if ($contactId === '' || ctype_digit($contactId)) {
+                    continue;
+                }
+                $resolvedContactId = $this->resolveTemporaryTicketContactReference(
+                    $contactId,
+                    $storedTempData,
+                    $allowedView8ContactTypes
+                );
+                if ($resolvedContactId !== $contactId) {
+                    $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                    return redirect()->back()
+                        ->withInput()
+                        ->with('error', 'El contacto temporal seleccionado ya no está disponible.');
+                }
+            }
         }
 
         if ($vistaId === 1 && !$isPartialSave) {
@@ -2652,36 +3383,76 @@ class TicketsController extends Controller
         }
 
         $selectedContactoId = null;
+        $selectedContactoIsTemporary = false;
+        $allowedContactTypes = [];
         if ($vistaId === 1) {
             $contactInput = $request->input('contacto_idcontacto');
             if ($isPartialSave && !$request->exists('contacto_idcontacto')) {
-                $contactInput = $ticket->contacto_idcontacto ?? null;
+                $contactInput = data_get(
+                    $storedTempData,
+                    'contacto_general_id',
+                    $ticket->contacto_idcontacto ?? null
+                );
             }
-            $contactValidator = Validator::make(
-                ['contacto_idcontacto' => $contactInput],
-                ['contacto_idcontacto' => ['nullable', 'integer', 'exists:contacto,idcontacto']]
-            );
-            if ($contactValidator->fails()) {
-                $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
-                return redirect()->back()->withErrors($contactValidator)->withInput();
+            $allowedContactTypes = $this->clienteService->getAllowedContactTypes($currentUser);
+            $resolvedContactInput = is_scalar($contactInput)
+                ? $this->resolveTemporaryTicketContactReference(
+                    trim((string) $contactInput),
+                    $storedTempData,
+                    $allowedContactTypes
+                )
+                : null;
+            if ($resolvedContactInput !== null) {
+                $contactInput = $resolvedContactInput;
+                $request->merge(['contacto_idcontacto' => $contactInput]);
             }
 
-            $selectedContactoId = $contactValidator->validated()['contacto_idcontacto'] ?? null;
-            if ($selectedContactoId !== null) {
-                $clienteId = $this->resolveTicketClienteId($ticket);
-                $allowedContactTypes = $this->clienteService->getAllowedContactTypes($currentUser);
-                $contactQuery = DB::table('contacto')
-                    ->where('idcontacto', (int) $selectedContactoId)
-                    ->where('cliente_idcliente', $clienteId);
-                if (!in_array('*', $allowedContactTypes, true)) {
-                    $contactQuery->whereIn('tipoContacto_idtipoContacto', $allowedContactTypes);
-                }
-
-                if (!$clienteId || !$contactQuery->exists()) {
+            if ($contactInput === null || $contactInput === '') {
+                $selectedContactoId = null;
+            } elseif (is_string($contactInput) && str_starts_with($contactInput, 'tmp_')) {
+                $selectedContactoIsTemporary = $resolvedContactInput === $contactInput;
+                if (!$selectedContactoIsTemporary) {
                     $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
                     return redirect()->back()
                         ->withInput()
-                        ->with('error', 'El contacto seleccionado no pertenece al cliente de la cotización o no tienes permiso para asignarlo.');
+                        ->with('error', 'El contacto temporal seleccionado ya no está disponible.');
+                }
+                $selectedContactoId = $contactInput;
+            } else {
+                $contactValidator = Validator::make(
+                    ['contacto_idcontacto' => $contactInput],
+                    ['contacto_idcontacto' => ['nullable', 'integer', 'exists:contacto,idcontacto']]
+                );
+                if ($contactValidator->fails()) {
+                    $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                    return redirect()->back()->withErrors($contactValidator)->withInput();
+                }
+                $selectedContactoId = $contactValidator->validated()['contacto_idcontacto'] ?? null;
+            }
+
+            if ($selectedContactoId !== null) {
+                $clienteId = $this->resolveTicketClienteId($ticket);
+                if ($selectedContactoIsTemporary) {
+                    if (!$clienteId) {
+                        $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                        return redirect()->back()
+                            ->withInput()
+                            ->with('error', 'No se encontró el cliente de la cotización.');
+                    }
+                } else {
+                    $contactQuery = DB::table('contacto')
+                        ->where('idcontacto', (int) $selectedContactoId)
+                        ->where('cliente_idcliente', $clienteId);
+                    if (!in_array('*', $allowedContactTypes, true)) {
+                        $contactQuery->whereIn('tipoContacto_idtipoContacto', $allowedContactTypes);
+                    }
+
+                    if (!$clienteId || !$contactQuery->exists()) {
+                        $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                        return redirect()->back()
+                            ->withInput()
+                            ->with('error', 'El contacto seleccionado no pertenece al cliente de la cotización o no tienes permiso para asignarlo.');
+                    }
                 }
             }
         }
@@ -2698,7 +3469,7 @@ class TicketsController extends Controller
                     'vehiculo_programacion.*.*.ubicacion' => ['nullable', 'string', 'max:200'],
                     'vehiculo_programacion.*.*.latitud' => ['nullable', 'numeric', 'between:-90,90'],
                     'vehiculo_programacion.*.*.longitud' => ['nullable', 'numeric', 'between:-180,180'],
-                    'vehiculo_programacion.*.*.contacto_idcontacto' => ['nullable', 'integer', 'exists:contacto,idcontacto'],
+                    'vehiculo_programacion.*.*.contacto_idcontacto' => ['nullable', 'string', 'max:80'],
                 ],
                 [
                     'vehiculo_programacion.*.*.fecha_inicio.date_format' => 'La fecha de inicio de la programación individual no es válida.',
@@ -2714,8 +3485,8 @@ class TicketsController extends Controller
 
             $programmingData = $programmingValidator->validated()['vehiculo_programacion'] ?? [];
             $contactIds = [];
-            foreach ($programmingData as $units) {
-                foreach (is_array($units) ? $units : [] as $unit) {
+            foreach ($programmingData as $equipmentId => $units) {
+                foreach (is_array($units) ? $units : [] as $unitIndex => $unit) {
                     if (!is_array($unit)) {
                         continue;
                     }
@@ -2754,10 +3525,28 @@ class TicketsController extends Controller
                             ->with('error', 'Cada programación individual debe incluir un contacto o una ubicación seleccionada en el mapa.');
                     }
                     if ($contactId !== '') {
-                        $contactIds[] = (int) $contactId;
+                        $resolvedContactId = $this->resolveTemporaryTicketContactReference(
+                            $contactId,
+                            $storedTempData,
+                            $allowedContactTypes
+                        );
+                        if ($resolvedContactId !== null) {
+                            $contactId = $resolvedContactId;
+                            $programmingData[$equipmentId][$unitIndex]['contacto_idcontacto'] = $contactId;
+                        } elseif (!ctype_digit($contactId)) {
+                            $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+                            return redirect()->back()
+                                ->withInput()
+                                ->with('error', 'Uno de los contactos temporales ya no está disponible.');
+                        }
+
+                        if (!str_starts_with($contactId, 'tmp_')) {
+                            $contactIds[] = (int) $contactId;
+                        }
                     }
                 }
             }
+            $request->merge(['vehiculo_programacion' => $programmingData]);
 
             if ($contactIds !== []) {
                 $clientId = $this->resolveTicketClienteId($ticket);
@@ -2785,6 +3574,26 @@ class TicketsController extends Controller
             $credentialServices = $isNewClient ? ($viewData['credentialServices'] ?? []) : [];
             if (!$isNewClient) {
                 $request->merge(['credenciales' => []]);
+            } else {
+                $incomingCredentials = $request->input('credenciales', []);
+                $incomingCredentials = is_array($incomingCredentials) ? $incomingCredentials : [];
+                foreach ($credentialServices as $credentialService) {
+                    $detailId = (string) $credentialService['detailId'];
+                    $credential = is_array($incomingCredentials[$detailId] ?? null)
+                        ? $incomingCredentials[$detailId]
+                        : [];
+                    $incomingUser = trim((string) ($credential['usuario'] ?? ''));
+                    $incomingPassword = (string) ($credential['clave'] ?? '');
+                    $incomingCredentials[$detailId] = [
+                        'usuario' => $incomingUser !== ''
+                            ? $incomingUser
+                            : trim((string) ($credentialService['suggestedUser'] ?? '')),
+                        'clave' => $incomingPassword !== ''
+                            ? $incomingPassword
+                            : (string) ($credentialService['suggestedPassword'] ?? ''),
+                    ];
+                }
+                $request->merge(['credenciales' => $incomingCredentials]);
             }
             $credentialRules = [
                 'credenciales' => ['sometimes', 'array'],
@@ -2959,7 +3768,7 @@ class TicketsController extends Controller
             }
             $commentRules = $vistaId === 2
                 ? ['required', 'string']
-                : ['required', 'string', 'max:100'];
+                : ['required', 'string', 'max:300'];
             $commentValidator = Validator::make(
                 ['comentario' => $comment],
                 ['comentario' => $commentRules],
@@ -2969,6 +3778,13 @@ class TicketsController extends Controller
                 $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
                 return redirect()->back()->withErrors($commentValidator)->withInput();
             }
+        }
+
+        if ($isStatusOnlyVista6Save && $request->hasFile('vehicle_images')) {
+            $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
+            return redirect()->back()
+                ->withInput()
+                ->with('error', 'Selecciona los servicios finalizados para guardar las imágenes de sus vehículos.');
         }
 
         if ($isStatusOnlyVista6Save) {
@@ -3108,6 +3924,8 @@ class TicketsController extends Controller
             }
         }
 
+        $storedVista6VehicleImages = [];
+        $niaHasPendingAfterView12 = false;
         try {
             DB::transaction(function () use (
                 $request,
@@ -3126,11 +3944,16 @@ class TicketsController extends Controller
                 $isStatusOnlyVista6Save,
                 $rowSnapshot,
                 $vista6StatusUpdates,
+                $fuelCsvPendingPlates,
+                $niaStatusUpdates,
+                $isPartialNiaBatch,
                 $viewData,
                 $currentRuleIndex,
                 $reglas,
                 $selectedContactoId,
-                $programacionService
+                $programacionService,
+                &$niaHasPendingAfterView12,
+                &$storedVista6VehicleImages
             ) {
                 if ($vistaId === 6 && $vista6StatusUpdates !== []) {
                     $this->updateVista6AssignmentStatuses(
@@ -3150,6 +3973,48 @@ class TicketsController extends Controller
                         $currentUser,
                         $partialEditableFields
                     );
+                    if ($vistaId === 1) {
+                        $data['contacto_general_id'] = $selectedContactoId;
+                    }
+                    if ($vistaId === 9
+                        && (int) $ticket->tipoOperacion_idtipoOperacion === TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID) {
+                        $dispatchImeis = $request->input('operation_13_imeis', []);
+                        $this->ticketsService->persistAccessoryInstallationView9Imeis(
+                            $ticketId,
+                            $viewData,
+                            is_array($dispatchImeis) ? $dispatchImeis : [],
+                            array_values(array_unique(array_map(
+                                'strval',
+                                (array) $request->input('operation_13_selected_plates', [])
+                            )))
+                        );
+                    }
+                    if ($vistaId === 12
+                        && (int) $ticket->tipoOperacion_idtipoOperacion === TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID) {
+                        $this->ticketsService->persistAccessoryInstallationView12Statuses(
+                            $ticketId,
+                            (array) ($viewData['accessoryInstallationScheduledRows'] ?? []),
+                            $niaStatusUpdates,
+                            trim((string) $request->input('comentario', ''))
+                        );
+                        $data = $this->persistTemporaryTicketContacts(
+                            $ticketId,
+                            $ticket,
+                            $data,
+                            $currentUser
+                        );
+                        $updatedTempData = json_decode(
+                            (string) DB::table('ticket')->where('idticket', $ticketId)->value('temp_data'),
+                            true
+                        );
+                        $niaAssignments = (array) data_get(
+                            is_array($updatedTempData) ? $updatedTempData : [],
+                            'operation_' . TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID . '.view_8.assignments',
+                            []
+                        );
+                        $niaHasPendingAfterView12 = $this->ticketsService
+                            ->accessoryInstallationHasPendingAssignments($niaAssignments);
+                    }
                     if ($vistaId === 4 && in_array($action, ['complete', 'partial_save'], true)) {
                         $selectedVista4Rows = $request->input('row_completion.4', []);
                         $selectedVista4Rows = is_array($selectedVista4Rows)
@@ -3177,6 +4042,9 @@ class TicketsController extends Controller
                     }
                     if ($vistaId === 6 && !$isEditSave && !$isPartialSave) {
                         $readyPlates = $programacionService->finalizedAssignmentPlates($ticketId);
+                        foreach ($fuelCsvPendingPlates as $plate) {
+                            unset($readyPlates[mb_strtoupper(trim((string) $plate))]);
+                        }
                         $selectedRows = $request->input('row_completion.6', []);
                         $selectedPlates = $this->selectedProgrammedAssignmentPlates(
                             $viewData,
@@ -3190,11 +4058,51 @@ class TicketsController extends Controller
                         );
                         if ($readyKeys === [] && $vista6StatusUpdates === []) {
                             throw ValidationException::withMessages([
-                                'equipment' => 'No hay vehículos nuevos con todos sus servicios finalizados para guardar.',
+                                'equipment' => 'No hay vehículos nuevos finalizados para guardar.',
+                            ]);
+                        }
+
+                        if ($readyKeys === [] && $request->hasFile('vehicle_images')) {
+                            throw ValidationException::withMessages([
+                                'vehicle_images' => 'No hay vehículos finalizados seleccionados para guardar sus imágenes.',
                             ]);
                         }
 
                         if ($readyKeys !== []) {
+                            $data = $this->persistTemporaryTicketContacts(
+                                $ticketId,
+                                $ticket,
+                                $data,
+                                $currentUser
+                            );
+                            $readyKeyLookup = array_fill_keys($readyKeys, true);
+                            $readyVehiclePlates = [];
+                            foreach ($viewData['equipamiento'] ?? [] as $equipment) {
+                                $detailId = (string) ($equipment->iddetalleCotizacion ?? '');
+                                for ($unitIndex = 0; $unitIndex < (int) ($equipment->cantidad ?? 0); $unitIndex++) {
+                                    if (!isset($readyKeyLookup[$detailId.':'.$unitIndex])) {
+                                        continue;
+                                    }
+
+                                    $plate = mb_strtoupper(trim((string) ($equipment->placas_seleccionadas[$unitIndex] ?? '')));
+                                    if ($plate !== '') {
+                                        $readyVehiclePlates[$plate] = $plate;
+                                    }
+                                }
+                            }
+                            $submittedVehicleImages = $request->file('vehicle_images', []);
+                            if (!is_array($submittedVehicleImages)) {
+                                throw ValidationException::withMessages([
+                                    'vehicle_images' => 'La selección de imágenes de vehículos no es válida.',
+                                ]);
+                            }
+                            $this->persistVista6VehicleImages(
+                                $ticketId,
+                                array_values($readyVehiclePlates),
+                                $submittedVehicleImages,
+                                $storedVista6VehicleImages
+                            );
+
                             $partialData = $this->ticketsService->tempDataForEquipmentUnits($data, $readyKeys);
                             $orderId = $this->ticketsService->persistFinish(
                                 $ticket,
@@ -3221,7 +4129,13 @@ class TicketsController extends Controller
                 if ($vistaId === 1) {
                     DB::table('ticket')
                         ->where('idticket', $ticketId)
-                        ->update(['contacto_idcontacto' => $selectedContactoId]);
+                            ->update([
+                                'contacto_idcontacto' => is_string($selectedContactoId)
+                                    && str_starts_with($selectedContactoId, 'tmp_')
+                                        ? null
+                                        : $selectedContactoId,
+                                'temp_data' => json_encode($data, JSON_UNESCAPED_UNICODE),
+                            ]);
                 }
                 if (!$isPartialSave || $completesPartialRows) {
                     DB::table('historialflujo')->insert([
@@ -3231,12 +4145,28 @@ class TicketsController extends Controller
                         'vista_idvista' => $vistaId,
                         'detalle' => $isPartialVista6Save
                             ? 'Avance parcial: ' . count((array) $request->input('row_completion.6', [])) . ' de ' . ($rowSnapshot['total'] ?? 0) . ' filas completadas'
-                            : 'Orden ' . $currentRule->orden,
-                        'resultado' => $isPartialVista6Save
+                            : ($isPartialNiaBatch && $vistaId === 8
+                                ? 'Avance parcial: lote de vehículos NIA'
+                                : 'Orden ' . $currentRule->orden),
+                        'resultado' => $isPartialVista6Save || ($isPartialNiaBatch && $vistaId === 8)
                             ? self::HISTORIAL_RESULT_PENDIENTE
                             : ($action === 'finish' ? self::HISTORIAL_RESULT_FINALIZADO : self::HISTORIAL_RESULT_COMPLETADO),
                         'fechaejecucion' => now()->format('Y-m-d H:i:s'),
                     ]);
+                }
+
+                if ($vistaId === 12 && $niaHasPendingAfterView12) {
+                    foreach ($reglas->filter(fn ($rule) => (int) $rule->vista_idvista >= 9) as $pendingRule) {
+                        DB::table('historialflujo')->insert([
+                            'flujoregla_idflujoregla' => (int) $pendingRule->idflujoregla,
+                            'ticket_idticket' => $ticketId,
+                            'usuario_usuario' => $currentUser,
+                            'vista_idvista' => (int) $pendingRule->vista_idvista,
+                            'detalle' => 'Pendiente por procesamiento del siguiente lote NIA',
+                            'resultado' => self::HISTORIAL_RESULT_PENDIENTE,
+                            'fechaejecucion' => now()->format('Y-m-d H:i:s'),
+                        ]);
+                    }
                 }
 
                 if (($isEditSave || $isPartialSave) && $currentRuleIndex !== false) {
@@ -3256,6 +4186,12 @@ class TicketsController extends Controller
                 }
 
                 if ($action === 'finish') {
+                    $data = $this->persistTemporaryTicketContacts(
+                        $ticketId,
+                        $ticket,
+                        $data,
+                        $currentUser
+                    );
                     $this->ticketsService->finalizeTicketQuoteStatuses(
                         (string) $ticket->pedidoReferencia,
                         fn ($resource, $id, $event, $payload) => $this->publishResourceEvent($resource, $id, $event, $payload)
@@ -3271,18 +4207,48 @@ class TicketsController extends Controller
                 if ($vistaId === 1 && !$isEditSave) {
                     $this->ticketsService->ensureOperationForCompletedVista1($ticketId);
                 }
+                if ($vistaId === 8
+                    && (int) $ticket->tipoOperacion_idtipoOperacion === TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID
+                    && !$isEditSave
+                    && !$isPartialSave) {
+                    $this->ticketsService->ensureOperationForCompletedAccessoryInstallationView8($ticketId);
+                }
                 $programacionService->refreshPendingAssignmentStatus($ticketId);
             });
         } catch (ValidationException $exception) {
+            foreach ($storedVista6VehicleImages as $storedImagePath) {
+                Storage::disk('public')->delete($storedImagePath);
+            }
             $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
             return redirect()->back()
                 ->withInput()
                 ->with('error', collect($exception->errors())->flatten()->first()
                     ?? 'No se pudo completar la Vista ' . $vistaId . '.');
+        } catch (\Throwable $exception) {
+            foreach ($storedVista6VehicleImages as $storedImagePath) {
+                Storage::disk('public')->delete($storedImagePath);
+            }
+            throw $exception;
         }
 
         $this->releaseTicketViewLock($ticketId, $vistaId, $currentUser);
         $returnToDispatch = $request->query('return_to') === 'dispatch';
+        if ($vistaId === 12
+            && (int) $ticket->tipoOperacion_idtipoOperacion === TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID
+            && $niaHasPendingAfterView12) {
+            $this->publishResourceEvent('ticket', (string) $ticketId, 'updated', [
+                'action' => 'partial_progress',
+                'vistaId' => $vistaId,
+            ]);
+
+            return redirect()->route('modules.tickets.show.vista', [
+                'ticketId' => $ticketId,
+                'vistaId' => 8,
+            ] + $returnQuery)->with(
+                'success',
+                'Lote finalizado. Los vehículos pendientes quedaron disponibles en la Vista 8.'
+            );
+        }
         if ($isEditSave) {
             $this->publishResourceEvent('ticket', (string) $ticketId, 'updated', [
                 'action' => 'edit',
@@ -3305,6 +4271,12 @@ class TicketsController extends Controller
             if ($returnToDispatch) {
                 return redirect()->route('modules.almacen.despacho.index')
                     ->with('success', 'Datos pendientes confirmados.');
+            }
+
+            if ($vistaId === 4) {
+                return redirect()
+                    ->route('modules.tickets', $returnQuery)
+                    ->with('success', 'Avance parcial guardado.');
             }
 
             $updatedTicket = DB::table('ticket')->where('idticket', $ticketId)->first();
@@ -3359,6 +4331,15 @@ class TicketsController extends Controller
         }
 
         $this->publishResourceEvent('ticket', (string) $ticketId, 'updated', ['action' => 'complete', 'vistaId' => $vistaId]);
+        $nextNotificationRule = $this->resolveNextNotificationRule($ticketId, $currentRule, $reglas);
+        if ($nextNotificationRule) {
+            $this->notifyTicketViewUsers(
+                $ticketId,
+                (int) $nextNotificationRule->vista_idvista,
+                (string) ($nextNotificationRule->vista_nombre ?? 'Vista ' . $nextNotificationRule->vista_idvista)
+            );
+        }
+
         if ($returnToDispatch) {
             return redirect()->route('modules.almacen.despacho.index')
                 ->with('success', 'Despacho completada correctamente.');
@@ -3382,6 +4363,160 @@ class TicketsController extends Controller
 
         return redirect()->route('modules.tickets.show', ['ticketId' => $ticketId] + $returnQuery)
             ->with('success', 'Vista completada correctamente.');
+    }
+
+    /**
+     * Save one public image for each vehicle being persisted from Vista 6.
+     *
+     * @param  array<int, string>  $requiredPlates
+     * @param  array<string, UploadedFile|null>  $submittedImages
+     * @param  array<int, string>  $storedImagePaths
+     */
+    private function persistVista6VehicleImages(
+        int $ticketId,
+        array $requiredPlates,
+        array $submittedImages,
+        array &$storedImagePaths
+    ): void {
+        if (!Schema::hasColumn('detalleOperacion', 'imagen')) {
+            throw ValidationException::withMessages([
+                'vehicle_images' => 'No existe la columna detalleOperacion.imagen para guardar las imágenes.',
+            ]);
+        }
+
+        $operationId = DB::table('operacion')
+            ->where('ticket_idticket', $ticketId)
+            ->value('idoperacion');
+        if (!$operationId) {
+            throw ValidationException::withMessages([
+                'vehicle_images' => 'No se encontró la operación asociada a los vehículos seleccionados.',
+            ]);
+        }
+
+        $requiredPlateLookup = [];
+        foreach ($requiredPlates as $plate) {
+            $normalizedPlate = mb_strtoupper(trim((string) $plate));
+            if ($normalizedPlate !== '') {
+                $requiredPlateLookup[$normalizedPlate] = true;
+            }
+        }
+        if ($requiredPlateLookup === []) {
+            throw ValidationException::withMessages([
+                'vehicle_images' => 'No se pudo identificar la placa de los vehículos finalizados.',
+            ]);
+        }
+
+        $uploadedImagesByPlate = [];
+        foreach ($submittedImages as $plate => $file) {
+            if ($file === null) {
+                continue;
+            }
+            if (!$file instanceof UploadedFile || !is_scalar($plate)) {
+                throw ValidationException::withMessages([
+                    'vehicle_images' => 'La selección de imágenes de vehículos no es válida.',
+                ]);
+            }
+
+            $normalizedPlate = mb_strtoupper(trim((string) $plate));
+            if (!isset($requiredPlateLookup[$normalizedPlate])) {
+                throw ValidationException::withMessages([
+                    'vehicle_images' => 'Solo puedes adjuntar imágenes a vehículos finalizados que se van a guardar.',
+                ]);
+            }
+            if (isset($uploadedImagesByPlate[$normalizedPlate])) {
+                throw ValidationException::withMessages([
+                    'vehicle_images' => 'Solo se permite una imagen por vehículo.',
+                ]);
+            }
+
+            $imageValidator = Validator::make(
+                ['image' => $file],
+                ['image' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120']],
+                [
+                    'image.image' => 'El archivo del vehículo debe ser una imagen válida.',
+                    'image.mimes' => 'Las imágenes permitidas son JPG, JPEG, PNG o WEBP.',
+                    'image.max' => 'Cada imagen de vehículo debe pesar como máximo 5 MB.',
+                ]
+            );
+            if ($imageValidator->fails()) {
+                throw ValidationException::withMessages([
+                    'vehicle_images' => $imageValidator->errors()->all(),
+                ]);
+            }
+
+            $uploadedImagesByPlate[$normalizedPlate] = $file;
+        }
+
+        $detailRows = DB::table('detalleOperacion')
+            ->where('operacion_idoperacion', $operationId)
+            ->whereIn('vehiculo_placa', array_keys($requiredPlateLookup))
+            ->get(['iddetalleOperacion', 'vehiculo_placa', 'imagen']);
+        $existingImagesByPlate = [];
+        foreach ($detailRows as $detailRow) {
+            $plate = mb_strtoupper(trim((string) $detailRow->vehiculo_placa));
+            $path = trim((string) ($detailRow->imagen ?? ''));
+            if ($plate !== '' && $path !== '') {
+                $existingImagesByPlate[$plate][$path] = true;
+            }
+        }
+
+        foreach (array_keys($requiredPlateLookup) as $plate) {
+            $existingPaths = array_keys($existingImagesByPlate[$plate] ?? []);
+            if (count($existingPaths) > 1) {
+                throw ValidationException::withMessages([
+                    'vehicle_images' => 'Los registros de la placa '.$plate.' tienen imágenes distintas; revisa esos datos antes de continuar.',
+                ]);
+            }
+            if ($existingPaths !== []) {
+                if (isset($uploadedImagesByPlate[$plate])) {
+                    throw ValidationException::withMessages([
+                        'vehicle_images' => 'La placa '.$plate.' ya tiene una imagen guardada y no se puede reemplazar.',
+                    ]);
+                }
+
+                DB::table('detalleOperacion')
+                    ->where('operacion_idoperacion', $operationId)
+                    ->where('vehiculo_placa', $plate)
+                    ->where(function ($query): void {
+                        $query->whereNull('imagen')->orWhere('imagen', '');
+                    })
+                    ->update(['imagen' => $existingPaths[0]]);
+                continue;
+            }
+
+            if (!isset($uploadedImagesByPlate[$plate])) {
+                throw ValidationException::withMessages([
+                    'vehicle_images' => 'Debes cargar una imagen para el vehículo con placa '.$plate.' antes de continuar.',
+                ]);
+            }
+        }
+
+        foreach ($uploadedImagesByPlate as $plate => $file) {
+            $filename = 'vehiculo_'.Str::lower(Str::random(24)).'.'.$file->extension();
+            $path = $file->storePubliclyAs('gestion', $filename, 'public');
+            if (!is_string($path) || $path === '') {
+                throw ValidationException::withMessages([
+                    'vehicle_images' => 'No se pudo guardar la imagen de la placa '.$plate.'.',
+                ]);
+            }
+
+            $storedImagePaths[] = $path;
+            $updatedRows = DB::table('detalleOperacion')
+                ->where('operacion_idoperacion', $operationId)
+                ->where('vehiculo_placa', $plate)
+                ->where(function ($query): void {
+                    $query->whereNull('imagen')->orWhere('imagen', '');
+                })
+                ->update(['imagen' => $path]);
+
+            if ($updatedRows === 0) {
+                Storage::disk('public')->delete($path);
+                array_pop($storedImagePaths);
+                throw ValidationException::withMessages([
+                    'vehicle_images' => 'No se pudo vincular la imagen con el detalle de la placa '.$plate.'.',
+                ]);
+            }
+        }
     }
 
     private function updateVista6AssignmentStatuses(
@@ -3565,11 +4700,12 @@ class TicketsController extends Controller
 
     private function activeProgrammedAssignmentKeys(?array $rowCompletion, array $persistedKeys): array
     {
-        $persistedLookup = array_fill_keys(array_map('strval', $persistedKeys), true);
-
         return array_values(array_unique(array_filter(
-            array_map('strval', (array) ($rowCompletion['keys'] ?? [])),
-            fn (string $key): bool => $key !== '' && !isset($persistedLookup[$key])
+            array_map(
+                'strval',
+                (array) ($rowCompletion['displayKeys'] ?? $rowCompletion['keys'] ?? [])
+            ),
+            fn (string $key): bool => $key !== ''
         )));
     }
 
@@ -3675,12 +4811,13 @@ class TicketsController extends Controller
         array $returnQuery,
         array $ctx,
         string $lockResource,
-        bool $returnToTicketList = false
+        bool $returnToTicketList = false,
+        int $sourceVistaId = 4
     ): RedirectResponse {
         $allowedRows = array_fill_keys(array_map('strval', $rowSnapshot['keys'] ?? []), true);
         $returnedRows = array_values(array_unique(array_map('strval', $returnedRows)));
         if ($returnedRows === [] || array_diff($returnedRows, array_keys($allowedRows)) !== []) {
-            $this->releaseTicketViewLock($ticketId, 4, $currentUser);
+            $this->releaseTicketViewLock($ticketId, $sourceVistaId, $currentUser);
             return redirect()->back()->withInput()->with('error', 'La selección de filas para devolver no es válida.');
         }
 
@@ -3689,7 +4826,7 @@ class TicketsController extends Controller
             ? $reglas->search(fn ($rule) => (int) $rule->idflujoregla === (int) $targetRule->idflujoregla)
             : false;
         if (!$targetRule || $targetIndex === false) {
-            $this->releaseTicketViewLock($ticketId, 4, $currentUser);
+            $this->releaseTicketViewLock($ticketId, $sourceVistaId, $currentUser);
             return redirect()->back()->withInput()->with('error', 'No existe una Vista 2 válida para recibir las filas devueltas.');
         }
 
@@ -3697,7 +4834,7 @@ class TicketsController extends Controller
             $ruleVistaId = (int) $ruleToReset->vista_idvista;
             $activeLock = ResourceLock::status($lockResource, $this->viewLockId($ticketId, $ruleVistaId));
             if ($activeLock && ($activeLock['usuario'] ?? '') !== $currentUser) {
-                $this->releaseTicketViewLock($ticketId, 4, $currentUser);
+                $this->releaseTicketViewLock($ticketId, $sourceVistaId, $currentUser);
                 return redirect()->route('modules.tickets.show', ['ticketId' => $ticketId] + $returnQuery)
                     ->with('error', 'No se pueden devolver las filas mientras otra persona atiende una vista posterior.');
             }
@@ -3719,7 +4856,8 @@ class TicketsController extends Controller
             $targetIndex,
             $returnedRows,
             $selectedRows,
-            $comment
+            $comment,
+            $sourceVistaId
         ): void {
             $originalTempData = json_decode(
                 (string) DB::table('ticket')
@@ -3732,7 +4870,7 @@ class TicketsController extends Controller
                 : [];
             $data = $this->ticketsService->persistTempSession(
                 $request,
-                4,
+                $sourceVistaId,
                 'ticket_temp_' . $ticketId,
                 $ticketId,
                 $currentUser
@@ -3753,7 +4891,7 @@ class TicketsController extends Controller
                     'strval',
                     array_filter((array) ($data['row_completion'][$vistaId] ?? []), 'is_scalar')
                 )));
-                if ($vistaId === 4) {
+                if ($vistaId === $sourceVistaId) {
                     $completedRows = array_values(array_unique(array_merge(
                         $completedRows,
                         array_keys($selectedLookup)
@@ -3779,7 +4917,7 @@ class TicketsController extends Controller
                     'comment' => $comment,
                     'returned_at' => $returnedAt,
                     'returned_by' => $currentUser,
-                    'from_view' => 4,
+                    'from_view' => $sourceVistaId,
                 ];
             }
             foreach (array_keys($selectedLookup) as $unitKey) {
@@ -3801,7 +4939,7 @@ class TicketsController extends Controller
                     'usuario_usuario' => $currentUser,
                     'vista_idvista' => $ruleVistaId,
                     'detalle' => $ruleVistaId === 2
-                        ? 'Filas devueltas desde Vista 4: ' . count($returnedRows)
+                        ? 'Filas devueltas desde Vista ' . $sourceVistaId . ': ' . count($returnedRows)
                         : 'Etapa pendiente por devolución de filas',
                     'resultado' => self::HISTORIAL_RESULT_PENDIENTE,
                     'fechaejecucion' => now()->format('Y-m-d H:i:s'),
@@ -3817,10 +4955,10 @@ class TicketsController extends Controller
                 $this->releaseTicketViewLock($ticketId, $ruleVistaId, $currentUser);
             }
         }
-        $this->releaseTicketViewLock($ticketId, 4, $currentUser);
+        $this->releaseTicketViewLock($ticketId, $sourceVistaId, $currentUser);
         $this->publishResourceEvent('ticket', (string) $ticketId, 'updated', [
             'action' => 'return_rows',
-            'vistaId' => 4,
+            'vistaId' => $sourceVistaId,
             'rows' => $returnedRows,
         ]);
 
@@ -3853,6 +4991,12 @@ class TicketsController extends Controller
         array $progress,
         array $viewData
     ): bool {
+        if (($viewData['operationFlow'] ?? null) === 'accessory_installation') {
+            return TicketFlowProgress::arePreviousRulesComplete($rules->last() ?? (object) [], $rules, $progress)
+                && $this->ticketsService->canAdvanceView(13, $viewData)
+                && DB::table('operacion')->where('ticket_idticket', $ticketId)->exists();
+        }
+
         $lastRule = $rules->last();
         if (!$lastRule
             || !TicketFlowProgress::arePreviousRulesComplete($lastRule, $rules, $progress)
@@ -4298,7 +5442,10 @@ class TicketsController extends Controller
     {
         $viewIds = $reglas->pluck('vista_idvista')->map(fn ($id) => (int) $id)->all();
         $equipmentViewIds = array_values(array_intersect($viewIds, [1, 2, 3, 4, 5]));
-        if ($equipmentViewIds === [] && !in_array(6, $viewIds, true)) {
+        $hasAccessoryInstallationView = (int) ($ticket->tipoOperacion_idtipoOperacion ?? 0)
+            === TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID
+            && in_array(8, $viewIds, true);
+        if ($equipmentViewIds === [] && !in_array(6, $viewIds, true) && !$hasAccessoryInstallationView) {
             return [];
         }
 
@@ -4307,13 +5454,24 @@ class TicketsController extends Controller
         }
 
         $tempData = $this->decodeTicketTempData($ticket);
+        $niaAssignments = (array) data_get(
+            $tempData,
+            'operation_' . TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID . '.view_8.assignments',
+            []
+        );
+        $hasNiaAssignments = $hasAccessoryInstallationView && $niaAssignments !== [];
         $persistedUnitKeys = array_fill_keys(array_keys((array) ($tempData['persisted_units'] ?? [])), true);
+        $hasPersistedUnits = !empty($tempData['persisted_units']);
         $hasSavedRows = collect($viewIds)->contains(
             fn (int $vistaId): bool => !empty($tempData['row_completion_saved'][$vistaId])
         );
         $hasAssignmentData = collect(['imeis', 'component_imeis', 'placas', 'numeros', 'planes'])
             ->contains(fn (string $field): bool => !empty($tempData[$field]));
-        if (!$includeDefaults && !$hasSavedRows && !$hasAssignmentData) {
+        if (!$includeDefaults
+            && !$hasSavedRows
+            && !$hasAssignmentData
+            && !$hasNiaAssignments
+            && !($hasPersistedUnits && in_array(6, $viewIds, true))) {
             return [];
         }
 
@@ -4333,10 +5491,18 @@ class TicketsController extends Controller
             fn (string $key): bool => !isset($persistedUnitKeys[$key])
         ));
         $programmedKeys = [];
+        $pendingProgrammedKeys = [];
         $completeProgrammedKeys = [];
         $programmedAssignmentsByKey = [];
         if (in_array(6, $viewIds, true)) {
             $programmedData = $this->ticketsService->buildShowExtraData($ticket, 6, $ticketId);
+            $fuelCsvService = app(TicketFuelCsvService::class);
+            $fuelRequirements = $fuelCsvService->requirements($programmedData);
+            $fuelCsvFiles = $fuelCsvService->availableFiles($ticketId, $fuelRequirements, $tempData);
+            $fuelCsvPendingPlates = array_fill_keys(
+                array_keys($fuelCsvService->platesMissingCsv($fuelRequirements, $fuelCsvFiles)),
+                true
+            );
             foreach ($programmedData['programmedAssignments'] ?? [] as $assignment) {
                 $key = (string) ($assignment['completion_key'] ?? '');
                 if ($key === '') {
@@ -4344,7 +5510,9 @@ class TicketsController extends Controller
                 }
                 $programmedKeys[] = $key;
                 $programmedAssignmentsByKey[$key] = $assignment;
-                if ((string) ($assignment['status'] ?? '') === 'Finalizado') {
+                $plateKey = mb_strtoupper(trim((string) ($assignment['plate'] ?? '')));
+                if ((string) ($assignment['status'] ?? '') === 'Finalizado'
+                    && !isset($fuelCsvPendingPlates[$plateKey])) {
                     $completeProgrammedKeys[] = $key;
                 }
             }
@@ -4352,7 +5520,7 @@ class TicketsController extends Controller
                 $this->persistedProgrammedAssignmentKeys($tempData),
                 true
             );
-            $programmedKeys = array_values(array_filter(
+            $pendingProgrammedKeys = array_values(array_filter(
                 $programmedKeys,
                 fn (string $key): bool => !isset($persistedProgrammedKeys[$key])
             ));
@@ -4363,25 +5531,75 @@ class TicketsController extends Controller
         }
 
         $snapshots = [];
+        if ($hasAccessoryInstallationView && $niaAssignments !== []) {
+            $niaRows = collect($niaAssignments)
+                ->filter(fn ($assignment) => is_array($assignment)
+                    && trim((string) ($assignment['vehicle_plate'] ?? '')) !== '')
+                ->values();
+            $allKeys = $niaRows
+                ->map(fn ($assignment) => mb_strtoupper(trim((string) $assignment['vehicle_plate'])))
+                ->unique()
+                ->values()
+                ->all();
+            $processedKeys = $niaRows
+                ->filter(fn ($assignment) => !empty($assignment['processed']))
+                ->map(fn ($assignment) => mb_strtoupper(trim((string) $assignment['vehicle_plate'])))
+                ->unique()
+                ->values()
+                ->all();
+            $readyKeys = $niaRows
+                ->filter(fn ($assignment) => !empty($assignment['ready'])
+                    || !empty($assignment['processed']))
+                ->map(fn ($assignment) => mb_strtoupper(trim((string) $assignment['vehicle_plate'])))
+                ->unique()
+                ->values()
+                ->all();
+            $completedKeys = collect($readyKeys)
+                ->merge($processedKeys)
+                ->unique()
+                ->values()
+                ->all();
+            $snapshots[8] = [
+                'keys' => $allKeys,
+                'displayKeys' => $allKeys,
+                'completedKeys' => $completedKeys,
+                'selected' => $completedKeys,
+                'saved' => true,
+                'total' => count($allKeys),
+                'completed' => count($completedKeys),
+                'persistedCompleted' => count($processedKeys),
+                'missing' => max(0, count($allKeys) - count($completedKeys)),
+            ];
+        }
         $selectedEquipmentKeysByVista = [];
         foreach (array_unique($viewIds) as $vistaId) {
             if ($vistaId === 6) {
-                $expected = $programmedKeys;
+                $expected = $pendingProgrammedKeys;
                 $defaultSelected = $completeProgrammedKeys;
             } elseif (in_array($vistaId, [1, 2, 3, 4, 5], true)) {
                 $expected = $equipmentKeys;
-                $defaultSelected = array_values(array_intersect($expected, $completeEquipmentKeys));
+                $defaultSelected = $vistaId === 5
+                    ? []
+                    : array_values(array_intersect($expected, $completeEquipmentKeys));
             } else {
                 continue;
             }
 
             $isSaved = !empty($tempData['row_completion_saved'][$vistaId]);
-            $selected = $isSaved
+            $rawSelected = $isSaved
                 ? (array) ($tempData['row_completion'][$vistaId] ?? [])
                 : $defaultSelected;
+            $rawSelected = array_values(array_unique(array_filter(
+                array_map('strval', array_filter($rawSelected, 'is_scalar'))
+            )));
+            $persistedCompleted = $vistaId === 6
+                ? count(array_intersect($programmedKeys, array_keys($persistedProgrammedKeys)))
+                : ($isSaved
+                    ? count(array_intersect($rawSelected, array_keys($persistedUnitKeys)))
+                    : 0);
             $expectedLookup = array_fill_keys($expected, true);
             $selected = array_values(array_unique(array_filter(
-                array_map('strval', array_filter($selected, 'is_scalar')),
+                $rawSelected,
                 fn (string $key): bool => isset($expectedLookup[$key])
             )));
             if (in_array($vistaId, [1, 2, 3, 4, 5], true)) {
@@ -4391,11 +5609,13 @@ class TicketsController extends Controller
             $total = count($expected);
             $snapshots[$vistaId] = [
                 'keys' => $expected,
+                'displayKeys' => $vistaId === 6 ? $programmedKeys : $expected,
                 'completedKeys' => $defaultSelected,
                 'selected' => $selected,
                 'saved' => $isSaved,
                 'total' => $total,
                 'completed' => $completed,
+                'persistedCompleted' => $persistedCompleted,
                 'missing' => max(0, $total - $completed),
             ];
         }
@@ -4480,7 +5700,8 @@ class TicketsController extends Controller
                 continue;
             }
             if (!$snapshot['saved']) {
-                if ($snapshot['completed'] > 0 && $snapshot['missing'] > 0) {
+                if (($snapshot['completed'] > 0 || $snapshot['persistedCompleted'] > 0)
+                    && $snapshot['missing'] > 0) {
                     $progress[(int) $rule->idflujoregla] = 'parcial';
                 }
                 if ($pendingUnitCount > 0 && $vistaId >= 2 && $vistaId <= 6) {
@@ -4491,7 +5712,8 @@ class TicketsController extends Controller
             if ($snapshot['saved'] && $snapshot['completed'] === $snapshot['total']) {
                 $progress[(int) $rule->idflujoregla] = self::HISTORIAL_RESULT_COMPLETADO;
             } elseif ($snapshot['missing'] > 0 && ($snapshot['saved'] || $snapshot['completed'] > 0)) {
-                $progress[(int) $rule->idflujoregla] = $snapshot['saved'] && $snapshot['completed'] > 0
+                $progress[(int) $rule->idflujoregla] = $snapshot['saved']
+                    && TicketFlowProgress::hasCompletedRows($snapshot)
                     ? 'parcial'
                     : self::HISTORIAL_RESULT_PENDIENTE;
             }
@@ -4513,7 +5735,13 @@ class TicketsController extends Controller
             ->orderBy('idhistorialflujo')
             ->get()
             ->groupBy('flujoregla_idflujoregla')
-            ->map(fn ($rows) => (string) $rows->last()->resultado)
+            ->map(function ($rows): string {
+                $latest = $rows->last();
+                return (string) $latest->resultado === 'pendiente'
+                    && str_starts_with(trim((string) ($latest->detalle ?? '')), 'Avance parcial:')
+                    ? 'parcial'
+                    : (string) $latest->resultado;
+            })
             ->all();
 
         if ($ticket !== null) {
@@ -4577,6 +5805,117 @@ class TicketsController extends Controller
         return is_array($decoded) ? $decoded : [];
     }
 
+    private function resolveTemporaryTicketContactReference(
+        string $contactId,
+        array $tempData,
+        array $allowedContactTypes
+    ): ?string {
+        if (!preg_match('/^tmp_[0-9a-f-]{36}$/i', $contactId)) {
+            return null;
+        }
+
+        $persistedContacts = is_array($tempData['contactos_temporales_persistidos'] ?? null)
+            ? $tempData['contactos_temporales_persistidos']
+            : [];
+        if (isset($persistedContacts[$contactId]) && ctype_digit((string) $persistedContacts[$contactId])) {
+            return (string) $persistedContacts[$contactId];
+        }
+
+        foreach ((array) ($tempData['contactos_temporales'] ?? []) as $contact) {
+            if (!is_array($contact) || (string) ($contact['tempId'] ?? '') !== $contactId) {
+                continue;
+            }
+
+            $typeId = (int) ($contact['tipoContacto_idtipoContacto'] ?? 0);
+            if (in_array('*', $allowedContactTypes, true) || in_array($typeId, $allowedContactTypes, true)) {
+                return $contactId;
+            }
+
+            return null;
+        }
+
+        return null;
+    }
+
+    private function persistTemporaryTicketContacts(
+        int $ticketId,
+        object $ticket,
+        array $tempData,
+        string $currentUser
+    ): array {
+        $draftContacts = collect($tempData['contactos_temporales'] ?? [])
+            ->filter(fn ($contact) => is_array($contact) && !empty($contact['tempId']))
+            ->unique(fn (array $contact) => (string) $contact['tempId'])
+            ->values()
+            ->all();
+        $persistedContacts = is_array($tempData['contactos_temporales_persistidos'] ?? null)
+            ? $tempData['contactos_temporales_persistidos']
+            : [];
+        $pendingContacts = array_values(array_filter(
+            $draftContacts,
+            fn (array $contact): bool => !isset($persistedContacts[(string) $contact['tempId']])
+        ));
+
+        if ($pendingContacts !== []) {
+            $clientId = $this->resolveTicketClienteId($ticket);
+            if (!$clientId) {
+                throw new \RuntimeException('No se encontró el cliente para guardar los contactos temporales.');
+            }
+
+            $selectedContactId = is_scalar($tempData['contacto_general_id'] ?? null)
+                ? (string) $tempData['contacto_general_id']
+                : null;
+            $newMappings = $this->clienteService->insertContactosTemporales(
+                $clientId,
+                json_encode($pendingContacts, JSON_UNESCAPED_UNICODE),
+                $selectedContactId,
+                $this->clienteService->getAllowedContactTypes($currentUser)
+            );
+            $persistedContacts = array_merge($persistedContacts, $newMappings);
+            if ($selectedContactId !== null) {
+                $tempData['contacto_general_id'] = $selectedContactId;
+            }
+        }
+
+        if ($persistedContacts === []) {
+            return $tempData;
+        }
+
+        $tempData = $this->replaceTemporaryTicketContactReferences($tempData, $persistedContacts);
+        $tempData['contactos_temporales_persistidos'] = $persistedContacts;
+        $tempData['contactos_temporales'] = [];
+
+        $generalContactId = trim((string) ($tempData['contacto_general_id'] ?? ''));
+        DB::table('ticket')
+            ->where('idticket', $ticketId)
+            ->update([
+                'contacto_idcontacto' => ctype_digit($generalContactId)
+                    ? (int) $generalContactId
+                    : null,
+                'temp_data' => json_encode($tempData, JSON_UNESCAPED_UNICODE),
+            ]);
+
+        return $tempData;
+    }
+
+    private function replaceTemporaryTicketContactReferences(array $data, array $mappings): array
+    {
+        foreach ($data as $key => $value) {
+            if (in_array($key, ['contactos_temporales', 'contactos_temporales_persistidos'], true)) {
+                continue;
+            }
+            if (is_array($value)) {
+                $data[$key] = $this->replaceTemporaryTicketContactReferences($value, $mappings);
+                continue;
+            }
+            if (is_scalar($value) && isset($mappings[(string) $value])) {
+                $data[$key] = (string) $mappings[(string) $value];
+            }
+        }
+
+        return $data;
+    }
+
     private function getLatestHistorial(int $ticketId): ?object
     {
         return DB::table('historialflujo')
@@ -4608,6 +5947,70 @@ class TicketsController extends Controller
         return $values->get($index + 1);
     }
 
+    private function resolveNextNotificationRule(
+        int $ticketId,
+        object $currentRule,
+        Collection $reglas
+    ): ?object {
+        $nextRule = $this->resolveNextRule($currentRule, $reglas);
+        if (!$nextRule) {
+            return null;
+        }
+
+        $progress = $this->getRuleProgress($ticketId, $reglas);
+        if (TicketFlowProgress::isComplete($nextRule, $progress)) {
+            return null;
+        }
+
+        $nextVistaId = (int) $nextRule->vista_idvista;
+        if ($nextVistaId >= 9 && $nextVistaId <= 13) {
+            $ticket = DB::table('ticket')->where('idticket', $ticketId)->first();
+            if ($ticket
+                && (int) $ticket->tipoOperacion_idtipoOperacion === TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID) {
+                return $this->isViewEligibleForTicket($nextRule, $reglas, $progress, $ticket, $ticketId)
+                    ? $nextRule
+                    : null;
+            }
+        }
+
+        if (!TicketFlowProgress::isEligible($nextRule, $reglas, $progress)) {
+            if (!in_array((int) $nextRule->vista_idvista, [6, 7], true)) {
+                return null;
+            }
+
+            $ticket = DB::table('ticket')->where('idticket', $ticketId)->first();
+            if (!$ticket
+                || !$this->isViewEligibleForTicket($nextRule, $reglas, $progress, $ticket, $ticketId)) {
+                return null;
+            }
+        }
+
+        return $nextRule;
+    }
+
+    /**
+     * @return array<int,string>
+     */
+    private function notifyTicketViewUsers(int $ticketId, int $vistaId, string $vistaName): array
+    {
+        $notification = $this->ticketViewNotificationService->notifyUsersForView(
+            $ticketId,
+            $vistaId,
+            $vistaName
+        );
+
+        foreach ($notification['users'] as $username) {
+            $this->publishResourceEvent('notification', $username, 'created', [
+                'message' => $notification['payload']['mensaje'],
+                'ticketId' => $ticketId,
+                'vistaId' => $vistaId,
+                'url' => $notification['payload']['url'],
+            ]);
+        }
+
+        return $notification['users'];
+    }
+
     private function resolveNextAvailableRule(
         object $currentRule,
         Collection $reglas,
@@ -4627,6 +6030,15 @@ class TicketsController extends Controller
         if ((!$isAdmin && !in_array($nextVistaId, $allowedVistaIds, true))
             || TicketFlowProgress::isComplete($nextRule, $progress)) {
             return null;
+        }
+        if ($nextVistaId >= 9 && $nextVistaId <= 13) {
+            $ticket = DB::table('ticket')->where('idticket', $ticketId)->first();
+            if ($ticket
+                && (int) $ticket->tipoOperacion_idtipoOperacion === TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID) {
+                return $this->isViewEligibleForTicket($nextRule, $reglas, $progress, $ticket, $ticketId)
+                    ? $nextRule
+                    : null;
+            }
         }
         if (!TicketFlowProgress::isEligible($nextRule, $reglas, $progress)) {
             if (!in_array($nextVistaId, [6, 7], true)) {
@@ -4655,35 +6067,53 @@ class TicketsController extends Controller
         object $ticket,
         int $ticketId
     ): bool {
+        $vistaId = (int) $rule->vista_idvista;
+        if ((int) ($ticket->tipoOperacion_idtipoOperacion ?? 0)
+            === TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID
+            && $vistaId >= 9
+            && $vistaId <= 13) {
+            $tempData = $this->decodeTicketTempData($ticket);
+            $assignments = data_get(
+                $tempData,
+                'operation_' . TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID . '.view_8.assignments',
+                []
+            );
+            $hasReadyBatch = collect(is_array($assignments) ? $assignments : [])
+                ->contains(fn ($assignment): bool => is_array($assignment)
+                    && !empty($assignment['ready'])
+                    && empty($assignment['processed'])
+                    && !empty($assignment['selected_items']));
+
+            return TicketFlowProgress::isAccessoryInstallationEligible(
+                $rule,
+                $reglas,
+                $progress,
+                $hasReadyBatch
+            );
+        }
+
+        $vistaId = (int) $rule->vista_idvista;
+        if ($vistaId === 6) {
+            $vista5Rule = $reglas->firstWhere('vista_idvista', 5);
+            $vista4Rule = $reglas->firstWhere('vista_idvista', 4);
+            $vista5Progress = $vista5Rule
+                ? ($progress[(int) $vista5Rule->idflujoregla] ?? null)
+                : null;
+            $vista4Progress = $vista4Rule
+                ? ($progress[(int) $vista4Rule->idflujoregla] ?? null)
+                : null;
+            $vista5Complete = in_array($vista5Progress, ['completado', 'finalizado'], true);
+            $vista4Started = in_array($vista4Progress, ['completado', 'finalizado', 'parcial'], true);
+            if (!$vista5Complete || !$vista4Started) {
+                return false;
+            }
+        }
+
         if (TicketFlowProgress::isEligible($rule, $reglas, $progress)) {
             return true;
         }
 
-        $vistaId = (int) $rule->vista_idvista;
         $tempData = $this->decodeTicketTempData($ticket);
-        if ($vistaId === 6) {
-            $vista5Rule = $reglas->firstWhere('vista_idvista', 5);
-            if ($vista5Rule && TicketFlowProgress::isComplete($vista5Rule, $progress)) {
-                return true;
-            }
-
-            if (empty($tempData['row_completion_saved'][5])) {
-                return false;
-            }
-
-            $persistedUnitKeys = array_fill_keys(
-                array_keys((array) ($tempData['persisted_units'] ?? [])),
-                true
-            );
-            foreach ((array) ($tempData['row_completion'][5] ?? []) as $unitKey) {
-                if (is_scalar($unitKey) && !isset($persistedUnitKeys[(string) $unitKey])) {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
         if ($vistaId === 7) {
             return !empty($tempData['persisted_units']);
         }
@@ -5045,6 +6475,12 @@ class TicketsController extends Controller
         }
         if (in_array(mb_strtolower(trim((string) ($ticket->estado ?? ''))), ['resuelto', 'cancelado', 'anulado'], true)) {
             return response()->json(['success' => false, 'message' => 'Esta gestión ya está finalizada.'], 409);
+        }
+        if (isset(TicketTempDataReservations::reservedPlates($ticketId)[$placa])) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Esta placa ya está reservada en otra Gestión en proceso.',
+            ], 422);
         }
 
         $reference = (string) ($ticket->pedidoReferencia ?? '');

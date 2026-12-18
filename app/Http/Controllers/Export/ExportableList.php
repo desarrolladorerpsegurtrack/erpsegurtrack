@@ -404,4 +404,108 @@ trait ExportableList
 
         return response()->download($tempFile, $filename)->deleteFileAfterSend(true);
     }
+
+    protected function exportSelectedVehiclesPdfResponse(array $groups, string $filename)
+    {
+        $pdf = Pdf::loadView('layouts.export-selected-vehicles', [
+            'groups' => $groups,
+        ])->setPaper('a4', 'landscape');
+
+        return $pdf->download($filename);
+    }
+
+    protected function exportSelectedVehiclesXlsxResponse(array $groups, string $filename)
+    {
+        $spreadsheet = new Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $columnLetters = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+        $columnWidths = [16, 24, 18, 12, 18, 20, 16, 20];
+
+        foreach ($columnWidths as $index => $width) {
+            $sheet->getColumnDimension($columnLetters[$index])->setWidth($width);
+        }
+
+        $rowIndex = 1;
+        $writeSection = function (string $title, array $headers, array $rows, array $keys) use ($sheet, &$rowIndex, $columnLetters): void {
+            $lastColumn = $columnLetters[\count($headers) - 1];
+            $sheet->mergeCells("A{$rowIndex}:{$lastColumn}{$rowIndex}");
+            $sheet->setCellValueExplicit('A' . $rowIndex, $title, DataType::TYPE_STRING);
+            $sheet->getStyle("A{$rowIndex}:{$lastColumn}{$rowIndex}")
+                ->getFont()
+                ->setBold(true);
+            $sheet->getStyle("A{$rowIndex}:{$lastColumn}{$rowIndex}")
+                ->getFill()
+                ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
+                ->getStartColor()
+                ->setARGB('FFE2E8F0');
+            $rowIndex++;
+
+            foreach ($headers as $index => $header) {
+                $cell = $columnLetters[$index] . $rowIndex;
+                $sheet->setCellValueExplicit($cell, $header, DataType::TYPE_STRING);
+                $sheet->getStyle($cell)->getFont()->setBold(true);
+                $sheet->getStyle($cell)->getFill()
+                    ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
+                    ->getStartColor()
+                    ->setARGB('FFF2F2F2');
+            }
+            $rowIndex++;
+
+            foreach ($rows as $record) {
+                foreach ($keys as $index => $key) {
+                    $cell = $columnLetters[$index] . $rowIndex;
+                    $sheet->setCellValueExplicit($cell, (string) (data_get($record, $key) ?? ''), DataType::TYPE_STRING);
+                }
+
+                $sheet->getStyle("A{$rowIndex}:{$lastColumn}{$rowIndex}")
+                    ->getBorders()
+                    ->getAllBorders()
+                    ->setBorderStyle(\PhpOffice\PhpSpreadsheet\Style\Border::BORDER_THIN);
+                $sheet->getStyle("A{$rowIndex}:{$lastColumn}{$rowIndex}")
+                    ->getAlignment()
+                    ->setVertical(Alignment::VERTICAL_TOP)
+                    ->setWrapText(true);
+                $rowIndex++;
+            }
+
+            $rowIndex++;
+        };
+
+        foreach ($groups as $group) {
+            $vehicle = $group['vehiculo'] ?? null;
+            if (!$vehicle) {
+                continue;
+            }
+
+            $writeSection('Vehículo: ' . (string) ($vehicle->placa ?? ''), [
+                'Placa', 'Cliente', 'Tipo', 'Año', 'Marca', 'Modelo', 'Color', 'Tracto',
+            ], [$vehicle], [
+                'placa', 'cliente_nombre', 'tipo_vehiculo', 'anio', 'marca', 'modelo', 'color', 'tracto',
+            ]);
+
+            if (!empty($group['dispositivos'])) {
+                $writeSection('Dispositivos cliente', [
+                    'ID Dispositivo', 'Número', 'Operador', 'Marca', 'Modelo', 'Fecha de instalación', 'Fecha de baja', 'Estado',
+                ], $group['dispositivos'], [
+                    'iddispositivoCliente', 'numero', 'operador', 'marcaDispositivo', 'modeloDispositivo', 'fechaInstalacion', 'fechaBaja', 'estado',
+                ]);
+            }
+
+            if (!empty($group['servicios'])) {
+                $writeSection('Servicios Cliente', [
+                    'ID', 'Vehículo', 'Servicio', 'Plataforma', 'Fecha inicio', 'Fecha fin', 'Estado', 'Documento',
+                ], $group['servicios'], [
+                    'idservicioCliente', 'vehiculo_placa', 'almacen_detalle', 'plataforma', 'fechaInicio', 'fecheVencimiento', 'estado', 'docReferencia',
+                ]);
+            }
+        }
+
+        $sheet->freezePane('A2');
+
+        $writer = new Xlsx($spreadsheet);
+        $tempFile = tempnam(sys_get_temp_dir(), 'export_xlsx_');
+        $writer->save($tempFile);
+
+        return response()->download($tempFile, $filename)->deleteFileAfterSend(true);
+    }
 }

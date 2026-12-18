@@ -5,7 +5,6 @@ namespace App\Http\Controllers;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -43,6 +42,7 @@ class NotificacionController extends Controller
         $rows = DB::table('notificaciones')
             ->where('notifiable_id', $usuario)
             ->where('type', '!=', self::PREFERENCE_NOTIFICATION_TYPE)
+            ->whereNull('read_at')
             ->orderByDesc('created_at')
             ->limit(20)
             ->get();
@@ -86,6 +86,9 @@ class NotificacionController extends Controller
                 'servicio_ids' => $datos['servicio_ids'] ?? [],
                 'group_key' => $datos['group_key'] ?? null,
                 'cxc_id' => $datos['cxc_id'] ?? null,
+                'ticket_id' => $datos['ticket_id'] ?? null,
+                'vista_id' => $datos['vista_id'] ?? null,
+                'vista_nombre' => $datos['vista_nombre'] ?? null,
                 'url' => $datos['url'] ?? route('modules.cuentasporcobrar', ['tab' => 'servicios']),
                 'fecha_display' => $createdAt ? $createdAt->locale('es')->diffForHumans() : '',
                 'fecha_completa' => $createdAt ? $createdAt->format('d/m/Y H:i') : '',
@@ -101,7 +104,7 @@ class NotificacionController extends Controller
     }
 
     /**
-     * Mantener la alerta pendiente al abrirla; se elimina cuando el servicio deja de estar pendiente.
+     * Marcar una notificación como atendida.
      */
     public function markAsRead(Request $request, string $id): JsonResponse
     {
@@ -110,6 +113,12 @@ class NotificacionController extends Controller
         if (!$usuario) {
             return response()->json(['success' => false, 'message' => 'No autorizado'], 401);
         }
+
+        DB::table('notificaciones')
+            ->where('id', $id)
+            ->where('notifiable_id', $usuario)
+            ->where('type', '!=', self::PREFERENCE_NOTIFICATION_TYPE)
+            ->update(['read_at' => Carbon::now()]);
 
         return response()->json(['success' => true]);
     }
@@ -124,6 +133,12 @@ class NotificacionController extends Controller
         if (!$usuario) {
             return response()->json(['success' => false, 'message' => 'No autorizado'], 401);
         }
+
+        DB::table('notificaciones')
+            ->where('notifiable_id', $usuario)
+            ->where('type', '!=', self::PREFERENCE_NOTIFICATION_TYPE)
+            ->whereNull('read_at')
+            ->update(['read_at' => Carbon::now()]);
 
         return response()->json(['success' => true]);
     }
@@ -176,18 +191,4 @@ class NotificacionController extends Controller
         ]);
     }
 
-    /**
-     * Ejecutar el comando de notificaciones manualmente para pruebas.
-     */
-    public function triggerCron(): JsonResponse
-    {
-        Artisan::call('app:notificar-servicios-por-vencer');
-        $output = Artisan::output();
-
-        return response()->json([
-            'success' => true,
-            'message' => 'Comando ejecutado correctamente',
-            'output' => $output,
-        ]);
-    }
 }

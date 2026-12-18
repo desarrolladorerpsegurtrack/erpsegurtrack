@@ -9,7 +9,6 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
-Schedule::command('app:notificar-servicios-por-vencer')->everyFiveMinutes()->withoutOverlapping();
 Schedule::command('programaciones:actualizar-estados')->everyFiveMinutes()->withoutOverlapping();
 Schedule::command('cxc:verificar-vencidos')->dailyAt('00:05')->withoutOverlapping();
 Schedule::command('servicios:procesar-bajas-programadas')->dailyAt('07:30')->withoutOverlapping();

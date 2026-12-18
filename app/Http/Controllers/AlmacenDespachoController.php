@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Export\ExportableList;
 use App\Services\TicketsService;
+use App\Support\ErpPermission;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -24,21 +25,25 @@ class AlmacenDespachoController extends Controller
         $roles = collect($authData['roles'] ?? [])
             ->map(fn ($role) => mb_strtolower(trim((string) $role)));
         $isAdmin = $roles->contains('admin');
+        $dispatchPermissions = collect($authData['permissions']['almacen.despacho'] ?? [])
+            ->map(fn ($action) => ErpPermission::normalizeAction((string) $action))
+            ->filter();
+        $canCreateDispatch = $isAdmin || $dispatchPermissions->contains('crear');
 
-        $latestVista1 = DB::table('historialflujo as vista1_history')
-            ->select('vista1_history.ticket_idticket', DB::raw('MAX(vista1_history.idhistorialflujo) as historial_id'))
-            ->where('vista1_history.vista_idvista', 1)
-            ->groupBy('vista1_history.ticket_idticket');
+        $latestSource = DB::table('historialflujo as source_history')
+            ->select('source_history.ticket_idticket', DB::raw('MAX(source_history.idhistorialflujo) as historial_id'))
+            ->whereIn('source_history.vista_idvista', [1, 8])
+            ->groupBy('source_history.ticket_idticket');
 
         $latestDispatch = DB::table('historialflujo as dispatch_history')
             ->select('dispatch_history.ticket_idticket', DB::raw('MAX(dispatch_history.idhistorialflujo) as historial_id'))
-            ->where('dispatch_history.vista_idvista', 2)
+            ->whereIn('dispatch_history.vista_idvista', [2, 9])
             ->groupBy('dispatch_history.ticket_idticket');
 
-        $latestVista3 = DB::table('historialflujo as vista3_history')
-            ->select('vista3_history.ticket_idticket', DB::raw('MAX(vista3_history.idhistorialflujo) as historial_id'))
-            ->where('vista3_history.vista_idvista', 3)
-            ->groupBy('vista3_history.ticket_idticket');
+        $latestFollowup = DB::table('historialflujo as followup_history')
+            ->select('followup_history.ticket_idticket', DB::raw('MAX(followup_history.idhistorialflujo) as historial_id'))
+            ->whereIn('followup_history.vista_idvista', [3, 10])
+            ->groupBy('followup_history.ticket_idticket');
 
         $dispatchStatusExpression = "CASE
             WHEN LOWER(TRIM(COALESCE(dispatch.resultado, ''))) IN ('completado', 'finalizado') THEN 'Despachado'
@@ -56,25 +61,26 @@ class AlmacenDespachoController extends Controller
             ->limit(1);
 
         $query = DB::table('ticket as t')
-            ->joinSub($latestVista1, 'latest_vista1', function ($join) {
-                $join->on('latest_vista1.ticket_idticket', '=', 't.idticket');
+            ->joinSub($latestSource, 'latest_source', function ($join) {
+                $join->on('latest_source.ticket_idticket', '=', 't.idticket');
             })
-            ->join('historialflujo as vista1', 'vista1.idhistorialflujo', '=', 'latest_vista1.historial_id')
+            ->join('historialflujo as source', 'source.idhistorialflujo', '=', 'latest_source.historial_id')
             ->leftJoinSub($latestDispatch, 'latest_dispatch', function ($join) {
                 $join->on('latest_dispatch.ticket_idticket', '=', 't.idticket');
             })
             ->leftJoin('historialflujo as dispatch', 'dispatch.idhistorialflujo', '=', 'latest_dispatch.historial_id')
-            ->leftJoinSub($latestVista3, 'latest_vista3', function ($join) {
-                $join->on('latest_vista3.ticket_idticket', '=', 't.idticket');
+            ->leftJoinSub($latestFollowup, 'latest_followup', function ($join) {
+                $join->on('latest_followup.ticket_idticket', '=', 't.idticket');
             })
-            ->leftJoin('historialflujo as vista3', 'vista3.idhistorialflujo', '=', 'latest_vista3.historial_id')
+            ->leftJoin('historialflujo as followup', 'followup.idhistorialflujo', '=', 'latest_followup.historial_id')
             ->select(
                 't.idticket',
                 't.pedidoReferencia',
+                't.tipoOperacion_idtipoOperacion',
                 'dispatch.usuario_usuario',
                 'dispatch.resultado as despacho_resultado',
-                'vista3.resultado as vista3_resultado',
-                DB::raw('COALESCE(dispatch.fechaejecucion, vista1.fechaejecucion) as fechaejecucion'),
+                'followup.resultado as followup_resultado',
+                DB::raw('COALESCE(dispatch.fechaejecucion, source.fechaejecucion) as fechaejecucion'),
             )->selectRaw($dispatchStatusExpression . ' as despacho_estado')
             ->selectSub($clientLabel, 'cliente');
 
@@ -91,11 +97,11 @@ class AlmacenDespachoController extends Controller
 
         $query->where(function ($visibilityQuery): void {
             $visibilityQuery
-                ->whereIn(DB::raw('LOWER(vista1.resultado)'), ['completado', 'finalizado'])
+                ->whereIn(DB::raw('LOWER(source.resultado)'), ['completado', 'finalizado'])
                 ->orWhere(function ($partialQuery): void {
                     $partialQuery
-                        ->whereRaw("LOWER(TRIM(COALESCE(vista1.resultado, ''))) = 'pendiente'")
-                        ->where('vista1.detalle', 'like', 'Avance parcial:%');
+                        ->whereRaw("LOWER(TRIM(COALESCE(source.resultado, ''))) = 'pendiente'")
+                        ->where('source.detalle', 'like', 'Avance parcial:%');
                 });
         });
 
@@ -138,26 +144,33 @@ class AlmacenDespachoController extends Controller
             ->paginate($this->resolvePerPage($request))
             ->withQueryString();
 
-        $items->through(function ($row) {
+        $items->through(function ($row) use ($canCreateDispatch) {
             $ticketId = (int) $row->idticket;
             $detailUrl = e(route('modules.almacen.despacho.detail', ['ticketId' => $ticketId]));
             $dispatchComplete = \in_array(mb_strtolower(trim((string) ($row->despacho_resultado ?? ''))), ['completado', 'finalizado'], true);
-            $vista3Complete = \in_array(mb_strtolower(trim((string) ($row->vista3_resultado ?? ''))), ['completado', 'finalizado'], true);
-            $allViewsComplete = $dispatchComplete && $vista3Complete;
+            $followupComplete = \in_array(mb_strtolower(trim((string) ($row->followup_resultado ?? ''))), ['completado', 'finalizado'], true);
+            $allViewsComplete = $dispatchComplete && $followupComplete;
             $row->ticket_link = $allViewsComplete
                 ? '<button type="button" class="font-medium text-slate-700 hover:text-primary hover:underline" data-dispatch-detail data-url="' .
                     $detailUrl . '">#' . e((string) $ticketId) . '</button>'
                 : '<span class="font-medium text-slate-700">#' . e((string) $ticketId) . '</span>';
-            $vista2Url = e(route('modules.tickets.show.vista', [
+            $dispatchViewId = (int) ($row->tipoOperacion_idtipoOperacion ?? 0) === TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID
+                ? 9
+                : 2;
+            $dispatchUrl = e(route('modules.tickets.show.vista', [
                 'ticketId' => $ticketId,
-                'vistaId' => 2,
+                'vistaId' => $dispatchViewId,
                 'return_to' => 'dispatch',
             ]));
-            $actionLabel = $dispatchComplete ? 'Ver' : 'Atender';
-            $row->action_link = '<a href="' . $vista2Url .
-                '" aria-label="' . $actionLabel . ' la gestión ' . e((string) $ticketId) .
-                '" style="display:inline-flex;align-items:center;gap:6px;background-color:#B41B29;color:#fff;border-radius:6px;padding:6px 12px;font-weight:600;">' .
-                $actionLabel . '</a>';
+            if ($dispatchComplete || $canCreateDispatch) {
+                $actionLabel = $dispatchComplete ? 'Ver' : 'Atender';
+                $row->action_link = '<a href="' . $dispatchUrl .
+                    '" aria-label="' . $actionLabel . ' la gestión ' . e((string) $ticketId) .
+                    '" style="display:inline-flex;align-items:center;gap:6px;background-color:#B41B29;color:#fff;border-radius:6px;padding:6px 12px;font-weight:600;">' .
+                    $actionLabel . '</a>';
+            } else {
+                $row->action_link = '';
+            }
 
             $status = (string) $row->despacho_estado;
             $statusColors = match (mb_strtolower($status)) {
@@ -216,63 +229,93 @@ class AlmacenDespachoController extends Controller
             ->map(fn ($role) => mb_strtolower(trim((string) $role)));
         $isAdmin = $roles->contains('admin');
 
+        $ticket = DB::table('ticket')->where('idticket', $ticketId)->first();
+        if (!$ticket) {
+            abort(404);
+        }
+        $isAccessoryInstallation = (int) ($ticket->tipoOperacion_idtipoOperacion ?? 0)
+            === TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID;
+        $dispatchViewId = $isAccessoryInstallation ? 9 : 2;
+        $followupViewId = $isAccessoryInstallation ? 10 : 3;
+
         $dispatchQuery = DB::table('historialflujo')
             ->where('ticket_idticket', $ticketId)
-            ->where('vista_idvista', 2);
+            ->where('vista_idvista', $dispatchViewId);
 
         if (!$isAdmin) {
             $dispatchQuery->where('usuario_usuario', $currentUser);
         }
 
         $dispatch = $dispatchQuery->orderByDesc('idhistorialflujo')->first();
-        $ticket = DB::table('ticket')->where('idticket', $ticketId)->first();
         if (!$dispatch
             || !\in_array(mb_strtolower(trim((string) $dispatch->resultado)), ['completado', 'finalizado'], true)
             || !$ticket) {
             abort(404);
         }
-        $latestVista3 = DB::table('historialflujo')
+        $latestFollowup = DB::table('historialflujo')
             ->where('ticket_idticket', $ticketId)
-            ->where('vista_idvista', 3)
+            ->where('vista_idvista', $followupViewId)
             ->orderByDesc('idhistorialflujo')
             ->first();
-        if (!$latestVista3
-            || !\in_array(mb_strtolower(trim((string) $latestVista3->resultado)), ['completado', 'finalizado'], true)) {
+        if (!$latestFollowup
+            || !\in_array(mb_strtolower(trim((string) $latestFollowup->resultado)), ['completado', 'finalizado'], true)) {
             abort(404);
         }
 
-        $extraData = $this->ticketsService->buildShowExtraData($ticket, 2, $ticketId);
+        $extraData = $this->ticketsService->buildShowExtraData($ticket, $dispatchViewId, $ticketId);
         $tempData = $extraData['tempData'] ?? [];
-        $componentAssignments = $extraData['componentAssignments'] ?? [
-            'products' => [],
-            'sensors' => [],
-            'accessories' => [],
-        ];
         $equipment = [];
 
-        foreach ($extraData['equipamiento'] ?? [] as $item) {
-            $detailId = (string) $item->iddetalleCotizacion;
-            for ($unitIndex = 0; $unitIndex < (int) $item->cantidad; $unitIndex++) {
-                $equipmentKey = $detailId . '_' . $unitIndex;
-                $componentsForUnit = function (string $category) use ($componentAssignments, $equipmentKey): array {
-                    return collect($componentAssignments[$category] ?? [])
-                        ->filter(fn ($component) => (string) $component['equipmentDetailId'] . '_' . (int) $component['equipmentIndex'] === $equipmentKey)
-                        ->map(fn ($component) => [
-                            'product' => (string) ($component['producto'] ?? ''),
+        if ($isAccessoryInstallation) {
+            foreach ($extraData['accessoryInstallationDispatchRows'] ?? [] as $row) {
+                $components = function (string $category) use ($row): array {
+                    return collect($row[$category] ?? [])
+                        ->map(fn ($component): array => [
+                            'product' => (string) ($component['product'] ?? ''),
                             'imei' => trim((string) ($component['selectedImei'] ?? '')),
                         ])
                         ->values()
                         ->all();
                 };
-
                 $equipment[] = [
-                    'product' => (string) ($item->producto ?? ''),
-                    'vehicle' => trim((string) ($tempData['placas'][$detailId][$unitIndex] ?? '')),
-                    'imei' => trim((string) ($tempData['imeis'][$detailId][$unitIndex] ?? '')),
-                    'products' => $componentsForUnit('products'),
-                    'sensors' => $componentsForUnit('sensors'),
-                    'accessories' => $componentsForUnit('accessories'),
+                    'product' => 'Sensor / Accesorio',
+                    'vehicle' => (string) ($row['vehicle_plate'] ?? ''),
+                    'imei' => '',
+                    'products' => [],
+                    'sensors' => $components('sensors'),
+                    'accessories' => $components('accessories'),
                 ];
+            }
+        } else {
+            $componentAssignments = $extraData['componentAssignments'] ?? [
+                'products' => [],
+                'sensors' => [],
+                'accessories' => [],
+            ];
+            foreach ($extraData['equipamiento'] ?? [] as $item) {
+                $detailId = (string) $item->iddetalleCotizacion;
+                for ($unitIndex = 0; $unitIndex < (int) $item->cantidad; $unitIndex++) {
+                    $equipmentKey = $detailId . '_' . $unitIndex;
+                    $componentsForUnit = function (string $category) use ($componentAssignments, $equipmentKey): array {
+                        return collect($componentAssignments[$category] ?? [])
+                            ->filter(fn ($component) => (string) $component['equipmentDetailId'] . '_' . (int) $component['equipmentIndex'] === $equipmentKey)
+                            ->map(fn ($component) => [
+                                'product' => (string) ($component['producto'] ?? ''),
+                                'imei' => trim((string) ($component['selectedImei'] ?? '')),
+                            ])
+                            ->values()
+                            ->all();
+                    };
+
+                    $equipment[] = [
+                        'product' => (string) ($item->producto ?? ''),
+                        'vehicle' => trim((string) ($tempData['placas'][$detailId][$unitIndex] ?? '')),
+                        'imei' => trim((string) ($tempData['imeis'][$detailId][$unitIndex] ?? '')),
+                        'products' => $componentsForUnit('products'),
+                        'sensors' => $componentsForUnit('sensors'),
+                        'accessories' => $componentsForUnit('accessories'),
+                    ];
+                }
             }
         }
 

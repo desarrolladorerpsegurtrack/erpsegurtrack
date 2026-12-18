@@ -27,6 +27,7 @@ class AlmacenDespachoEstadoTest extends TestCase
         Schema::create('ticket', function (Blueprint $table): void {
             $table->increments('idticket');
             $table->string('pedidoReferencia')->nullable();
+            $table->unsignedInteger('tipoOperacion_idtipoOperacion')->nullable();
             $table->string('estado');
         });
         Schema::create('historialflujo', function (Blueprint $table): void {
@@ -201,11 +202,118 @@ class AlmacenDespachoEstadoTest extends TestCase
         );
     }
 
-    private function dispatchItems(array $query = []): Collection
+    public function test_dispatch_attend_action_requires_create_permission_but_completed_rows_remain_viewable(): void
+    {
+        $pendingTicketId = DB::table('ticket')->insertGetId([
+            'pedidoReferencia' => 'ORD-1',
+            'estado' => 'En proceso',
+        ]);
+        $completedTicketId = DB::table('ticket')->insertGetId([
+            'pedidoReferencia' => 'ORD-2',
+            'estado' => 'En proceso',
+        ]);
+
+        DB::table('historialflujo')->insert([
+            [
+                'ticket_idticket' => $pendingTicketId,
+                'vista_idvista' => 1,
+                'detalle' => null,
+                'resultado' => 'completado',
+                'usuario_usuario' => null,
+                'fechaejecucion' => null,
+            ],
+            [
+                'ticket_idticket' => $pendingTicketId,
+                'vista_idvista' => 2,
+                'detalle' => null,
+                'resultado' => 'pendiente',
+                'usuario_usuario' => 'usuario',
+                'fechaejecucion' => null,
+            ],
+            [
+                'ticket_idticket' => $completedTicketId,
+                'vista_idvista' => 1,
+                'detalle' => null,
+                'resultado' => 'completado',
+                'usuario_usuario' => null,
+                'fechaejecucion' => null,
+            ],
+            [
+                'ticket_idticket' => $completedTicketId,
+                'vista_idvista' => 2,
+                'detalle' => null,
+                'resultado' => 'completado',
+                'usuario_usuario' => 'usuario',
+                'fechaejecucion' => null,
+            ],
+        ]);
+
+        $authData = [
+            'usuario' => 'usuario',
+            'roles' => [],
+            'permissions' => ['almacen.despacho' => ['ver']],
+        ];
+        $itemsWithoutCreate = $this->dispatchItems([], $authData)->keyBy('idticket');
+
+        $this->assertSame('', $itemsWithoutCreate[$pendingTicketId]->action_link);
+        $this->assertStringContainsString('Ver', $itemsWithoutCreate[$completedTicketId]->action_link);
+
+        $authData['permissions']['almacen.despacho'][] = 'crear';
+        $itemsWithCreate = $this->dispatchItems([], $authData)->keyBy('idticket');
+
+        $this->assertStringContainsString('Atender', $itemsWithCreate[$pendingTicketId]->action_link);
+        $this->assertStringContainsString('Ver', $itemsWithCreate[$completedTicketId]->action_link);
+    }
+
+    public function test_accessory_installation_uses_view_nine_as_dispatch_stage(): void
+    {
+        $ticketId = DB::table('ticket')->insertGetId([
+            'pedidoReferencia' => 'NIA-DISPATCH',
+            'tipoOperacion_idtipoOperacion' => TicketsService::ACCESSORY_INSTALLATION_OPERATION_ID,
+            'estado' => 'En proceso',
+        ]);
+        DB::table('historialflujo')->insert([
+            [
+                'ticket_idticket' => $ticketId,
+                'vista_idvista' => 8,
+                'resultado' => 'completado',
+                'usuario_usuario' => null,
+            ],
+            [
+                'ticket_idticket' => $ticketId,
+                'vista_idvista' => 9,
+                'resultado' => 'pendiente',
+                'usuario_usuario' => 'usuario',
+            ],
+            [
+                'ticket_idticket' => $ticketId,
+                'vista_idvista' => 10,
+                'resultado' => 'pendiente',
+                'usuario_usuario' => null,
+            ],
+        ]);
+
+        $item = $this->dispatchItems()->firstWhere('idticket', $ticketId);
+        $this->assertNotNull($item);
+        $this->assertStringContainsString(
+            route('modules.tickets.show.vista', [
+                'ticketId' => $ticketId,
+                'vistaId' => 9,
+                'return_to' => 'dispatch',
+            ]),
+            $item->action_link
+        );
+        $this->assertStringContainsString('Atender', $item->action_link);
+    }
+
+    private function dispatchItems(
+        array $query = [],
+        array $authData = ['usuario' => 'admin', 'roles' => ['admin']],
+    ): Collection
     {
         $request = Request::create('/modulos/almacen/despacho', 'GET', $query);
         $session = app('session')->driver();
-        $session->put('erp_auth', ['usuario' => 'admin', 'roles' => ['admin']]);
+        $session->put('erp_auth', $authData);
         $request->setLaravelSession($session);
 
         $view = (new AlmacenDespachoController($this->createMock(TicketsService::class)))->index($request);

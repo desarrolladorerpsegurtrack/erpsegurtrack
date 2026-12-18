@@ -20,6 +20,11 @@
         $equipmentUnitCount = collect($equipamiento ?? [])->sum(fn ($equipment) => (int) ($equipment->cantidad ?? 0));
         $completeUnitCount = count($completeEquipmentUnitKeys ?? []);
         $pendingUnitCount = max(0, $equipmentUnitCount - $completeUnitCount);
+        $hasVista4ReturnedUnits = collect($returnedEquipmentUnits ?? [])
+            ->contains(fn ($returnInfo) =>
+                (int) ($returnInfo['from_view'] ?? 0) === 4
+                && in_array((string) ($returnInfo['status'] ?? ''), ['returned', 'reingresado'], true)
+            );
     @endphp
     <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-2xl font-semibold text-slate-900">
@@ -331,6 +336,13 @@
                     </div>
 
                     <div class="mt-6 flex flex-wrap items-center justify-end gap-3">
+                        @if(($canAdvance ?? false) && $hasVista4ReturnedUnits && collect($equipamiento ?? [])->isNotEmpty() && !($readerMode ?? false))
+                            <button type="submit"
+                                data-ticket-return
+                                class="inline-flex items-center justify-center rounded-md border border-danger bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition hover:bg-amber-100">
+                                Devolver
+                            </button>
+                        @endif
                         @include('vistas._actions')
                     </div>
             </form>
@@ -368,7 +380,12 @@
                     return;
                 }
 
+                const submitter = e.submitter;
+                const isReturn = Boolean(submitter && submitter.hasAttribute('data-ticket-return'));
                 const isActionAdvance = (actionInput && actionInput.name !== '');
+                if (isReturn && actionInput) {
+                    actionInput.value = 'back_to_2';
+                }
 
                 // Si no es avanzar (es cancelar), dejamos que se envíe
                 if (!isActionAdvance) {
@@ -382,8 +399,37 @@
 
                 e.preventDefault(); // Detenemos el submit real para mostrar modal
 
-                const submitter = e.submitter; // Botón que disparó el evento
                 const actionUrl = submitter ? submitter.getAttribute('formaction') : '';
+                if (isReturn) {
+                    form.querySelectorAll('[data-return-row-input]').forEach((input) => input.remove());
+                    const selectableRows = Array.from(
+                        form.querySelectorAll('input[data-row-completion-item]')
+                    ).filter((checkbox) => checkbox.form === form && !checkbox.disabled);
+                    const selectedRows = selectableRows.filter((checkbox) => checkbox.checked);
+                    if (selectedRows.length === 0) {
+                        if (selectableRows[0]) {
+                            selectableRows[0].setCustomValidity('Marca las filas que deseas devolver.');
+                            selectableRows[0].reportValidity();
+                        }
+                        return;
+                    }
+                    selectedRows.forEach((checkbox) => {
+                        const input = document.createElement('input');
+                        input.type = 'hidden';
+                        input.name = 'return_rows[]';
+                        input.value = checkbox.value;
+                        input.dataset.returnRowInput = 'true';
+                        form.appendChild(input);
+                    });
+
+                    const commentField = form.querySelector('#comentario');
+                    if (commentField) commentField.setCustomValidity('');
+                    if (commentField && commentField.value.trim() === '') {
+                        commentField.setCustomValidity('Escribe el motivo de devolución antes de continuar.');
+                        commentField.reportValidity();
+                        return;
+                    }
+                }
 
                 function onModalConfirm() {
                     form.dataset.confirmed = 'true';
@@ -394,9 +440,11 @@
                 const actionLabel = submitter ? submitter.textContent.trim() : 'Confirmar';
 
                 showConfirmModal(
-                    'Confirmación',
-                    '¿Estás seguro que deseas guardar y continuar con el proceso?',
-                    actionLabel,
+                    isReturn ? 'Confirmar devolución' : 'Confirmación',
+                    isReturn
+                        ? '¿Estás seguro que deseas devolver las filas seleccionadas a Despacho?'
+                        : '¿Estás seguro que deseas guardar y continuar con el proceso?',
+                    isReturn ? 'Sí, devolver' : actionLabel,
                     onModalConfirm
                 );
             });

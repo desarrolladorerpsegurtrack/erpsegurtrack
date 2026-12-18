@@ -285,7 +285,18 @@ class ErpPermissionRouteResolutionTest extends TestCase
         $this->assertSame('almacen.despacho', ErpPermission::normalizePermissionKey('almacen.despacho'));
 
         $matrix = \App\Support\RolePermissionMatrix::defaultMatrix();
-        $this->assertSame(['ver' => false, 'exportar' => false], $matrix['almacen.despacho']);
+        $this->assertSame(
+            ['ver' => false, 'crear' => false, 'exportar' => false],
+            $matrix['almacen.despacho']
+        );
+
+        $selected = \App\Support\RolePermissionMatrix::extractSelectedPermissions([
+            'almacen.despacho' => ['ver' => true, 'crear' => true, 'editar' => true],
+        ]);
+        $this->assertSame([
+            ['modulo' => 'almacen.despacho', 'accion' => 'ver'],
+            ['modulo' => 'almacen.despacho', 'accion' => 'crear'],
+        ], $selected);
     }
 
     public function test_normalizes_dispositivo_cliente_permission_key(): void

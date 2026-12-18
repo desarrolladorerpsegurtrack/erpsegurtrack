@@ -300,6 +300,25 @@ if (calendarElement) {
         },
         eventDidMount: function (info) {
             info.el.title = info.event.title;
+            const titleElement = info.el.querySelector('.fc-event-title');
+            const titleContainer = info.el.querySelector('.fc-event-title-container');
+            if (titleElement) {
+                titleElement.title = info.event.title;
+            }
+            if (titleContainer) {
+                titleContainer.title = info.event.title;
+            }
+            const timeElement = info.el.querySelector('.fc-event-time');
+            const timeLabel = info.event.extendedProps?.timeLabel;
+            if (timeElement && info.el.closest('.fc-popover') && timeLabel) {
+                timeElement.textContent = timeLabel;
+            }
+            if (info.el.closest('.fc-popover') && !info.el.querySelector('.fc-daygrid-event-dot')) {
+                const dot = document.createElement('span');
+                dot.className = 'fc-daygrid-event-dot programaciones-popover-event-dot';
+                dot.setAttribute('aria-hidden', 'true');
+                info.el.prepend(dot);
+            }
         },
         eventClick: function (info) {
             info.jsEvent.preventDefault();

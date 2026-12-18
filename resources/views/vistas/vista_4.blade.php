@@ -310,11 +310,11 @@
                                 id="comentario"
                                 name="comentario"
                                 rows="3"
-                                @if(($partialMode ?? false) && trim((string) data_get($tempData, 'comentario_vista4', data_get($tempData, 'comentarios.2', ''))) !== '' && empty($canEditPartialCurrentData)) disabled @endif
+                                @if(($partialMode ?? false) && trim((string) data_get($tempData, 'comentario_vista4', '')) !== '' && empty($canEditPartialCurrentData)) disabled @endif
                                 required
-                                maxlength="100"
+                                maxlength="200"
                                 class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary"
-                                placeholder="Añade un comentario sobre este pedido...">{{ old('comentario', data_get($tempData, 'comentario_vista4', data_get($tempData, 'comentarios.2', ''))) }}</textarea>
+                                placeholder="Añade un comentario sobre este pedido...">{{ old('comentario', data_get($tempData, 'comentario_vista4', '')) }}</textarea>
                             @if($errors->has('comentario'))
                                 <p class="mt-1 text-xs text-danger">{{ $errors->first('comentario') }}</p>
                             @endif
@@ -365,9 +365,8 @@
                 const commentField = form.querySelector('#comentario');
                 const selectableRows = rowCompletionCheckboxes()
                     .filter((checkbox) => !checkbox.disabled);
-                const willReturnRows = isReturn || selectableRows.some((checkbox) => !checkbox.checked);
                 if (commentField) commentField.setCustomValidity('');
-                if (willReturnRows && commentField && commentField.value.trim() === '') {
+                if (isReturn && commentField && commentField.value.trim() === '') {
                     commentField.setCustomValidity('Escribe el motivo de devolución antes de continuar.');
                     commentField.reportValidity();
                     event.preventDefault();
@@ -399,7 +398,7 @@
                     isReturn ? 'Confirmar devolución' : 'Confirmación',
                     isReturn
                         ? '¿Estás seguro que deseas devolver los equipos seleccionados a Despacho?'
-                        : '¿Deseas confirmar las filas marcadas? Las filas no marcadas se devolverán a Despacho.',
+                        : '¿Deseas confirmar las filas marcadas? Las filas no marcadas quedarán pendientes.',
                     isReturn ? 'Sí, devolver' : (submitter ? submitter.textContent.trim() : 'Confirmar'),
                     () => {
                         form.dataset.confirmed = 'true';

@@ -132,7 +132,15 @@ class OperacionesController extends Controller
                     'client.nombreComercial',
                 ]);
 
-        $items->getCollection()->transform(function ($row) use ($quotes): object {
+        $authData = $request->session()->get('erp_auth', []);
+        $operationPermissions = collect($authData['permissions']['programaciones.operaciones'] ?? [])
+            ->map(fn ($action): ?string => \App\Support\ErpPermission::normalizeAction((string) $action))
+            ->filter();
+        $canAttendOperations = collect($authData['roles'] ?? [])
+            ->contains(fn ($role): bool => mb_strtolower(trim((string) $role)) === 'admin')
+            || $operationPermissions->contains('atender');
+
+        $items->getCollection()->transform(function ($row) use ($quotes, $canAttendOperations): object {
             $reference = trim((string) ($row->ticketPedidoReferencia ?? ''));
             $matchingQuotes = $quotes->filter(fn ($quote) => (string) $quote->nroCotizacion === $reference || (string) $quote->batch_id === $reference
             );
@@ -191,13 +199,12 @@ class OperacionesController extends Controller
                 '<button type="button" class="programaciones-operation-action" data-operation-attend="%d">Atender</button>',
                 $operationId
             );
-            $actionHtml = match ($operationStatus) {
-                '2' => sprintf(
+            $actionHtml = $operationStatus === '2'
+                ? sprintf(
                     '<button type="button" class="programaciones-operation-action" data-operation-view="%d">Ver</button>',
                     $operationId
-                ),
-                default => $attendButton,
-            };
+                )
+                : ($canAttendOperations ? $attendButton : '');
             $row->attendAction = sprintf(
                 '<span data-operation-actions="%d">%s</span>',
                 $operationId,
@@ -207,17 +214,16 @@ class OperacionesController extends Controller
             return $row;
         });
 
-        $authData = $request->session()->get('erp_auth', []);
         $canEditServiceStatus = collect($authData['roles'] ?? [])
             ->contains(fn ($role): bool => mb_strtolower(trim((string) $role)) === 'admin')
-            || collect($authData['permissions']['programaciones.operaciones'] ?? [])
-                ->contains('editar');
+            || $operationPermissions->contains('editar');
 
         return view('programaciones.operaciones', [
             'title' => 'Programación: Operaciones',
             'singularTitle' => 'Gestión',
             'items' => $items,
             'canEditServiceStatus' => $canEditServiceStatus,
+            'canAttendOperations' => $canAttendOperations,
             'columns' => [
                 ['key' => 'gestionLabel', 'label' => 'Gestión', 'type' => 'custom'],
                 ['key' => 'operationType', 'label' => 'Operación', 'type' => 'text'],
@@ -257,12 +263,12 @@ class OperacionesController extends Controller
                     'placeholder' => 'Buscar coordinador',
                 ],
             ],
-            'headerActionButton' => [
+            'headerActionButton' => $canAttendOperations ? [
                 'id' => 'programaciones-attend-selected',
                 'label' => 'Atender programaciones',
                 'icon' => 'clipboard-check',
                 'title' => 'Atender juntas las gestiones seleccionadas',
-            ],
+            ] : null,
             'showActionsColumn' => false,
             'tableWrapperClass' => 'programaciones-operaciones-table',
             'identifierKey' => self::PRIMARY_KEY,

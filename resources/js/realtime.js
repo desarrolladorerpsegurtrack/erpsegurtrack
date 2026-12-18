@@ -222,6 +222,10 @@ window.ERPRealtime = {
                 }
 
                 if (payload?.type === 'resource.changed') {
+                    window.dispatchEvent(new CustomEvent('erp-realtime-resource-changed', {
+                        detail: payload,
+                    }));
+
                     if (payload.resource === this.currentListResource && this.listMode) {
                         return;
                     }
@@ -466,6 +470,14 @@ window.addEventListener('DOMContentLoaded', () => {
             window.ERPRealtime.currentListResource = listResource;
             window.ERPRealtime.listMode = true;
             window.ERPRealtime.subscribeResource(listResource, '*');
+        }
+    }
+
+    const realtimeResourceInput = document.querySelector('#erp-realtime-resource');
+    if (realtimeResourceInput) {
+        const realtimeResource = realtimeResourceInput.value;
+        if (realtimeResource) {
+            window.ERPRealtime.subscribeResource(realtimeResource, '*');
         }
     }
 });

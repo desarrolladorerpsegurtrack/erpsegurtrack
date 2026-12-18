@@ -19,21 +19,11 @@ class ProgramacionesController extends Controller
             ->map(fn ($role): string => mb_strtolower(trim((string) $role)))
             ->filter();
         $permissions = collect($authData['permissions'] ?? []);
-        $operationPermissions = collect($permissions->get('programaciones.operaciones', []));
-        if (
-            $operationPermissions->isEmpty()
-            && ! $permissions->keys()->contains(
-                fn ($key): bool => str_starts_with((string) $key, 'programaciones.')
-            )
-        ) {
-            $operationPermissions = collect($permissions->get('programaciones', []));
-        }
-        $operationActions = $operationPermissions
+        $calendarActions = collect($permissions->get('programaciones.calendario', []))
             ->map(fn ($action): ?string => ErpPermission::normalizeAction((string) $action))
             ->filter();
-        $canViewOperations = $roles->contains('admin') || $operationActions->contains('ver');
-        $canReprogramOperations = $roles->contains('admin')
-            || ($canViewOperations && $operationActions->contains('atender'));
+        $canCreateCalendar = $roles->contains('admin') || $calendarActions->contains('crear');
+        $canEditCalendar = $roles->contains('admin') || $calendarActions->contains('editar');
 
         $rows = DB::table('detalleOperacion as detail')
             ->join('operacion as operation', 'operation.idoperacion', '=', 'detail.operacion_idoperacion')
@@ -122,13 +112,22 @@ class ProgramacionesController extends Controller
                     )->all(),
                 ];
             });
-        $events = $rows->groupBy(fn (object $detail): string => $detail->serviceId && $detail->plate
-            ? $detail->operationId.'|'.$detail->serviceId.'|'.$detail->plate
-            : 'detail|'.$detail->iddetalleOperacion)
+        $events = $rows->groupBy(function (object $detail): string {
+            $start = Carbon::parse($detail->fechaHoraInicio)->format('Y-m-d H:i:s');
+            $end = Carbon::parse($detail->fechaHoraFin)->format('Y-m-d H:i:s');
+
+            return implode('|', [
+                (int) $detail->operationId,
+                (int) $detail->serviceId,
+                mb_strtoupper(trim((string) $detail->plate)),
+                $start,
+                $end,
+            ]);
+        })
             ->map(function (Collection $details) use (
                 $assignmentKey,
                 $assignmentsByOperation,
-                $canReprogramOperations
+                $canEditCalendar
             ): array {
                 $detail = $details->first();
                 $technicians = $details->map(fn (object $row): array => [
@@ -178,7 +177,7 @@ class ProgramacionesController extends Controller
                             default => 'En proceso',
                         },
                         'operationId' => (int) $detail->operationId,
-                        'canReprogram' => $canReprogramOperations && ! $isFinalized,
+                        'canReprogram' => $canEditCalendar && ! $isFinalized,
                         'ticket' => (int) $detail->idticket,
                         'service' => $serviceName,
                         'plate' => $plate,
@@ -221,6 +220,7 @@ class ProgramacionesController extends Controller
             'title' => 'Programacion: Calendario',
             'events' => $events,
             'upcomingEvents' => $upcomingEvents,
+            'canCreateCalendar' => $canCreateCalendar,
         ]);
     }
 }

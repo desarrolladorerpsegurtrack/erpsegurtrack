@@ -44,6 +44,57 @@ class CxcLargeFleetGestionTest extends TestCase
         $this->createTestSchema();
     }
 
+    public function test_due_limit_places_initial_service_charge_in_installation_month(): void
+    {
+        $clientId = 'CLIENT-DUE-LIMIT';
+        DB::table('cliente')->insert([
+            'idcliente' => $clientId,
+            'razonSocial' => 'Cliente fecha límite',
+            'nombreComercial' => 'Cliente fecha límite',
+            'flag_integrador' => 0,
+            'detraccion' => '0',
+        ]);
+        $serviceId = DB::table('serviciocliente')->insertGetId([
+            'cliente_idcliente' => $clientId,
+            'estado' => 'activo',
+            'fechaInicio' => '2027-02-10',
+            'fecheVencimiento' => '2027-03-10',
+            'moneda_idmoneda' => 1,
+            'tipoCobro_idtipoCobros' => 1,
+            'monto' => 120,
+            'almacen_idalmacen' => 1,
+            'vehiculo_placa' => null,
+            'docReferencia' => null,
+        ]);
+        $cxcId = DB::table('cuentasporcobrar')->insertGetId([
+            'cliente_idcliente' => $clientId,
+            'tipoCobro_idtipoCobros' => 1,
+            'moneda_idmoneda' => 1,
+            'descripcion' => 'CXC 10/02/2027 a 10/03/2027 SC-' . $serviceId,
+            'montoOriginal' => 120,
+            'montoActual' => 120,
+            'fechaCancelacion' => '2027-03-10',
+            'fecha_limita' => '2027-02-28',
+            'estado' => '1',
+        ]);
+        DB::table('cuentasporcobrar_serviciocliente')->insert([
+            'cuentasPorCobrar_idcuentasPorCobrar' => $cxcId,
+            'servicioCliente_idservicioCliente' => $serviceId,
+            'montoServicio' => 120,
+        ]);
+
+        $result = (new CuentasPorCobrarService())->prepareServicesIndex([
+            'service_months' => ['febrero'],
+            'service_year' => '2027',
+        ]);
+        $group = collect($result['serviciosPorVencerGrouped'])->firstWhere('cxc_id', $cxcId);
+
+        $this->assertNotNull($group);
+        $this->assertSame('febrero', $group['mes']);
+        $this->assertSame(2027, $group['anio']);
+        $this->assertSame('10/03/2027', $group['fecha_fin']);
+    }
+
     private function createTestSchema(): void
     {
         Schema::dropIfExists('evidenciapago');
@@ -147,6 +198,7 @@ class CxcLargeFleetGestionTest extends TestCase
             $table->integer('canCuotas')->nullable();
             $table->dateTime('fechaRegistro')->nullable();
             $table->dateTime('fechaCancelacion')->nullable();
+            $table->date('fecha_limita')->nullable();
             $table->string('estado', 50);
             $table->string('mod_monto', 30)->nullable();
         });

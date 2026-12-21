@@ -35,336 +35,184 @@
     <div class="box box--stacked grid grid-cols-12 gap-6">
         <div class="col-span-12 min-w-0">
             <div class="box min-w-0 max-w-full p-5">
-            @if(($operationFlow ?? null) === 'accessory_installation')
-                <section class="mb-6" aria-labelledby="nia-view13-title">
-                    <h2 id="nia-view13-title" class="mb-3 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
-                        <i data-lucide="clipboard-check" class="h-4 w-4 text-slate-500" aria-hidden="true"></i>
-                        Resumen de instalación
+            @if(isset($cotizaciones) && count($cotizaciones) > 0)
+                    @php
+                        $cotizacionesToShow = collect($cotizaciones)->take(1);
+                        $cotizacionesComentarios = $cotizacionesComentarios ?? collect([]);
+                    @endphp
+                    <h2 class="mb-3 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
+                        <i data-lucide="file-text" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
+                        Información de la Cotización
+                        @include('vistas._client_status')
                     </h2>
-                    <div class="overflow-x-auto rounded-lg border border-slate-200">
-                        <table class="min-w-full text-left text-sm">
-                            <thead class="bg-slate-100 text-xs uppercase text-slate-600">
-                                <tr>
-                                    <th class="px-3 py-3">Vehículo</th>
-                                    <th class="px-3 py-3">Elemento</th>
-                                    <th class="px-3 py-3">IMEI</th>
-                                    <th class="px-3 py-3">Estado</th>
-                                    @if(!empty($fuelCsvByPlate))
-                                        <th class="px-3 py-3">Tabla combustible (CSV)</th>
-                                    @endif
-                                </tr>
-                            </thead>
-                            <tbody class="divide-y divide-slate-200 bg-white">
-                                @foreach($accessoryInstallationScheduledRows ?? [] as $assignment)
-                                    <tr>
-                                        <td class="px-3 py-3 font-semibold">{{ $assignment['plate'] }}</td>
-                                        <td class="px-3 py-3">{{ $assignment['service_name'] }}</td>
-                                        <td class="px-3 py-3">
-                                            @forelse($assignment['devices'] as $device)
-                                                <div>{{ $device['identifier'] }}</div>
-                                            @empty
-                                                <span class="text-slate-400">—</span>
-                                            @endforelse
-                                        </td>
-                                        <td class="px-3 py-3">
-                                            <span class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold {{ ($assignment['status'] ?? '') === 'Finalizado' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800' }}">
-                                                {{ $assignment['status'] ?? 'En proceso' }}
-                                            </span>
-                                        </td>
-                                        @if(!empty($fuelCsvByPlate))
-                                            @php
-                                                $niaPlateKey = mb_strtoupper(trim((string) ($assignment['plate'] ?? '')));
-                                                $niaFuelCsvComponents = $fuelCsvByPlate[$niaPlateKey] ?? [];
-                                            @endphp
-                                            <td class="px-3 py-3 align-top">
-                                                @forelse($niaFuelCsvComponents as $fuelCsvComponent)
-                                                    <div class="mb-2 last:mb-0">
-                                                        <div class="font-normal text-slate-800 text-xs">{{ $fuelCsvComponent['label'] }}</div>
-                                                        @if(!empty($fuelCsvComponent['downloadUrl']))
-                                                            <a href="{{ $fuelCsvComponent['downloadUrl'] }}"
-                                                                class="inline-flex items-center gap-1 font-medium text-primary underline"
-                                                                aria-label="Descargar tabla CSV de combustible: {{ $fuelCsvComponent['label'] }}"
-                                                                download>
-                                                                <i data-lucide="download" class="h-4 w-4" aria-hidden="true"></i>
-                                                                Descargar {{ $fuelCsvComponent['fileName'] }}
-                                                            </a>
-                                                        @else
-                                                            <span class="text-xs font-medium text-danger">CSV pendiente</span>
-                                                        @endif
-                                                    </div>
-                                                @empty
-                                                    <span class="text-slate-500">No aplica</span>
-                                                @endforelse
-                                            </td>
-                                        @endif
-                                    </tr>
-                                @endforeach
-                            </tbody>
-                        </table>
-                    </div>
-                    @unless($canAdvance ?? false)
-                        <div class="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800" role="status">
-                            No se puede cerrar la gestión hasta que todos los vehículos y sus elementos estén finalizados.
-                        </div>
-                    @endunless
-                </section>
-                @include('vistas._previous_comments')
-                <form id="ticket-flow-form" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista">
-                    @csrf
-                    <input type="hidden" name="current_vista_id" value="{{ $vista->idvista ?? '' }}">
-                    <input type="hidden" id="erp-lock-resource" value="{{ $lockResource ?? 'ticket.vista' }}">
-                    <input type="hidden" id="erp-lock-id" value="{{ $lockId ?? ($ticket->idticket ?? '') }}">
-                    <div class="mt-6 flex flex-wrap items-center justify-end gap-3">
-                        @include('vistas._actions')
-                    </div>
-                </form>
-            @elseif(isset($cotizaciones) && count($cotizaciones) > 0)
-                @php
-                    $cotizacionesToShow = collect($cotizaciones)->take(1);
-                    $cotizacionesComentarios = $cotizacionesComentarios ?? collect([]);
-                @endphp
-                <h2 class="mb-3 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
-                    <i data-lucide="file-text" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
-                    Información de la Cotización
-                </h2>
-                <div class="mb-6 overflow-x-auto">
-                    <div class="grid items-stretch gap-4" style="min-width: 640px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);">
-                        @foreach($cotizacionesToShow as $cot)
-                            @php
-                                $fechaEmision = data_get($cot, 'fechaEmision') ?? data_get($cot, 'fechaHoraEmision');
-                                $clienteDocumento = preg_replace('/\D/', '', data_get($cot, 'cliente_idcliente', ''));
-                                $clienteTipo = strlen($clienteDocumento) === 8 ? 'DNI' : (strlen($clienteDocumento) > 8 ? 'RUC' : 'Documento');
-                                $grupoCliente = trim((string) data_get($cot, 'grupo_cliente_label', ''));
-                            @endphp
-                            <div class="min-w-0" style="padding: 18px 20px; border: 2px solid #93c5fd; border-radius: 12px; background-color: #eff6ff;">
-                                <h3 class="mb-4 flex items-center gap-3 text-lg font-bold text-slate-900">
-                                    <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style="background-color: #dbeafe; color: #2563eb;">
-                                        <i data-lucide="user" class="h-5 w-5" aria-hidden="true"></i>
-                                    </span>
-                                    Datos del Cliente
-                                </h3>
-                                <div class="space-y-2 text-sm text-slate-800">
-                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Fecha Emisión:</strong> @include('vistas._copyable_value', ['value' => $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-', 'label' => 'fecha de emisión'])</div>
-                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong> @include('vistas._copyable_value', ['value' => data_get($cot, 'cliente_idcliente', '-'), 'label' => $clienteTipo])</div>
-                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Cliente:</strong> @include('vistas._copyable_value', ['value' => $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-', 'label' => 'cliente'])</div>
-                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Correo:</strong> @include('vistas._copyable_value', ['value' => $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo', 'label' => 'correo'])</div>
-                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Teléfono:</strong> @include('vistas._copyable_value', ['value' => $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono', 'label' => 'teléfono'])</div>
-                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Dirección:</strong> @include('vistas._copyable_value', ['value' => $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección', 'label' => 'dirección'])</div>
-                                    <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Grupo Cliente:</strong> @include('vistas._copyable_value', ['value' => $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo', 'label' => 'grupo de cliente'])</div>
+                    <div class="mb-6 overflow-x-auto">
+                        <div class="grid items-stretch gap-4" style="min-width: 640px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);">
+                            @foreach($cotizacionesToShow as $cot)
+                                @php
+                                    $fechaEmision = data_get($cot, 'fechaEmision') ?? data_get($cot, 'fechaHoraEmision');
+                                    $clienteDocumento = preg_replace('/\D/', '', data_get($cot, 'cliente_idcliente', ''));
+                                    $clienteTipo = strlen($clienteDocumento) === 8 ? 'DNI' : (strlen($clienteDocumento) > 8 ? 'RUC' : 'Documento');
+                                    $grupoCliente = trim((string) data_get($cot, 'grupo_cliente_label', ''));
+                                @endphp
+                                <div class="min-w-0" style="padding: 18px 20px; border: 2px solid #93c5fd; border-radius: 12px; background-color: #eff6ff;">
+                                    <h3 class="mb-4 flex items-center gap-3 text-lg font-bold text-slate-900">
+                                        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style="background-color: #dbeafe; color: #2563eb;">
+                                            <i data-lucide="user" class="h-5 w-5" aria-hidden="true"></i>
+                                        </span>
+                                        Datos del Cliente
+                                    </h3>
+                                    <div class="space-y-2 text-sm text-slate-800">
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Fecha Emisión:</strong> @include('vistas._copyable_value', ['value' => $fechaEmision ? \Carbon\Carbon::parse($fechaEmision)->format('d/m/Y H:i') : '-', 'label' => 'fecha de emisión'])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">{{ $clienteTipo }}:</strong> @include('vistas._copyable_value', ['value' => data_get($cot, 'cliente_idcliente', '-'), 'label' => $clienteTipo])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Cliente:</strong> @include('vistas._copyable_value', ['value' => $cot->razonSocial ?? $cot->nombreComercial ?? $cot->cliente_label ?? '-', 'label' => 'cliente'])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Correo:</strong> @include('vistas._copyable_value', ['value' => $cot->correo ?? $cot->cliente_correo ?? 'No tiene correo', 'label' => 'correo'])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Teléfono:</strong> @include('vistas._copyable_value', ['value' => $cot->telefono ?? $cot->cliente_telefono ?? 'No tiene teléfono', 'label' => 'teléfono'])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Dirección:</strong> @include('vistas._copyable_value', ['value' => $cot->direccion ?? $cot->cliente_direccion ?? 'No tiene dirección', 'label' => 'dirección'])</div>
+                                        <div class="mb-2 break-words"><strong class="font-semibold text-slate-900">Grupo Cliente:</strong> @include('vistas._copyable_value', ['value' => $grupoCliente !== '' ? $grupoCliente : 'No tiene grupo', 'label' => 'grupo de cliente'])</div>
+                                    </div>
                                 </div>
-                            </div>
-
-                            <div class="min-w-0" style="padding: 16px 20px; border: 2px solid #fde68a; border-radius: 12px; background-color: #fffbeb;">
-                                <h3 class="mb-4 flex items-center gap-3 text-base font-bold text-slate-900">
-                                    <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style="background-color: #fef3c7; color: #d97706;">
-                                        <i data-lucide="message-circle" class="h-5 w-5" aria-hidden="true"></i>
-                                    </span>
-                                    Comentarios de la Cotización
-                                </h3>
-                                @if($cotizacionesComentarios->isNotEmpty())
-                                    <ol class="m-0 space-y-1 pl-5 text-sm text-slate-700">
-                                        @foreach($cotizacionesComentarios as $comentario)
-                                            @if(!empty($comentario->comentario))
-                                                <li class="mb-3 list-decimal break-words">{{ $comentario->comentario }}</li>
-                                            @endif
-                                        @endforeach
-                                    </ol>
-                                @else
-                                    <div class="pl-5 text-sm text-slate-600">No hay comentarios</div>
-                                @endif
-                            </div>
-                        @endforeach
+                                <div class="min-w-0" style="padding: 16px 20px; border: 2px solid #fde68a; border-radius: 12px; background-color: #fffbeb;">
+                                    <h3 class="mb-4 flex items-center gap-3 text-base font-bold text-slate-900">
+                                        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style="background-color: #fef3c7; color: #d97706;">
+                                            <i data-lucide="message-circle" class="h-5 w-5" aria-hidden="true"></i>
+                                        </span>
+                                        Comentarios de la Cotización
+                                    </h3>
+                                    @if($cotizacionesComentarios->isNotEmpty())
+                                        <ol class="m-0 space-y-1 pl-5 text-sm text-slate-700">
+                                            @foreach($cotizacionesComentarios as $comentario)
+                                                @if(!empty($comentario->comentario))
+                                                    <li class="mb-3 list-decimal break-words">{{ $comentario->comentario }}</li>
+                                                @endif
+                                            @endforeach
+                                        </ol>
+                                    @else
+                                        <div class="pl-5 text-sm text-slate-600">No hay comentarios</div>
+                                    @endif
+                                </div>
+                            @endforeach
+                        </div>
                     </div>
-                </div>
-                @include('vistas._ticket-contacto')
-
+                    @include('vistas._ticket-contacto')
+                @endif
+            @if(isset($cotizaciones) && count($cotizaciones) > 0)
                 <h2 class="mb-3 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
                     <i data-lucide="list-checks" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true"></i>
                     Resumen de Asignaciones
                 </h2>
-                @if(isset($equipamiento) && count($equipamiento) > 0)
+                @if(count($programmedAssignments ?? []) > 0)
                     @php
-                        $assignmentCategoryDefinitions = [
-                            'plan' => ['label' => 'Planes', 'width' => 360],
-                            'servicio' => ['label' => 'Servicios', 'width' => 380],
-                            'producto' => ['label' => 'Productos / IMEI', 'width' => 420],
-                            'sensor' => ['label' => 'Sensores / IMEI', 'width' => 420],
-                            'accesorio' => ['label' => 'Accesorios / IMEI', 'width' => 420],
-                        ];
-                        $usedAssignmentCategories = [];
-                        foreach ($equipamiento as $equipmentRow) {
-                            for ($unitIndex = 0; $unitIndex < (int) $equipmentRow->cantidad; $unitIndex++) {
-                                $selectedAssignments = $equipmentRow->planes_seleccionados[$unitIndex] ?? [];
-                                foreach (is_array($selectedAssignments) ? $selectedAssignments : [] as $selectedId) {
-                                    [$serviceId] = array_pad(explode('_', (string) $selectedId, 2), 2, '');
-                                    $assignedService = collect($servicios ?? [])->firstWhere('iddetalleCotizacion', $serviceId);
-                                    if (!$assignedService) continue;
-
-                                    $assignedCategory = \App\Support\TicketAssignmentCategory::forService(
-                                        $assignedService->tipo_nombre ?? null,
-                                        $assignedService->usaRedMovil ?? null
-                                    );
-                                    $usedAssignmentCategories[$assignedCategory] = true;
-                                }
-                            }
-                        }
-                        $visibleAssignmentCategories = array_intersect_key(
-                            $assignmentCategoryDefinitions,
-                            $usedAssignmentCategories
-                        );
-                        $summaryTableWidth = 980;
-                        foreach ($visibleAssignmentCategories as $categoryDefinition) {
-                            $summaryTableWidth += $categoryDefinition['width'];
-                        }
+                        $hasFuelCsvColumn = !empty($fuelCsvByPlate);
+                        $summaryTableWidth = 1320 + ($hasFuelCsvColumn ? 260 : 0);
                     @endphp
                     <div class="mb-6 w-full min-w-0 max-w-full overflow-hidden rounded-3xl border border-slate-300 bg-slate-50 shadow-sm">
                         <div class="w-full min-w-0 max-w-full overflow-x-auto overscroll-x-contain">
                             <table class="w-full table-fixed text-left text-sm text-slate-600" style="min-width: {{ $summaryTableWidth }}px;">
                                 <thead class="bg-slate-200 text-xs uppercase tracking-[0.16em] text-slate-700">
                                     <tr>
-                                        <th class="whitespace-nowrap px-4 py-3" style="width: 300px;">Producto / IMEI</th>
-                                        <th class="whitespace-nowrap px-4 py-3" style="width: 220px;">Placa / Vehículo</th>
-                                        <th class="whitespace-nowrap px-4 py-3" style="width: 240px;">Número Telefónico</th>
-                                        <th class="whitespace-nowrap px-4 py-3" style="width: 220px;">Plataforma</th>
-                                        @foreach($visibleAssignmentCategories as $definition)
-                                            <th class="whitespace-nowrap px-4 py-3" style="width: {{ $definition['width'] }}px;">{{ $definition['label'] }}</th>
-                                        @endforeach
+                                        <th class="whitespace-nowrap px-4 py-3" style="width: 140px;">Placa</th>
+                                        <th class="whitespace-nowrap px-4 py-3" style="width: 180px;">Vehículo</th>
+                                        <th class="whitespace-nowrap px-4 py-3" style="width: 260px;">Servicio</th>
+                                        <th class="whitespace-nowrap px-4 py-3" style="width: 280px;">Sensores / IMEI</th>
+                                        <th class="whitespace-nowrap px-4 py-3" style="width: 280px;">Accesorios / IMEI</th>
+                                        <th class="whitespace-nowrap px-4 py-3" style="width: 140px;">Estado</th>
+                                        @if($hasFuelCsvColumn)
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: 260px;">Tabla combustible (CSV)</th>
+                                        @endif
                                     </tr>
                                 </thead>
-                                <tbody>
-                                    @foreach($equipamiento as $item)
-                                        @for($i = 0; $i < (int) $item->cantidad; $i++)
-                                            @php
-                                                $unitKey = (string) $item->iddetalleCotizacion . ':' . $i;
-                                                $imeiRaw = trim((string) ($item->imeis_seleccionados[$i] ?? ''));
-                                                $placaRaw = trim((string) ($item->placas_seleccionadas[$i] ?? ''));
-                                                $numeroRaw = trim((string) ($item->numeros_seleccionados[$i] ?? ''));
-                                                $planIds = $item->planes_seleccionados[$i] ?? [];
-                                                $assignedByCategory = [
-                                                    'plan' => [],
-                                                    'servicio' => [],
-                                                    'producto' => [],
-                                                    'sensor' => [],
-                                                    'accesorio' => [],
-                                                ];
-
-                                                foreach (is_array($planIds) ? $planIds : [] as $planId) {
-                                                    [$detailId, $unitIndex] = array_pad(explode('_', (string) $planId, 2), 2, '');
-                                                    $service = collect($servicios ?? [])->firstWhere('iddetalleCotizacion', $detailId);
-                                                    if (!$service) continue;
-
-                                                    $category = \App\Support\TicketAssignmentCategory::forService(
-                                                        $service->tipo_nombre ?? null,
-                                                        $service->usaRedMovil ?? null
-                                                    );
-                                                    $period = $category === 'plan'
-                                                        ? \App\Support\ServicePeriod::label($service->periodo ?? null)
-                                                        : '';
-                                                    $assignment = [
-                                                        'producto' => (string) $service->producto . ($period !== '' ? ' - ' . $period : ''),
-                                                        'imei' => null,
-                                                        'plataforma' => $category === 'plan' ? trim((string) ($service->plataforma ?? '')) : '',
-                                                    ];
-
-                                                    if (in_array($category, ['producto', 'sensor', 'accesorio'], true)) {
-                                                        $componentKey = $detailId . '_' . (int) $unitIndex;
-                                                        $componentList = $category === 'producto'
-                                                            ? ($componentAssignments['products'] ?? [])
-                                                            : ($category === 'sensor'
-                                                                ? ($componentAssignments['sensors'] ?? [])
-                                                                : ($componentAssignments['accessories'] ?? []));
-                                                        $component = collect($componentList)->first(function ($entry) use ($componentKey, $item, $i) {
-                                                            return $entry['key'] === $componentKey
-                                                                && $entry['equipmentDetailId'] === (string) $item->iddetalleCotizacion
-                                                                && $entry['equipmentIndex'] === $i;
-                                                        });
-                                                        $assignment['imei'] = trim((string) ($component['selectedImei'] ?? '')) ?: 'No asignado';
-                                                    }
-
-                                                    $assignedByCategory[$category][] = $assignment;
+                                <tbody class="divide-y divide-slate-200 bg-white">
+                                    @foreach($programmedAssignments as $assignment)
+                                        @php
+                                            $vehicleName = trim(implode(' ', array_filter([
+                                                $assignment['vehicle_brand'] ?? '',
+                                                $assignment['vehicle_model'] ?? '',
+                                            ])));
+                                            $sensorDevices = [];
+                                            $accessoryDevices = [];
+                                            foreach ($assignment['devices'] ?? [] as $device) {
+                                                $deviceType = mb_strtolower(trim((string) ($device['type'] ?? '')), 'UTF-8');
+                                                if (str_contains($deviceType, 'sensor')) {
+                                                    $sensorDevices[] = $device;
+                                                } else {
+                                                    $accessoryDevices[] = $device;
                                                 }
-
-                                                $platforms = collect($assignedByCategory['plan'])
-                                                    ->pluck('plataforma')
-                                                    ->filter()
-                                                    ->unique()
-                                                    ->values();
-                                            @endphp
-                                            @continue(isset($activeEquipmentUnitKeys)
-                                                && !in_array($unitKey, $activeEquipmentUnitKeys, true))
-                                            <tr class="border-t border-slate-300 bg-white">
-                                                <td class="px-2 py-2 text-slate-900">
-                                                    <div class="font-semibold">{{ $item->producto }}</div>
-                                                    <div class="mt-1 inline-flex max-w-full flex-wrap items-center gap-1 text-sm text-slate-900">
-                                                        <span>IMEI: {{ $imeiRaw !== '' ? $imeiRaw : 'No asignado' }}</span>
-                                                        <span role="button" tabindex="0" class="inline-flex cursor-pointer rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary" data-copy-value="{{ $imeiRaw !== '' ? $imeiRaw : 'No asignado' }}" aria-label="Copiar IMEI" title="Copiar IMEI">
-                                                            <i data-lucide="copy" class="h-4 w-4" aria-hidden="true"></i>
-                                                        </span>
-                                                        <span class="text-xs text-green-700" data-copy-feedback aria-live="polite"></span>
-                                                    </div>
-                                                </td>
-                                                <td class="px-2 py-2 text-slate-900">
-                                                    <div class="inline-flex max-w-full flex-wrap items-center gap-1">
-                                                        <span>{{ $placaRaw !== '' ? $placaRaw : 'Falta placa' }}</span>
-                                                        <span role="button" tabindex="0" class="inline-flex cursor-pointer rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary" data-copy-value="{{ $placaRaw !== '' ? $placaRaw : 'Falta placa' }}" aria-label="Copiar placa" title="Copiar placa">
-                                                            <i data-lucide="copy" class="h-4 w-4" aria-hidden="true"></i>
-                                                        </span>
-                                                        <span class="text-xs text-green-700" data-copy-feedback aria-live="polite"></span>
-                                                    </div>
-                                                </td>
-                                                <td class="px-2 py-2 text-slate-900">
-                                                    <div class="inline-flex max-w-full flex-wrap items-center gap-1">
-                                                        <span>{{ $numeroRaw !== '' ? $numeroRaw : 'Sin número' }}</span>
-                                                        <span role="button" tabindex="0" class="inline-flex cursor-pointer rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary" data-copy-value="{{ $numeroRaw !== '' ? $numeroRaw : 'Sin número' }}" aria-label="Copiar número" title="Copiar número">
-                                                            <i data-lucide="copy" class="h-4 w-4" aria-hidden="true"></i>
-                                                        </span>
-                                                        <span class="text-xs text-green-700" data-copy-feedback aria-live="polite"></span>
-                                                    </div>
-                                                </td>
-                                                <td class="px-2 py-2 align-top text-slate-900">
-                                                    @if($platforms->isEmpty())
-                                                        <span class="text-slate-500">Sin plataforma</span>
-                                                    @else
-                                                        <ul class="m-0 list-none space-y-1 p-0">
-                                                            @foreach($platforms as $platform)
-                                                                <li class="break-words font-bold mb-1">{{ $platform }}</li>
-                                                            @endforeach
-                                                        </ul>
-                                                    @endif
-                                                </td>
-                                                @foreach($visibleAssignmentCategories as $category => $definition)
-                                                    <td class="px-2 py-2 align-top">
-                                                        @if($assignedByCategory[$category] === [])
-                                                            <span class="text-slate-500">Sin {{ mb_strtolower($definition['label'], 'UTF-8') }}</span>
-                                                        @else
-                                                            <ul class="m-0 list-none space-y-1 p-0">
-                                                                @foreach($assignedByCategory[$category] as $assignment)
-                                                                    <li class="mb-2 break-words text-slate-700">
-                                                                        <div class="font-semibold">{{ $assignment['producto'] }}</div>
-                                                                        @if($assignment['imei'] !== null)
-                                                                            <div class="inline-flex max-w-full flex-wrap items-center gap-1 text-sm text-slate-900">
-                                                                                <span>IMEI: {{ $assignment['imei'] }}</span>
-                                                                                <span role="button" tabindex="0" class="inline-flex cursor-pointer rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary" data-copy-value="{{ $assignment['imei'] }}" aria-label="Copiar IMEI" title="Copiar IMEI">
-                                                                                    <i data-lucide="copy" class="h-4 w-4" aria-hidden="true"></i>
-                                                                                </span>
-                                                                                <span class="text-xs text-green-700" data-copy-feedback aria-live="polite"></span>
-                                                                            </div>
-                                                                        @endif
-                                                                    </li>
-                                                                @endforeach
-                                                            </ul>
-                                                        @endif
-                                                    </td>
+                                            }
+                                            $plateKey = mb_strtoupper(trim((string) ($assignment['plate'] ?? '')));
+                                            $fuelCsvComponents = $fuelCsvByPlate[$plateKey] ?? [];
+                                            $isFinalized = ($assignment['status'] ?? '') === 'Finalizado';
+                                        @endphp
+                                        <tr class="border-t border-slate-300 bg-white align-top">
+                                            <td class="break-words px-4 py-3 font-bold text-slate-900">
+                                                @include('vistas._copyable_value', ['value' => $assignment['plate'] ?: 'Sin placa', 'label' => 'placa'])
+                                            </td>
+                                            <td class="break-words px-4 py-3 text-slate-800">
+                                                {{ $vehicleName !== '' ? $vehicleName : 'Sin datos del vehículo' }}
+                                            </td>
+                                            <td class="break-words px-4 py-3 text-slate-800">
+                                                @foreach($assignment['services'] ?? [$assignment['service_name'] ?? 'Servicio'] as $serviceName)
+                                                    <div class="mb-1 last:mb-0">{{ $serviceName }}</div>
                                                 @endforeach
-                                            </tr>
-                                        @endfor
+                                            </td>
+                                            <td class="break-words px-4 py-3">
+                                                @forelse($sensorDevices as $device)
+                                                    <div class="mb-2 last:mb-0">
+                                                        <div class="font-semibold text-slate-900">{{ trim((string) ($device['product'] ?? '')) ?: 'Sensor' }}</div>
+                                                        @if(!empty($device['identifier']))
+                                                            <div class="text-xs text-slate-600">IMEI: @include('vistas._copyable_value', ['value' => $device['identifier'], 'label' => 'IMEI'])</div>
+                                                        @endif
+                                                    </div>
+                                                @empty
+                                                    <span class="text-slate-400">—</span>
+                                                @endforelse
+                                            </td>
+                                            <td class="break-words px-4 py-3">
+                                                @forelse($accessoryDevices as $device)
+                                                    <div class="mb-2 last:mb-0">
+                                                        <div class="font-semibold text-slate-900">{{ trim((string) ($device['product'] ?? '')) ?: 'Accesorio' }}</div>
+                                                        @if(!empty($device['identifier']))
+                                                            <div class="text-xs text-slate-600">IMEI: @include('vistas._copyable_value', ['value' => $device['identifier'], 'label' => 'IMEI'])</div>
+                                                        @endif
+                                                    </div>
+                                                @empty
+                                                    <span class="text-slate-400">—</span>
+                                                @endforelse
+                                            </td>
+                                            <td class="px-4 py-3">
+                                                <span class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold {{ $isFinalized ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800' }}">
+                                                    {{ $assignment['status'] ?? 'En proceso' }}
+                                                </span>
+                                            </td>
+                                            @if($hasFuelCsvColumn)
+                                                <td class="break-words px-4 py-3 align-top">
+                                                    @forelse($fuelCsvComponents as $fuelCsvComponent)
+                                                        <div class="mb-2 last:mb-0">
+                                                            <div class="text-xs font-normal text-slate-800">{{ $fuelCsvComponent['label'] }}</div>
+                                                            @if(!empty($fuelCsvComponent['downloadUrl']))
+                                                                <a href="{{ $fuelCsvComponent['downloadUrl'] }}"
+                                                                    class="inline-flex items-center gap-1 font-medium text-primary underline"
+                                                                    aria-label="Descargar tabla CSV de combustible: {{ $fuelCsvComponent['label'] }}"
+                                                                    download>
+                                                                    <i data-lucide="download" class="h-4 w-4" aria-hidden="true"></i>
+                                                                    Descargar {{ $fuelCsvComponent['fileName'] }}
+                                                                </a>
+                                                            @else
+                                                                <span class="text-xs font-medium text-danger">CSV pendiente</span>
+                                                            @endif
+                                                        </div>
+                                                    @empty
+                                                        <span class="text-slate-500">No aplica</span>
+                                                    @endforelse
+                                                </td>
+                                            @endif
+                                        </tr>
                                     @endforeach
                                 </tbody>
                             </table>
                         </div>
                     </div>
                 @else
-                    <div class="mb-6 text-base font-semibold text-slate-600">No hay equipamiento para confirmar.</div>
+                    <div class="mb-6 text-base font-semibold text-slate-600">No hay servicios programados para confirmar.</div>
                 @endif
                 {{-- Formulario de Finalización --}}
                 @include('vistas._previous_comments')

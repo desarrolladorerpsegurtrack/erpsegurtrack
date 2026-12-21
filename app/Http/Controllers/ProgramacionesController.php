@@ -40,6 +40,7 @@ class ProgramacionesController extends Controller
             ->orderBy('detail.fechaHoraInicioProgramada')
             ->get([
                 'detail.iddetalleOperacion',
+                'detail.assignment as assignmentKey',
                 'detail.operacion_idoperacion as operationId',
                 'detail.detalleCotizacion_iddetalleCotizacion as serviceId',
                 'detail.vehiculo_placa as plate',
@@ -100,7 +101,13 @@ class ProgramacionesController extends Controller
 
             return $row;
         });
-        $assignmentKey = fn (int|string $serviceId, string $plate): string => (int) $serviceId.'|'.mb_strtoupper(trim($plate));
+        $assignmentKey = fn (
+            int|string $serviceId,
+            string $plate,
+            ?string $sourceAssignmentKey = null
+        ): string => trim((string) $sourceAssignmentKey) !== ''
+            ? 'assignment|'.trim((string) $sourceAssignmentKey)
+            : (int) $serviceId.'|'.mb_strtoupper(trim($plate));
         $assignmentsByOperation = $rows->pluck('operationId')
             ->unique()
             ->mapWithKeys(function (int|string $operationId) use ($assignmentKey, $programmingService): array {
@@ -108,7 +115,11 @@ class ProgramacionesController extends Controller
 
                 return [
                     (int) $operationId => $assignments->keyBy(
-                        fn (array $assignment): string => $assignmentKey($assignment['service_id'], $assignment['plate'])
+                        fn (array $assignment): string => $assignmentKey(
+                            $assignment['service_id'],
+                            $assignment['plate'],
+                            $assignment['assignment_key'] ?? null
+                        )
                     )->all(),
                 ];
             });
@@ -120,6 +131,7 @@ class ProgramacionesController extends Controller
                 (int) $detail->operationId,
                 (int) $detail->serviceId,
                 mb_strtoupper(trim((string) $detail->plate)),
+                trim((string) ($detail->assignmentKey ?? '')),
                 $start,
                 $end,
             ]);
@@ -145,7 +157,11 @@ class ProgramacionesController extends Controller
                 ])->filter()->implode(' · ');
                 $assignment = [];
                 if ($detail->serviceId && $plate !== '') {
-                    $key = $assignmentKey($detail->serviceId, $plate);
+                    $key = $assignmentKey(
+                        $detail->serviceId,
+                        $plate,
+                        $detail->assignmentKey ?? null
+                    );
                     $assignment = $assignmentsByOperation->get((int) $detail->operationId, [])[$key] ?? [];
                 }
                 $start = Carbon::parse($details->min('fechaHoraInicio'));

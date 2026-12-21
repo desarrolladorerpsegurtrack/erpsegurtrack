@@ -42,7 +42,10 @@ class OperacionesController extends Controller
             })
             ->select(
                 'operacion.*',
+                'ticket.idticket as operationTicketId',
                 'ticket.pedidoReferencia as ticketPedidoReferencia',
+                'ticket.temp_data as ticketTempData',
+                'ticket.contacto_idcontacto as ticketContactId',
                 'tipooperacion.detalle as operationType',
                 'operation_schedule.detailFechaHoraInicio',
                 'operation_schedule.detailFechaHoraFin'
@@ -140,8 +143,25 @@ class OperacionesController extends Controller
             ->contains(fn ($role): bool => mb_strtolower(trim((string) $role)) === 'admin')
             || $operationPermissions->contains('atender');
 
-        $items->getCollection()->transform(function ($row) use ($quotes, $canAttendOperations): object {
+        $items->getCollection()->transform(function ($row) use (
+            $quotes,
+            $canAttendOperations,
+            $programacionService
+        ): object {
             $reference = trim((string) ($row->ticketPedidoReferencia ?? ''));
+            $ticket = (object) [
+                'idticket' => (int) $row->operationTicketId,
+                'pedidoReferencia' => $reference,
+                'temp_data' => $row->ticketTempData,
+                'contacto_idcontacto' => $row->ticketContactId,
+            ];
+            $progress = $programacionService->serviceProgress($ticket, (int) $row->idoperacion);
+            $row->serviceProgress = sprintf(
+                '<span data-operation-progress="%d">%d de %d</span>',
+                (int) $row->idoperacion,
+                $progress['scheduled'],
+                $progress['total']
+            );
             $matchingQuotes = $quotes->filter(fn ($quote) => (string) $quote->nroCotizacion === $reference || (string) $quote->batch_id === $reference
             );
             $quoteNumbers = $matchingQuotes->pluck('nroCotizacion')->filter()->unique()->implode(', ');
@@ -231,6 +251,7 @@ class OperacionesController extends Controller
                 ['key' => 'coordinador', 'label' => 'Coordinador', 'type' => 'text'],
                 ['key' => 'fechaHoraInicio', 'label' => 'Fecha Inicio', 'type' => 'text'],
                 ['key' => 'fechaHoraFin', 'label' => 'Fecha Fin', 'type' => 'text'],
+                ['key' => 'serviceProgress', 'label' => 'Avance', 'type' => 'custom'],
                 ['key' => 'estadoBadge', 'label' => 'Estado', 'type' => 'custom'],
                 ['key' => 'attendAction', 'label' => 'Acciones', 'type' => 'custom'],
             ],
@@ -348,6 +369,7 @@ class OperacionesController extends Controller
             'services' => ['required', 'array', 'min:1'],
             'services.*.service_id' => ['required', 'integer'],
             'services.*.vehicle_plate' => ['required', 'string', 'max:20'],
+            'services.*.assignment_key' => ['nullable', 'string', 'max:64'],
             'services.*.technicians' => ['required', 'array', 'min:1'],
             'services.*.technicians.*' => ['required', 'string', 'max:20'],
             'latitude' => ['required', 'numeric', 'between:-90,90'],
@@ -389,6 +411,7 @@ class OperacionesController extends Controller
     ): JsonResponse {
         $validated = $request->validate([
             'service_id' => ['required', 'integer', 'min:1'],
+            'assignment_key' => ['nullable', 'string', 'max:64'],
             'plate' => ['required', 'string', 'max:20'],
             'status' => ['required', 'in:0,1,2'],
         ]);
@@ -397,7 +420,9 @@ class OperacionesController extends Controller
             $operationId,
             (int) $validated['service_id'],
             trim($validated['plate']),
-            (string) $validated['status']
+            (string) $validated['status'],
+            true,
+            isset($validated['assignment_key']) ? (string) $validated['assignment_key'] : null
         ));
     }
 

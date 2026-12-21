@@ -267,16 +267,16 @@
                     <div class="overflow-auto xl:overflow-visible">
                         @php
                             $ticketColumnWidths = [
-                                'idticket' => '5%',
-                                'cliente' => '13%',
-                                'usuarioEmisor' => '8%',
-                                'etapa_pendiente' => '14%',
-                                'etapa_realizada' => '15%',
-                                'tipo_operacion' => '6%',
-                                'doc_referencia' => '8%',
-                                'fechaHoraRegistro' => '9%',
-                                'fecha_ultima_modificacion' => '10%',
-                                'estado' => '7%',
+                                'idticket' => '4%',
+                                'cliente' => '15%',
+                                'usuarioEmisor' => '5%',
+                                'etapa_pendiente' => '13%',
+                                'etapa_realizada' => '13%',
+                                'tipo_operacion' => '4%',
+                                'doc_referencia' => '5%',
+                                'fechaHoraRegistro' => '8%',
+                                'fecha_ultima_modificacion' => '7%',
+                                'estado' => '6%',
                             ];
                         @endphp
                         <table data-tw-merge="" class="w-full table-fixed text-left" style="width: 100%; min-width: 1350px; table-layout: fixed;">
@@ -308,7 +308,7 @@
                                                 </div>
                                             </td>
                                         @else
-                                            <td data-tw-merge="" class="px-0.5 border-b dark:border-darkmode-300 border-t border-slate-200/60 bg-slate-200 py-2 font-medium text-slate-700 @if(in_array(($column['key'] ?? ''), ['etapa_pendiente', 'etapa_realizada'], true)) ticket-stage-header @endif @if(!empty($column['wrap'] ?? false)) w-[38%] @endif" style="@if(($column['key'] ?? '') === 'etapa_pendiente') background-color: #b91c1c !important; color: #ffffff !important; @elseif(($column['key'] ?? '') === 'etapa_realizada') background-color: #b91c1c !important; color: #ffffff !important; @endif">
+                                            <td data-tw-merge="" class="px-0.5 border-b dark:border-darkmode-300 border-t border-slate-200/60 bg-slate-200 px-2 py-2 font-medium text-slate-700 @if(in_array(($column['key'] ?? ''), ['etapa_pendiente', 'etapa_realizada'], true)) ticket-stage-header @endif @if(!empty($column['wrap'] ?? false)) w-[38%] @endif" style="@if(($column['key'] ?? '') === 'etapa_pendiente') background-color: #b91c1c !important; color: #ffffff !important; @elseif(($column['key'] ?? '') === 'etapa_realizada') background-color: #b91c1c !important; color: #ffffff !important; @endif">
                                                 <div class="{{ ($column['key'] ?? '') === 'tipo_operacion' ? 'th-sort th-sort--center' : 'th-sort' }}" role="button" tabindex="0" data-sort-index="{{ $sortColumnIndex }}" aria-label="Ordenar {{ $column['label'] }}">
                                                     <span class="th-sort__label">{{ $column['label'] }}</span>
                                                     <span class="th-sort__icon" aria-hidden="true"></span>
@@ -336,7 +336,7 @@
                                                 $operationCode = mb_strtoupper(trim((string) (data_get($row, 'tipo_operacion') ?? '')));
                                                 $operationCellStyles = \App\Support\OperationTypeStyle::inlineStyles($operationCode);
                                             @endphp
-                                            <td data-tw-merge="" title="{{ data_get($row, $column['key']) ?? '-' }}" class="px-0.5 border-b dark:border-darkmode-300 border-dashed py-2 dark:bg-darkmode-600 @if(in_array(($column['key'] ?? ''), ['estado', 'tipo_operacion'], true)) text-center align-middle @endif" style="max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; @if(($column['key'] ?? '') === 'etapa_pendiente') background-color: #fed7aa !important; @elseif(($column['key'] ?? '') === 'etapa_realizada') background-color: #bfdbfe !important; @elseif(($column['key'] ?? '') === 'tipo_operacion') {{ $operationCellStyles }} @endif">
+                                            <td data-tw-merge="" title="{{ data_get($row, $column['key']) ?? '-' }}" class="px-0.5 border-b dark:border-darkmode-300 border-dashed py-2 px-2 dark:bg-darkmode-600 @if(in_array(($column['key'] ?? ''), ['estado', 'tipo_operacion'], true)) text-center align-middle @endif" style="max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; @if(($column['key'] ?? '') === 'etapa_pendiente') background-color: #fed7aa !important; @elseif(($column['key'] ?? '') === 'etapa_realizada') background-color: #bfdbfe !important; @elseif(($column['key'] ?? '') === 'tipo_operacion') {{ $operationCellStyles }} @endif">
                                                 @switch($column['type'] ?? 'text')
                                                     @case('text')
                                                         @if(($column['key'] ?? '') === 'etapa_realizada')
@@ -601,7 +601,9 @@
                             const option = vista.disponible
                                 ? document.createElement('a')
                                 : document.createElement('button');
-                            const looksLocked = Number(vista.orden) === 4 && !result.vista3RealizadaOParcial;
+                            const looksLocked = !result.isAccessoryInstallation &&
+                                Number(vista.orden) === 4 &&
+                                !result.vista3RealizadaOParcial;
                             option.className = 'block w-full px-3 py-1.5 text-left text-sm text-slate-800 hover:bg-slate-100' +
                                 (vista.disponible ? '' : ' cursor-not-allowed opacity-50') +
                                 (looksLocked ? ' cursor-not-allowed opacity-50' : '');

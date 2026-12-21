@@ -8,6 +8,7 @@ use App\Services\VehicleComponentService;
 use App\Support\ResourceLock;
 use App\Support\ServicePeriod;
 use App\Support\TicketTempDataReservations;
+use App\Support\TicketVista6Exclusions;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -2269,20 +2270,32 @@ class ServicioClienteController extends Controller
                 continue;
             }
 
+            $excludedUnitLookup = array_fill_keys(
+                TicketVista6Exclusions::equipmentUnitKeys($tempData),
+                true
+            );
+            $excludedComponentLookup = TicketVista6Exclusions::componentKeyLookup($tempData);
             foreach (['imeis' => 'imeis', 'component_imeis' => 'imeis', 'numeros' => 'numbers'] as $field => $resourceType) {
-                $values = $tempData[$field] ?? [];
-                if (!is_array($values)) {
-                    continue;
-                }
-
-                foreach (collect($values)->flatten() as $value) {
-                    if (!is_scalar($value)) {
+                foreach (is_array($tempData[$field] ?? null) ? $tempData[$field] : [] as $detailId => $units) {
+                    if (!is_array($units)) {
                         continue;
                     }
 
-                    $normalized = $this->normalizeReservationKey($value);
-                    if ($normalized !== '') {
-                        $reserved[$resourceType][$normalized] = true;
+                    foreach ($units as $unitIndex => $value) {
+                        $reservationKey = (string) $detailId . ':' . (string) $unitIndex;
+                        if (($field === 'component_imeis' && isset($excludedComponentLookup[$reservationKey]))
+                            || ($field !== 'component_imeis' && isset($excludedUnitLookup[$reservationKey]))) {
+                            continue;
+                        }
+                        foreach (is_array($value) ? $value : [$value] as $resourceValue) {
+                            if (!is_scalar($resourceValue)) {
+                                continue;
+                            }
+                            $normalized = $this->normalizeReservationKey($resourceValue);
+                            if ($normalized !== '') {
+                                $reserved[$resourceType][$normalized] = true;
+                            }
+                        }
                     }
                 }
             }
@@ -2293,6 +2306,9 @@ class ServicioClienteController extends Controller
                 }
 
                 foreach ($units as $unitIndex => $assignments) {
+                    if (isset($excludedUnitLookup[(string) $equipmentId . ':' . (string) $unitIndex])) {
+                        continue;
+                    }
                     $plate = $this->normalizeReservationKey($tempData['placas'][$equipmentId][$unitIndex] ?? '');
                     if ($plate === '') {
                         continue;

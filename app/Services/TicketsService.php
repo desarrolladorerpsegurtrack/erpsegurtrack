@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use App\Support\TicketVista6Exclusions;
 
 class TicketsService
 {
@@ -187,8 +188,10 @@ class TicketsService
                 FILTER_VALIDATE_BOOLEAN
             ) || collect($viewData['credentialServices'] ?? [])->isNotEmpty())
                 && $this->completeEquipmentUnitKeys($viewData, $submitted) !== [],
-            7 => $this->hasCompleteEquipmentAssignments($viewData, ['imeis', 'placas', 'numeros'], $submitted)
-                && $this->hasCompleteComponentAssignments($viewData, $submitted),
+            7 => (empty($viewData['activeEquipmentUnitKeys'])
+                    && TicketVista6Exclusions::equipmentUnitKeys((array) ($viewData['tempData'] ?? [])) !== [])
+                || ($this->hasCompleteEquipmentAssignments($viewData, ['imeis', 'placas', 'numeros'], $submitted)
+                    && $this->hasCompleteComponentAssignments($viewData, $submitted)),
             6 => collect($viewData['programmedAssignments'] ?? [])->isNotEmpty(),
             default => false,
         };
@@ -769,6 +772,7 @@ class TicketsService
             ->all();
         $imeisByDevice = collect([]);
         if (!empty($deviceIds)) {
+            $releasedOperationDetailIds = $this->releasedOperationDetailIds();
             $imeisByDevice = DB::table('elementoalmacen')
                 ->whereIn('dispositivo_iddispositivo', $deviceIds)
                 ->whereIn('estado', [1, 2, 4])
@@ -786,7 +790,7 @@ class TicketsService
                         ->where('dsd.estado', 1)
                         ->where('sc.estado', 'activo');
                 })
-                ->whereNotExists(function ($query): void {
+                ->whereNotExists(function ($query) use ($releasedOperationDetailIds): void {
                     $query->select(DB::raw(1))
                         ->from('complementoOperacion as co')
                         ->join('detalleOperacion as dop', 'dop.iddetalleOperacion', '=', 'co.detalleOperacion_iddetalleOperacion')
@@ -797,6 +801,9 @@ class TicketsService
                             DB::raw("LOWER(COALESCE(reserved_ticket.estado, ''))"),
                             ['cancelado', 'anulado']
                         );
+                    if ($releasedOperationDetailIds !== []) {
+                        $query->whereNotIn('dop.iddetalleOperacion', $releasedOperationDetailIds);
+                    }
                 })
                 ->orderBy('imei')
                 ->get(['dispositivo_iddispositivo', 'imei'])
@@ -1323,6 +1330,7 @@ class TicketsService
             ->filter(fn ($assignment) => !empty($assignment['ready']))
             ->values()
             ->all();
+        $unfilteredActiveBatchRows = $activeBatchRows;
         if ($vistaId === 8) {
             $assignmentRows = $pendingAssignmentRows;
         } elseif ($vistaId !== 13) {
@@ -1484,11 +1492,18 @@ class TicketsService
             $extraData['accessoryInstallationDispatchComponents'] = $dispatchData['components'];
             $extraData['accessoryInstallationDispatchError'] = $dispatchData['error'];
             $extraData['accessoryInstallationReviewRows'] = $dispatchData['rows'];
+            $scheduledSourceRows = match ($vistaId) {
+                13 => $allAssignmentRows,
+                12 => $unfilteredActiveBatchRows,
+                default => $activeBatchRows,
+            };
             $extraData['accessoryInstallationScheduledRows'] = $this->buildAccessoryInstallationScheduledRows(
                 $ticketId,
-                $vistaId === 13 ? $allAssignmentRows : $activeBatchRows,
-                $categorizedItems
+                $scheduledSourceRows,
+                $categorizedItems,
+                $decodedTempData
             );
+            $extraData['programmedAssignments'] = $extraData['accessoryInstallationScheduledRows'];
             $extraData['accessoryInstallationHasPendingAssignments'] = $this->accessoryInstallationHasPendingAssignments(
                 $allAssignmentRows
             );
@@ -1516,29 +1531,6 @@ class TicketsService
         array $decodedTempData
     ): array {
         $empty = ['rows' => [], 'components' => [], 'error' => null];
-        $operation = DB::table('operacion')->where('ticket_idticket', $ticketId)->first(['idoperacion']);
-        if (!$operation) {
-            $empty['error'] = 'No se encontró la operación creada desde la Vista 8.';
-            return $empty;
-        }
-
-        $operationDetails = DB::table('detalleOperacion')
-            ->where('operacion_idoperacion', $operation->idoperacion)
-            ->orderBy('iddetalleOperacion')
-            ->get([
-                'iddetalleOperacion',
-                'detalleCotizacion_iddetalleCotizacion',
-                'vehiculo_placa',
-            ]);
-        if ($operationDetails->isEmpty()) {
-            $empty['error'] = 'La operación no tiene vehículos o elementos registrados para despachar.';
-            return $empty;
-        }
-
-        $detailQueues = $operationDetails
-            ->groupBy(fn ($detail) => (int) $detail->detalleCotizacion_iddetalleCotizacion . '|'
-                . mb_strtoupper(trim((string) $detail->vehiculo_placa)))
-            ->map(fn ($details) => $details->values());
         $itemsByKey = collect($categorizedItems['sensors'] ?? [])
             ->mapWithKeys(fn ($item) => [(string) $item->assignment_key => [
                 'item' => $item,
@@ -1549,17 +1541,14 @@ class TicketsService
                     'item' => $item,
                     'category' => 'accessories',
                 ]]));
+        $serviceItemsByKey = collect($categorizedItems['services'] ?? [])
+            ->keyBy(fn ($item) => (string) $item->assignment_key);
 
         $operationKey = 'operation_' . self::ACCESSORY_INSTALLATION_OPERATION_ID;
         $view9Data = data_get($decodedTempData, $operationKey . '.view_9', []);
         $savedImeis = is_array($view9Data['component_imeis'] ?? null)
             ? $view9Data['component_imeis']
             : [];
-        $existingImeisByDetail = DB::table('complementoOperacion')
-            ->whereIn('detalleOperacion_iddetalleOperacion', $operationDetails->pluck('iddetalleOperacion'))
-            ->get(['detalleOperacion_iddetalleOperacion', 'identificador'])
-            ->groupBy('detalleOperacion_iddetalleOperacion')
-            ->map(fn ($rows) => $rows->pluck('identificador')->filter()->values()->all());
 
         $reservedResources = $this->getReservedTempResources($ticketId);
         $deviceIds = $itemsByKey
@@ -1571,6 +1560,7 @@ class TicketsService
             ->all();
         $availableImeisByDevice = collect();
         if ($deviceIds !== []) {
+            $releasedOperationDetailIds = $this->releasedOperationDetailIds();
             $availableImeisByDevice = DB::table('elementoalmacen')
                 ->whereIn('dispositivo_iddispositivo', $deviceIds)
                 ->whereIn('estado', [1, 2, 4])
@@ -1588,7 +1578,7 @@ class TicketsService
                         ->where('dsd.estado', 1)
                         ->where('sc.estado', 'activo');
                 })
-                ->whereNotExists(function ($query): void {
+                ->whereNotExists(function ($query) use ($releasedOperationDetailIds): void {
                     $query->select(DB::raw(1))
                         ->from('complementoOperacion as co')
                         ->join('detalleOperacion as dop', 'dop.iddetalleOperacion', '=', 'co.detalleOperacion_iddetalleOperacion')
@@ -1599,6 +1589,9 @@ class TicketsService
                             DB::raw("LOWER(COALESCE(reserved_ticket.estado, ''))"),
                             ['cancelado', 'anulado']
                         );
+                    if ($releasedOperationDetailIds !== []) {
+                        $query->whereNotIn('dop.iddetalleOperacion', $releasedOperationDetailIds);
+                    }
                 })
                 ->orderBy('imei')
                 ->get(['dispositivo_iddispositivo', 'imei'])
@@ -1626,6 +1619,7 @@ class TicketsService
                 'platform' => trim((string) (
                     collect($existingVehicles)->firstWhere('placa', $plate)->plataforma ?? ''
                 )),
+                'services' => [],
                 'sensors' => [],
                 'accessories' => [],
             ];
@@ -1633,6 +1627,12 @@ class TicketsService
                 $assignmentKey = (string) $assignmentKey;
                 $entry = $itemsByKey->get($assignmentKey);
                 if (!$entry) {
+                    $serviceItem = $serviceItemsByKey->get($assignmentKey);
+                    if ($serviceItem) {
+                        $serviceName = trim((string) ($serviceItem->producto ?? ''))
+                            ?: trim((string) ($serviceItem->detalle ?? ''));
+                        $row['services'][] = $serviceName !== '' ? $serviceName : 'Servicio';
+                    }
                     continue;
                 }
 
@@ -1640,34 +1640,22 @@ class TicketsService
                 if (!preg_match('/^(\d+)_unit_(\d+)$/', $assignmentKey, $matches)) {
                     continue;
                 }
-                $detailQueueKey = (int) $matches[1] . '|' . mb_strtoupper($plate);
-                $detailQueue = $detailQueues->get($detailQueueKey);
-                if (!$detailQueue || $detailQueue->isEmpty()) {
-                    $empty['error'] = 'No se pudo asociar un sensor o accesorio con su detalle de operación.';
-                    return $empty;
-                }
-                $detailOperation = $detailQueue->shift();
-                $detailQueues->put($detailQueueKey, $detailQueue);
-
                 $detailId = (int) $matches[1];
                 $unitIndex = (int) $matches[2];
                 $savedImei = trim((string) data_get($savedImeis, $detailId . '.' . $unitIndex, ''));
-                $existingImeis = $existingImeisByDetail->get($detailOperation->iddetalleOperacion, []);
-                $selectedImei = $savedImei !== '' ? $savedImei : trim((string) ($existingImeis[0] ?? ''));
                 $availableImeis = $availableImeisByDevice->get((int) $item->almacen_idalmacen, []);
-                if ($selectedImei !== '' && !in_array($selectedImei, $availableImeis, true)) {
-                    $availableImeis[] = $selectedImei;
+                if ($savedImei !== '' && !in_array($savedImei, $availableImeis, true)) {
+                    $availableImeis[] = $savedImei;
                 }
 
                 $component = [
                     'detailId' => $detailId,
                     'unitIndex' => $unitIndex,
-                    'detailOperationId' => (int) $detailOperation->iddetalleOperacion,
                     'vehicle_plate' => $plate,
                     'almacenId' => (int) $item->almacen_idalmacen,
                     'product' => (string) ($item->producto ?? ''),
                     'category' => $entry['category'],
-                    'selectedImei' => $selectedImei,
+                    'selectedImei' => $savedImei,
                     'availableImeis' => array_values(array_unique($availableImeis)),
                 ];
                 $row[$entry['category']][] = $component;
@@ -1687,8 +1675,14 @@ class TicketsService
     private function buildAccessoryInstallationScheduledRows(
         int $ticketId,
         array $assignmentRows,
-        array $categorizedItems
+        array $categorizedItems,
+        array $decodedTempData = []
     ): array {
+        $tempDevicesByPlate = $this->accessoryInstallationTempDevicesByPlate(
+            $assignmentRows,
+            $categorizedItems,
+            $decodedTempData
+        );
         $operationId = DB::table('operacion')
             ->where('ticket_idticket', $ticketId)
             ->value('idoperacion');
@@ -1707,74 +1701,198 @@ class TicketsService
             return [];
         }
 
+        $detailColumns = [
+            'd.iddetalleOperacion',
+            'd.detalleCotizacion_iddetalleCotizacion as service_id',
+            'd.vehiculo_placa as plate',
+            'd.estado',
+            'd.observacion',
+            'd.locacion as location',
+            'd.coordenadas as coordinates',
+            'd.fechaHoraInicioProgramada as start',
+            'd.fechaHoraFinProgramada as end',
+            'a.detalle as product',
+            'a.usaRedMovil',
+            'te.nombre as type',
+            'vehicle.marca as vehicle_brand',
+            'vehicle.modelo as vehicle_model',
+            'technician.dniPersonal as technician_id',
+            'technician.nombre as technician_name',
+            'technician.apellido as technician_surname',
+            'co.identificador as identifier',
+            'co.marca as brand',
+            'co.modelo as model',
+        ];
+        if (Schema::hasColumn('detalleOperacion', 'imagen')) {
+            $detailColumns[] = 'd.imagen as imagePath';
+        }
+
         $details = DB::table('detalleOperacion as d')
             ->leftJoin('detallecotizacion as qd', 'qd.iddetalleCotizacion', '=', 'd.detalleCotizacion_iddetalleCotizacion')
             ->leftJoin('almacen as a', 'a.idalmacen', '=', 'qd.almacen_idalmacen')
             ->leftJoin('tipoelemento as te', 'te.idtipoElemento', '=', 'a.tipoElemento_idtipoElemento')
+            ->leftJoin('personal as technician', 'technician.dniPersonal', '=', 'd.tecnico')
+            ->leftJoin('vehiculo as vehicle', 'vehicle.placa', '=', 'd.vehiculo_placa')
             ->when(Schema::hasTable('complementoOperacion'), fn ($query) =>
                 $query->leftJoin('complementoOperacion as co', 'co.detalleOperacion_iddetalleOperacion', '=', 'd.iddetalleOperacion'))
             ->where('d.operacion_idoperacion', $operationId)
+            ->whereNotNull('d.tecnico')
             ->whereIn(DB::raw('UPPER(TRIM(d.vehiculo_placa))'), $plates)
             ->orderBy('d.iddetalleOperacion')
-            ->get([
-                'd.iddetalleOperacion',
-                'd.detalleCotizacion_iddetalleCotizacion as service_id',
-                'd.vehiculo_placa as plate',
-                'd.estado',
-                'd.observacion',
-                'd.fechaHoraInicioProgramada as start',
-                'd.fechaHoraFinProgramada as end',
-                'a.detalle as product',
-                'a.usaRedMovil',
-                'te.nombre as type',
-                'co.identificador as identifier',
-                'co.marca as brand',
-                'co.modelo as model',
-            ]);
+            ->get($detailColumns);
 
         $itemsById = collect($categorizedItems)
             ->flatten(1)
             ->keyBy(fn ($item) => (string) $item->iddetalleCotizacion);
+        $deviceIdentifiers = $details->pluck('identifier')
+            ->map(fn ($identifier): string => trim((string) $identifier))
+            ->filter()
+            ->unique()
+            ->values();
+        $deviceCatalog = collect();
+        if ($deviceIdentifiers->isNotEmpty()
+            && Schema::hasTable('elementoalmacen')
+            && Schema::hasTable('almacen')
+            && Schema::hasTable('tipoelemento')) {
+            $deviceCatalog = DB::table('elementoalmacen as stockDevice')
+                ->join('almacen as deviceProduct', 'deviceProduct.idalmacen', '=', 'stockDevice.dispositivo_iddispositivo')
+                ->leftJoin('tipoelemento as deviceType', 'deviceType.idtipoElemento', '=', 'deviceProduct.tipoElemento_idtipoElemento')
+                ->whereIn('stockDevice.imei', $deviceIdentifiers->all())
+                ->get([
+                    'stockDevice.imei as identifier',
+                    'deviceProduct.detalle as product',
+                    'deviceType.nombre as type',
+                ])
+                ->keyBy(fn (object $device): string => mb_strtoupper(trim((string) $device->identifier)));
+        }
 
         return $details
             ->filter(fn ($detail) => $detail->service_id !== null && trim((string) $detail->plate) !== '')
-            ->groupBy(fn ($detail) => (int) $detail->service_id . '|' . mb_strtoupper(trim((string) $detail->plate)))
-            ->map(function (Collection $group) use ($itemsById): array {
+            ->groupBy(fn ($detail) => mb_strtoupper(trim((string) $detail->plate)))
+            ->map(function (Collection $group) use ($itemsById, $deviceCatalog, $tempDevicesByPlate): array {
                 $first = $group->first();
                 $category = \App\Support\TicketAssignmentCategory::forService(
                     $first->type ?? null,
                     $first->usaRedMovil ?? null
                 );
-                $item = $itemsById->get((string) $first->service_id);
+                $plateKey = mb_strtoupper(trim((string) $first->plate));
+                $services = $group
+                    ->map(function ($detail) use ($itemsById): string {
+                        $item = $itemsById->get((string) $detail->service_id);
+                        return trim((string) ($detail->product ?? $item->producto ?? '')) ?: 'Elemento de cotización';
+                    })
+                    ->unique()
+                    ->values()
+                    ->all();
                 $devices = $group
                     ->filter(fn ($detail) => trim((string) ($detail->identifier ?? '')) !== '')
+                    ->unique(fn ($detail): string => mb_strtoupper(trim((string) $detail->identifier)))
                     ->map(fn ($detail): array => [
                         'identifier' => (string) $detail->identifier,
                         'brand' => (string) ($detail->brand ?? ''),
                         'model' => (string) ($detail->model ?? ''),
-                        'category' => $category,
+                        'product' => (string) ($deviceCatalog->get(
+                            mb_strtoupper(trim((string) $detail->identifier))
+                        )->product ?? ''),
+                        'type' => (string) ($deviceCatalog->get(
+                            mb_strtoupper(trim((string) $detail->identifier))
+                        )->type ?? ''),
                     ])
                     ->values()
                     ->all();
+                if ($devices === [] && isset($tempDevicesByPlate[$plateKey])) {
+                    $devices = $tempDevicesByPlate[$plateKey];
+                }
+                $allFinalized = $group->every(fn ($detail) => (string) $detail->estado === '2');
 
                 return [
-                    'completion_key' => (int) $first->service_id . '|' . mb_strtoupper(trim((string) $first->plate)),
+                    'completion_key' => $plateKey,
                     'service_id' => (int) $first->service_id,
-                    'service_name' => trim((string) ($first->product ?? $item->producto ?? '')) ?: 'Elemento de cotización',
+                    'service_name' => implode(', ', $services),
+                    'services' => $services,
                     'category' => $category,
                     'plate' => (string) $first->plate,
-                    'status' => $group->every(fn ($detail) => (string) $detail->estado === '2')
-                        ? 'Finalizado'
-                        : 'En proceso',
+                    'image_path' => (string) ($group->first(fn ($detail) => trim((string) ($detail->imagePath ?? '')) !== '')->imagePath ?? ''),
+                    'vehicle_brand' => trim((string) ($first->vehicle_brand ?? '')),
+                    'vehicle_model' => trim((string) ($first->vehicle_model ?? '')),
+                    'status' => $allFinalized ? 'Finalizado' : 'En proceso',
+                    'status_value' => $allFinalized ? '2' : '1',
                     'observation' => (string) ($group->first(fn ($detail) => trim((string) $detail->observacion) !== '')->observacion ?? ''),
                     'start' => $group->min('start'),
                     'end' => $group->max('end'),
-                    'detail_operation_ids' => $group->pluck('iddetalleOperacion')->map(fn ($id) => (int) $id)->all(),
+                    'location' => (string) ($group->first(fn ($detail) => trim((string) $detail->location) !== '')->location ?? ''),
+                    'coordinates' => (string) ($group->first(fn ($detail) => trim((string) $detail->coordinates) !== '')->coordinates ?? ''),
+                    'technicians' => $group->map(fn ($detail): array => [
+                        'id' => (string) ($detail->technician_id ?? ''),
+                        'name' => trim((string) ($detail->technician_name ?? '') . ' ' . (string) ($detail->technician_surname ?? '')),
+                    ])->filter(fn (array $technician): bool => $technician['name'] !== '')
+                        ->unique('id')
+                        ->values()
+                        ->all(),
+                    'detail_operation_ids' => $group->pluck('iddetalleOperacion')->map(fn ($id) => (int) $id)->unique()->values()->all(),
                     'devices' => $devices,
                 ];
             })
             ->values()
             ->all();
+    }
+
+    /**
+     * @param  array<int,array<string,mixed>>  $assignmentRows
+     * @param  array<string,array<int,object>>  $categorizedItems
+     * @param  array<string,mixed>  $decodedTempData
+     * @return array<string,array<int,array<string,string>>>
+     */
+    private function accessoryInstallationTempDevicesByPlate(
+        array $assignmentRows,
+        array $categorizedItems,
+        array $decodedTempData
+    ): array {
+        $itemsByKey = collect([
+            'Sensor' => $categorizedItems['sensors'] ?? [],
+            'Accesorio' => $categorizedItems['accessories'] ?? [],
+        ])->flatMap(function (array $items, string $typeLabel): array {
+            $mapped = [];
+            foreach ($items as $item) {
+                $key = (string) ($item->assignment_key ?? '');
+                if ($key !== '') {
+                    $mapped[$key] = ['type' => $typeLabel, 'item' => $item];
+                }
+            }
+            return $mapped;
+        });
+
+        $savedImeis = (array) data_get(
+            $decodedTempData,
+            'operation_' . self::ACCESSORY_INSTALLATION_OPERATION_ID . '.view_9.component_imeis',
+            []
+        );
+        $byPlate = [];
+        foreach ($assignmentRows as $assignment) {
+            if (!is_array($assignment)) {
+                continue;
+            }
+            $plateKey = mb_strtoupper(trim((string) ($assignment['vehicle_plate'] ?? '')));
+            if ($plateKey === '') {
+                continue;
+            }
+            foreach ((array) ($assignment['selected_items'] ?? []) as $assignmentKey) {
+                $entry = $itemsByKey->get((string) $assignmentKey);
+                if (!$entry || !preg_match('/^(\d+)_unit_(\d+)$/', (string) $assignmentKey, $matches)) {
+                    continue;
+                }
+                $imei = trim((string) data_get($savedImeis, $matches[1] . '.' . $matches[2], ''));
+                $byPlate[$plateKey][] = [
+                    'identifier' => $imei,
+                    'brand' => '',
+                    'model' => '',
+                    'product' => (string) ($entry['item']->producto ?? ''),
+                    'type' => $entry['type'],
+                ];
+            }
+        }
+
+        return $byPlate;
     }
 
     /**
@@ -1785,7 +1903,8 @@ class TicketsService
         int $ticketId,
         array $scheduledRows,
         array $statuses,
-        string $comment
+        string $comment,
+        ?array $selectedCompletionKeys = null
     ): void {
         $operationId = DB::table('operacion')
             ->where('ticket_idticket', $ticketId)
@@ -1800,40 +1919,63 @@ class TicketsService
             fn (array $row) => (string) ($row['completion_key'] ?? '')
         );
         if ($statuses === []
-            || array_diff(array_keys($statuses), $expectedRows->keys()->all()) !== []) {
+            || array_diff(array_keys($statuses), $expectedRows->keys()->all()) !== []
+            || collect($statuses)->contains(fn ($status): bool => !in_array((string) $status, ['1', '2'], true))) {
+            throw ValidationException::withMessages([
+                'assignment_status' => 'La selección de estados de los servicios no es válida.',
+            ]);
+        }
+
+        if ($selectedCompletionKeys === null) {
+            $selectedCompletionKeys = array_keys($statuses);
+        }
+        $selectedCompletionKeys = array_values(array_unique(array_map('strval', $selectedCompletionKeys)));
+        if (array_diff($selectedCompletionKeys, $expectedRows->keys()->all()) !== []) {
             throw ValidationException::withMessages([
                 'assignment_status' => 'La selección de elementos a finalizar no es válida.',
             ]);
         }
 
-        $selectedRows = $expectedRows->only(array_keys($statuses));
+        $selectedRows = $expectedRows->only($selectedCompletionKeys);
         foreach ($selectedRows as $key => $row) {
             if (($statuses[$key] ?? null) !== '2') {
                 throw ValidationException::withMessages([
-                    'assignment_status' => 'Solo se pueden finalizar los elementos de los vehículos seleccionados.',
+                    'assignment_status' => 'Solo puedes seleccionar servicios con estado Finalizado.',
                 ]);
             }
+        }
 
+        foreach ($expectedRows->only(array_keys($statuses)) as $key => $row) {
             $detailOperationIds = array_map('intval', (array) ($row['detail_operation_ids'] ?? []));
             if ($detailOperationIds === []) {
                 throw ValidationException::withMessages([
-                    'assignment_status' => 'No se encontraron elementos de operación para finalizar.',
+                    'assignment_status' => 'No se encontraron detalles de operación para actualizar.',
                 ]);
             }
 
-            $updatedCount = DB::table('detalleOperacion')
+            $status = (string) $statuses[$key];
+            $commentToSave = mb_substr($comment, 0, 200);
+            DB::table('detalleOperacion')
                 ->where('operacion_idoperacion', $operationId)
                 ->whereIn('iddetalleOperacion', $detailOperationIds)
                 ->update([
-                    'estado' => '2',
-                    'observacion' => mb_substr($comment, 0, 200),
+                    'estado' => $status,
+                    'observacion' => $commentToSave,
                 ]);
-            if ($updatedCount !== count($detailOperationIds)) {
+            $persistedCount = DB::table('detalleOperacion')
+                ->where('operacion_idoperacion', $operationId)
+                ->whereIn('iddetalleOperacion', $detailOperationIds)
+                ->where('estado', $status)
+                ->where('observacion', $commentToSave)
+                ->count();
+            if ($persistedCount !== count($detailOperationIds)) {
                 throw ValidationException::withMessages([
                     'assignment_status' => 'No se pudieron actualizar todos los elementos de operación.',
                 ]);
             }
-            if (!Schema::hasTable('complementoOperacion')) {
+            if ($status !== '2'
+                || !$selectedRows->has($key)
+                || !Schema::hasTable('complementoOperacion')) {
                 continue;
             }
 
@@ -1877,6 +2019,12 @@ class TicketsService
             ? data_get($tempData, $operationKey . '.view_8')
             : [];
         $assignments = is_array($view8Data['assignments'] ?? null) ? $view8Data['assignments'] : [];
+        $selectedPlateLookup = $selectedRows
+            ->pluck('plate')
+            ->map(fn ($plate): string => mb_strtoupper(trim((string) $plate)))
+            ->filter()
+            ->flip()
+            ->all();
 
         foreach ($assignments as &$assignment) {
             if (!is_array($assignment) || empty($assignment['ready']) || !empty($assignment['processed'])) {
@@ -1884,6 +2032,9 @@ class TicketsService
             }
 
             $plate = trim((string) ($assignment['vehicle_plate'] ?? ''));
+            if (!isset($selectedPlateLookup[mb_strtoupper($plate)])) {
+                continue;
+            }
             $selectedItems = is_array($assignment['selected_items'] ?? null)
                 ? $assignment['selected_items']
                 : [];
@@ -1942,6 +2093,7 @@ class TicketsService
             ->unique()
             ->values()
             ->all();
+        $view12Data['selected_completion_keys'] = $selectedRows->keys()->values()->all();
         $tempData[$operationKey]['view_12'] = $view12Data;
         DB::table('ticket')->where('idticket', $ticketId)->update([
             'temp_data' => json_encode($tempData, JSON_UNESCAPED_UNICODE),
@@ -2005,6 +2157,9 @@ class TicketsService
             $submittedImei = data_get($submittedImeis, $detailId . '.' . $unitIndex, '');
             $imei = is_scalar($submittedImei) ? trim((string) $submittedImei) : '';
             if ($imei === '') {
+                $imei = trim((string) ($component['selectedImei'] ?? ''));
+            }
+            if ($imei === '') {
                 return 'Selecciona el IMEI de cada sensor y accesorio antes de confirmar.';
             }
 
@@ -2015,7 +2170,7 @@ class TicketsService
 
             $normalizedImei = mb_strtoupper($imei);
             if (isset($selectedImeis[$normalizedImei])) {
-                return 'No puedes asignar el mismo IMEI a más de un sensor o accesorio.';
+                return 'IMEI duplicado. Selecciona un IMEI único.';
             }
             $selectedImeis[$normalizedImei] = true;
         }
@@ -2038,10 +2193,6 @@ class TicketsService
             || (int) $ticket->tipoOperacion_idtipoOperacion !== self::ACCESSORY_INSTALLATION_OPERATION_ID) {
             throw new \RuntimeException('La asignación de IMEI solo está disponible para la operación 13.');
         }
-        if (!Schema::hasTable('complementoOperacion')) {
-            throw new \RuntimeException('No está disponible la tabla de complementos para guardar los IMEI.');
-        }
-
         $tempData = json_decode((string) ($ticket->temp_data ?? ''), true);
         $tempData = is_array($tempData) ? $tempData : [];
         $view9Data = is_array(data_get($tempData, $operationKey . '.view_9'))
@@ -2061,23 +2212,11 @@ class TicketsService
             $unitIndex = (int) $component['unitIndex'];
             $submittedImei = data_get($submittedImeis, $detailId . '.' . $unitIndex, '');
             $imei = is_scalar($submittedImei) ? trim((string) $submittedImei) : '';
+            if ($imei === ''
+                && trim((string) ($savedImeis[$detailId][$unitIndex] ?? '')) !== '') {
+                continue;
+            }
             $savedImeis[$detailId][$unitIndex] = $imei;
-
-            DB::table('complementoOperacion')
-                ->where('detalleOperacion_iddetalleOperacion', (int) $component['detailOperationId'])
-                ->delete();
-
-            $device = DB::table('almacen as a')
-                ->leftJoin('modelo as mo', 'mo.idmodelo', '=', 'a.modelo_idmodelo')
-                ->leftJoin('marca as ma', 'ma.idmarca', '=', 'mo.marca_idmarca')
-                ->where('a.idalmacen', (int) $component['almacenId'])
-                ->first(['mo.nombreModelo', 'ma.nombreMarca']);
-            DB::table('complementoOperacion')->insert([
-                'detalleOperacion_iddetalleOperacion' => (int) $component['detailOperationId'],
-                'marca' => mb_substr(trim((string) ($device->nombreMarca ?? '')), 0, 50) ?: null,
-                'modelo' => mb_substr(trim((string) ($device->nombreModelo ?? '')), 0, 50) ?: null,
-                'identificador' => mb_substr($imei, 0, 50),
-            ]);
         }
 
         $view9Data['component_imeis'] = $savedImeis;
@@ -2453,11 +2592,36 @@ class TicketsService
             });
         $phoneNumbersByServiceAndPlate = [];
         $equipmentDevicesByPlate = [];
-        foreach (($tempData['imeis'] ?? []) as $equipmentId => $units) {
+        $temporaryEquipment = is_array($tempData['imeis'] ?? null) ? $tempData['imeis'] : [];
+        $equipmentDetailIds = collect(array_keys($temporaryEquipment))
+            ->filter(fn ($id): bool => is_numeric($id))
+            ->map(fn ($id): int => (int) $id)
+            ->unique()
+            ->values();
+        $equipmentProductsByDetail = collect();
+        if ($equipmentDetailIds->isNotEmpty()) {
+            $equipmentProductsByDetail = DB::table('detallecotizacion as equipmentDetail')
+                ->join('almacen as equipmentProduct', 'equipmentProduct.idalmacen', '=', 'equipmentDetail.almacen_idalmacen')
+                ->leftJoin('tipoelemento as equipmentType', 'equipmentType.idtipoElemento', '=', 'equipmentProduct.tipoElemento_idtipoElemento')
+                ->leftJoin('modelo as equipmentModel', 'equipmentModel.idmodelo', '=', 'equipmentProduct.modelo_idmodelo')
+                ->leftJoin('marca as equipmentBrand', 'equipmentBrand.idmarca', '=', 'equipmentModel.marca_idmarca')
+                ->whereIn('equipmentDetail.iddetalleCotizacion', $equipmentDetailIds)
+                ->get([
+                    'equipmentDetail.iddetalleCotizacion as detailId',
+                    'equipmentProduct.detalle as product',
+                    'equipmentType.nombre as type',
+                    'equipmentBrand.nombreMarca as brand',
+                    'equipmentModel.nombreModelo as model',
+                ])
+                ->keyBy(fn (object $product): string => (string) $product->detailId);
+        }
+
+        foreach ($temporaryEquipment as $equipmentId => $units) {
             if (!is_array($units)) {
                 continue;
             }
 
+            $product = $equipmentProductsByDetail->get((string) $equipmentId);
             foreach ($units as $unitIndex => $imeiValues) {
                 $plate = mb_strtoupper(trim((string) ($tempData['placas'][$equipmentId][$unitIndex] ?? '')));
                 if ($plate === '') {
@@ -2472,11 +2636,11 @@ class TicketsService
                     ->values();
                 foreach ($identifiers as $identifier) {
                     $equipmentDevicesByPlate[$plate][] = [
-                        'brand' => '',
-                        'model' => '',
+                        'brand' => trim((string) ($product->brand ?? '')),
+                        'model' => trim((string) ($product->model ?? '')),
                         'identifier' => $identifier,
-                        'type' => 'Equipo',
-                        'product' => 'Equipo asignado',
+                        'type' => trim((string) ($product->type ?? '')) ?: 'Equipo',
+                        'product' => trim((string) ($product->product ?? '')) ?: 'Equipo asignado',
                     ];
                 }
             }
@@ -2609,7 +2773,7 @@ class TicketsService
         }
 
         $assignments = $rows
-            ->groupBy(fn (object $row): string => (int) $row->serviceId.'|'.mb_strtoupper(trim((string) $row->plate)))
+            ->groupBy(fn (object $row): string => mb_strtoupper(trim((string) $row->plate)))
             ->map(function (Collection $details) use (
                 $devicesByDetail,
                 $deviceTypesByIdentifier,
@@ -2619,7 +2783,22 @@ class TicketsService
             ): array {
                 $first = $details->first();
                 $plateKey = mb_strtoupper(trim((string) $first->plate));
-                $assignmentKey = (int) $first->serviceId.'|'.$plateKey;
+                $serviceIds = $details->pluck('serviceId')
+                    ->map(fn ($id): int => (int) $id)
+                    ->filter(fn (int $id): bool => $id > 0)
+                    ->unique()
+                    ->values()
+                    ->all();
+                $services = $details
+                    ->map(fn (object $detail): string => trim((string) ($detail->serviceName ?? '')) ?: 'Servicio del ticket')
+                    ->unique()
+                    ->values()
+                    ->all();
+                $phoneNumber = (string) ($details
+                    ->map(fn (object $detail): string => trim((string) (
+                        $phoneNumbersByServiceAndPlate[(int) $detail->serviceId.'|'.$plateKey] ?? ''
+                    )))
+                    ->first(fn (string $phone): bool => $phone !== '') ?? '');
                 $temporaryVehicle = $temporaryVehiclesByPlate->get($plateKey, []);
                 $vehicleBrand = trim((string) ($first->vehicleBrand ?? ''));
                 $vehicleModel = trim((string) ($first->vehicleModel ?? ''));
@@ -2675,15 +2854,15 @@ class TicketsService
                 }
 
                 return [
-                    'completion_key' => (string) $first->serviceId.'|'.mb_strtoupper(trim((string) $first->plate)),
+                    'completion_key' => $plateKey,
                     'detail_id' => (int) $first->detailId,
                     'service_id' => (int) $first->serviceId,
-                    'service_name' => trim((string) ($first->serviceName ?? '')) ?: 'Servicio del ticket',
+                    'service_ids' => $serviceIds,
+                    'service_name' => implode(', ', $services),
+                    'services' => $services,
                     'plate' => (string) $first->plate,
                     'image_path' => $imagePath,
-                    'phone_number' => $phoneNumbersByServiceAndPlate[
-                        $assignmentKey
-                    ] ?? '',
+                    'phone_number' => $phoneNumber,
                     'vehicle_brand' => $vehicleBrand,
                     'vehicle_model' => $vehicleModel,
                     'start' => $start,
@@ -2742,21 +2921,32 @@ class TicketsService
                 continue;
             }
 
-            foreach (['imeis' => ['imeis', 'component_imeis'], 'numbers' => ['numeros']] as $resourceType => $fields) {
-                foreach ($fields as $field) {
-                    $values = $tempData[$field] ?? [];
-                    if (!is_array($values)) {
+            $excludedUnitLookup = array_fill_keys(
+                TicketVista6Exclusions::equipmentUnitKeys($tempData),
+                true
+            );
+            $excludedComponentLookup = TicketVista6Exclusions::componentKeyLookup($tempData);
+            foreach (['imeis' => 'imeis', 'component_imeis' => 'imeis', 'numeros' => 'numbers'] as $field => $resourceType) {
+                foreach (is_array($tempData[$field] ?? null) ? $tempData[$field] : [] as $detailId => $units) {
+                    if (!is_array($units)) {
                         continue;
                     }
 
-                    foreach (collect($values)->flatten() as $value) {
-                        if (!is_scalar($value)) {
+                    foreach ($units as $unitIndex => $value) {
+                        $reservationKey = (string) $detailId . ':' . (string) $unitIndex;
+                        if (($field === 'component_imeis' && isset($excludedComponentLookup[$reservationKey]))
+                            || ($field !== 'component_imeis' && isset($excludedUnitLookup[$reservationKey]))) {
                             continue;
                         }
+                        foreach (is_array($value) ? $value : [$value] as $resourceValue) {
+                            if (!is_scalar($resourceValue)) {
+                                continue;
+                            }
 
-                        $normalized = mb_strtoupper(trim((string) $value));
-                        if ($normalized !== '') {
-                            $reserved[$resourceType][$normalized] = true;
+                            $normalized = mb_strtoupper(trim((string) $resourceValue));
+                            if ($normalized !== '') {
+                                $reserved[$resourceType][$normalized] = true;
+                            }
                         }
                     }
                 }
@@ -2782,6 +2972,66 @@ class TicketsService
         }
 
         return $reserved;
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    private function releasedOperationDetailIds(): array
+    {
+        if (!Schema::hasTable('ticket')
+            || !Schema::hasTable('operacion')
+            || !Schema::hasTable('detalleOperacion')) {
+            return [];
+        }
+
+        $excludedPlatesByTicket = [];
+        $tickets = DB::table('ticket')
+            ->whereNotNull('temp_data')
+            ->whereNotIn(DB::raw("LOWER(COALESCE(estado, ''))"), ['resuelto', 'cancelado', 'anulado'])
+            ->get(['idticket', 'temp_data']);
+        foreach ($tickets as $ticket) {
+            $tempData = json_decode((string) ($ticket->temp_data ?? ''), true);
+            if (!is_array($tempData)) {
+                continue;
+            }
+
+            $excludedPlates = TicketVista6Exclusions::plateLookup($tempData);
+            if ($excludedPlates === []) {
+                continue;
+            }
+
+            $excludedPlatesByTicket[(int) $ticket->idticket] = $excludedPlates;
+        }
+        if ($excludedPlatesByTicket === []) {
+            return [];
+        }
+
+        $operations = DB::table('operacion')
+            ->whereIn('ticket_idticket', array_keys($excludedPlatesByTicket))
+            ->get(['idoperacion', 'ticket_idticket']);
+        $ticketIdsByOperation = $operations->mapWithKeys(fn (object $operation): array => [
+            (int) $operation->idoperacion => (int) $operation->ticket_idticket,
+        ]);
+        if ($ticketIdsByOperation->isEmpty()) {
+            return [];
+        }
+
+        $releasedDetailIds = [];
+        $details = DB::table('detalleOperacion')
+            ->whereIn('operacion_idoperacion', $ticketIdsByOperation->keys())
+            ->get(['iddetalleOperacion', 'operacion_idoperacion', 'vehiculo_placa']);
+        foreach ($details as $detail) {
+            $ticketId = $ticketIdsByOperation->get((int) $detail->operacion_idoperacion);
+            $plate = mb_strtoupper(trim((string) ($detail->vehiculo_placa ?? '')));
+            if ($ticketId !== null
+                && $plate !== ''
+                && isset($excludedPlatesByTicket[$ticketId][$plate])) {
+                $releasedDetailIds[] = (int) $detail->iddetalleOperacion;
+            }
+        }
+
+        return array_values(array_unique($releasedDetailIds));
     }
 
     // =========================================================================
@@ -3274,29 +3524,84 @@ class TicketsService
         // --- Update quote state only once the ticket itself is finalized. ---
         $isBatchReference = DB::table('cotizacion')->where('batch_id', $ref)->exists();
         if ($isBatchReference) {
-            $cotizacionesToUpdate = DB::table('cotizacion')->where('batch_id', $ref)->get(['nroCotizacion', 'estado']);
-            
-            foreach ($cotizacionesToUpdate as $cotizacion) {
-                $estadoAnterior = $cotizacion->estado;
-                $nuevoEstado = ($estadoAnterior === \App\Services\CotizacionService::STATE_APROBADO_SP) 
-                    ? \App\Services\CotizacionService::STATE_EJECUTADO_SP 
-                    : \App\Services\CotizacionService::STATE_FINALIZADO;
+            $cotizacionesToUpdate = DB::table('cotizacion')
+                ->where('batch_id', $ref)
+                ->get(['nroCotizacion', 'estado', 'total']);
 
-                DB::table('cotizacion')->where('nroCotizacion', $cotizacion->nroCotizacion)->update(['estado' => $nuevoEstado]);
-                ($publishEvent)('ventas.cotizaciones', (string) $cotizacion->nroCotizacion, 'updated', ['estado' => $nuevoEstado]);
+            foreach ($cotizacionesToUpdate as $cotizacion) {
+                $estadoAnterior = (string) $cotizacion->estado;
+                if ($estadoAnterior === \App\Services\CotizacionService::STATE_ANULADO) {
+                    continue;
+                }
+                $nuevoEstado = $this->quotationStateAfterTicketCompletion(
+                    (string) $cotizacion->nroCotizacion,
+                    (float) ($cotizacion->total ?? 0)
+                );
+                if ($estadoAnterior === $nuevoEstado) {
+                    continue;
+                }
+
+                DB::table('cotizacion')->where('nroCotizacion', $cotizacion->nroCotizacion)->update([
+                    'estado' => $nuevoEstado,
+                ]);
+                ($publishEvent)('ventas.cotizaciones', (string) $cotizacion->nroCotizacion, 'updated', [
+                    'estado' => $nuevoEstado,
+                ]);
             }
         } else {
-            $cotizacion = DB::table('cotizacion')->where('nroCotizacion', $ref)->first(['estado']);
+            $cotizacion = DB::table('cotizacion')
+                ->where('nroCotizacion', $ref)
+                ->first(['estado', 'total']);
             if ($cotizacion) {
-                $estadoAnterior = $cotizacion->estado;
-                $nuevoEstado = ($estadoAnterior === \App\Services\CotizacionService::STATE_APROBADO_SP) 
-                    ? \App\Services\CotizacionService::STATE_EJECUTADO_SP 
-                    : \App\Services\CotizacionService::STATE_FINALIZADO;
+                $estadoAnterior = (string) $cotizacion->estado;
+                if ($estadoAnterior === \App\Services\CotizacionService::STATE_ANULADO) {
+                    return;
+                }
+                $nuevoEstado = $this->quotationStateAfterTicketCompletion($ref, (float) ($cotizacion->total ?? 0));
+                if ($estadoAnterior === $nuevoEstado) {
+                    return;
+                }
 
-                DB::table('cotizacion')->where('nroCotizacion', $ref)->update(['estado' => $nuevoEstado]);
-                ($publishEvent)('ventas.cotizaciones', (string) $ref, 'updated', ['estado' => $nuevoEstado]);
+                DB::table('cotizacion')->where('nroCotizacion', $ref)->update([
+                    'estado' => $nuevoEstado,
+                ]);
+                ($publishEvent)('ventas.cotizaciones', (string) $ref, 'updated', [
+                    'estado' => $nuevoEstado,
+                ]);
             }
         }
+    }
+
+    private function quotationStateAfterTicketCompletion(string $quoteId, float $total): string
+    {
+        if ($total <= 0.01) {
+            return \App\Services\CotizacionService::STATE_FINALIZADO;
+        }
+
+        if (Schema::hasColumn('cotizacion', 'fechaPago')) {
+            $paymentDate = DB::table('cotizacion')->where('nroCotizacion', $quoteId)->value('fechaPago');
+            if (!empty($paymentDate)) {
+                return \App\Services\CotizacionService::STATE_FINALIZADO;
+            }
+        } elseif (Schema::hasColumn('cotizacion', 'fecha_pago')) {
+            $paymentDate = DB::table('cotizacion')->where('nroCotizacion', $quoteId)->value('fecha_pago');
+            if (!empty($paymentDate)) {
+                return \App\Services\CotizacionService::STATE_FINALIZADO;
+            }
+        }
+
+        if (Schema::hasTable('cuentasporcobrar')) {
+            $receivable = DB::table('cuentasporcobrar')
+                ->where('descripcion', 'COTIZACION:' . $quoteId)
+                ->orderByDesc('idcuentasPorCobrar')
+                ->first(['estado']);
+            $receivableState = mb_strtoupper(trim((string) ($receivable->estado ?? '')), 'UTF-8');
+            if (in_array($receivableState, ['CANCELADO', 'APROBADO', '3'], true)) {
+                return \App\Services\CotizacionService::STATE_FINALIZADO;
+            }
+        }
+
+        return \App\Services\CotizacionService::STATE_EJECUTADO_SP;
     }
 
     private function buildAutomaticPlanAssignments(iterable $equipamiento, iterable $servicios): array
@@ -3626,11 +3931,6 @@ class TicketsService
                         ->update(['detalle' => $detail]);
                 }
 
-                $this->persistAccessoryInstallationOperationDetails(
-                    (int) $existingOperation->idoperacion,
-                    is_array($tempData) ? $tempData : []
-                );
-
                 return (int) $existingOperation->idoperacion;
             }
 
@@ -3648,109 +3948,9 @@ class TicketsService
                 'estado' => '0',
                 'detalle' => $detail,
             ]);
-            $this->persistAccessoryInstallationOperationDetails(
-                $operationId,
-                is_array($tempData) ? $tempData : []
-            );
 
             return $operationId;
         });
-    }
-
-    private function persistAccessoryInstallationOperationDetails(int $operationId, array $tempData): void
-    {
-        if (!Schema::hasTable('detalleOperacion')
-            || !Schema::hasColumn('detalleOperacion', 'operacion_idoperacion')
-            || !Schema::hasColumn('detalleOperacion', 'detalleCotizacion_iddetalleCotizacion')
-            || !Schema::hasColumn('detalleOperacion', 'vehiculo_placa')
-            || !Schema::hasColumn('detalleOperacion', 'locacion')
-            || !Schema::hasColumn('detalleOperacion', 'coordenadas')
-            || !Schema::hasColumn('detalleOperacion', 'fechaHoraInicioProgramada')
-            || !Schema::hasColumn('detalleOperacion', 'fechaHoraFinProgramada')
-            || !Schema::hasColumn('detalleOperacion', 'estado')
-            || !Schema::hasColumn('detalleOperacion', 'observacion')) {
-            throw new \RuntimeException('No está disponible la estructura de detalleOperacion para guardar la instalación.');
-        }
-
-        DB::table('detalleOperacion')
-            ->where('operacion_idoperacion', $operationId)
-            ->whereNull('tecnico')
-            ->whereNull('fechaHoraInicio')
-            ->whereNull('fechaHoraFin')
-            ->where(function ($query): void {
-                $query->whereNotNull('fechaHoraInicioProgramada')
-                    ->orWhereNotNull('fechaHoraFinProgramada');
-            })
-            ->update([
-                'fechaHoraInicioProgramada' => null,
-                'fechaHoraFinProgramada' => null,
-            ]);
-
-        $operationKey = 'operation_' . self::ACCESSORY_INSTALLATION_OPERATION_ID;
-        $viewData = data_get($tempData, $operationKey . '.view_8', []);
-        $configurations = data_get($viewData, 'vehicle_configurations', []);
-        if (!is_array($configurations) || $configurations === []) {
-            $configurations = data_get($viewData, 'assignments', []);
-        }
-
-        $comment = trim((string) data_get($viewData, 'comment', ''));
-        $existingCounts = DB::table('detalleOperacion')
-            ->where('operacion_idoperacion', $operationId)
-            ->get(['detalleCotizacion_iddetalleCotizacion', 'vehiculo_placa'])
-            ->groupBy(fn ($detail) => (int) $detail->detalleCotizacion_iddetalleCotizacion . '|'
-                . mb_strtoupper(trim((string) $detail->vehiculo_placa)))
-            ->map(fn ($details) => $details->count())
-            ->all();
-        $seenCounts = [];
-        foreach (is_array($configurations) ? $configurations : [] as $configuration) {
-            if (!is_array($configuration)) {
-                continue;
-            }
-            if (empty($configuration['ready']) || !empty($configuration['processed'])) {
-                continue;
-            }
-            $plate = trim((string) ($configuration['vehicle_plate'] ?? ''));
-            if ($plate === '') {
-                throw new \RuntimeException('Una asignación de instalación no tiene placa.');
-            }
-
-            foreach (is_array($configuration['selected_items'] ?? null)
-                ? $configuration['selected_items']
-                : [] as $assignmentKey) {
-                if (!is_scalar($assignmentKey)
-                    || !preg_match('/^(\d+)_unit_\d+$/', (string) $assignmentKey, $matches)) {
-                    throw new \RuntimeException('La selección de elementos de la instalación no es válida.');
-                }
-                $detailKey = (int) $matches[1] . '|' . mb_strtoupper($plate);
-                $seenCounts[$detailKey] = ($seenCounts[$detailKey] ?? 0) + 1;
-                if ($seenCounts[$detailKey] <= ($existingCounts[$detailKey] ?? 0)) {
-                    continue;
-                }
-
-                $latitude = trim((string) ($configuration['latitud'] ?? ''));
-                $longitude = trim((string) ($configuration['longitud'] ?? ''));
-                $coordinates = $latitude !== '' && $longitude !== ''
-                    ? mb_substr($latitude . ',' . $longitude, 0, 25)
-                    : null;
-                $detail = [
-                    'operacion_idoperacion' => $operationId,
-                    'detalleCotizacion_iddetalleCotizacion' => (int) $matches[1],
-                    'vehiculo_placa' => $plate,
-                    'locacion' => mb_substr(trim((string) ($configuration['ubicacion'] ?? '')), 0, 200) ?: null,
-                    'coordenadas' => $coordinates,
-                    'fechaHoraInicioProgramada' => null,
-                    'fechaHoraFinProgramada' => null,
-                    'estado' => '0',
-                    'observacion' => $comment !== '' ? mb_substr($comment, 0, 200) : null,
-                ];
-                if (Schema::hasColumn('detalleOperacion', 'contacto_idcontacto')) {
-                    $contactId = trim((string) ($configuration['contacto_idcontacto'] ?? ''));
-                    $detail['contacto_idcontacto'] = $contactId !== '' ? (int) $contactId : null;
-                }
-
-                DB::table('detalleOperacion')->insert($detail);
-            }
-        }
     }
 
     private function operationDetailSummary(object $ticket): ?string
@@ -4032,8 +4232,7 @@ class TicketsService
             }
 
             if ($vistaId === 5
-                && $request->has('credenciales')
-                && $request->input('action') !== 'save_progress') {
+                && $request->has('credenciales')) {
                 $isPartialSave = $request->input('action') === 'partial_save';
                 $allowCredentialOverwrite = $isPartialSave
                     && in_array('credenciales', $editablePartialFields, true);
@@ -4338,6 +4537,11 @@ class TicketsService
             5 => ['comentario_vista5', 'comentarios.2'],
             6 => ['comentario_vista6', 'comentarios.3'],
             7 => ['comentario_vista7', 'comentarios.4'],
+            8 => ['operation_13.view_8.comment'],
+            9 => ['operation_13.view_9.comment'],
+            10 => ['operation_13.view_10.comment'],
+            11 => ['operation_13.view_11.comment'],
+            12 => ['operation_13.view_12.comment'],
         ];
         $previousComments = [];
 
@@ -4642,9 +4846,8 @@ class TicketsService
     public function pendingPartialEquipmentMissingCount(object $ticket): int
     {
         $tempData = json_decode((string) ($ticket->temp_data ?? ''), true);
-        $persistedUnits = is_array($tempData)
-            ? array_keys((array) ($tempData['persisted_units'] ?? []))
-            : [];
+        $tempData = is_array($tempData) ? $tempData : [];
+        $persistedUnits = array_keys((array) ($tempData['persisted_units'] ?? []));
         if ($persistedUnits === [] || empty($ticket->pedidoReferencia)) {
             return 0;
         }
@@ -4665,10 +4868,15 @@ class TicketsService
             ->whereRaw('LOWER(TRIM(te.nombre)) NOT LIKE ?', ['%servicio%'])
             ->get(['d.iddetalleCotizacion', 'd.cantidad']);
         $persistedLookup = array_fill_keys(array_map('strval', $persistedUnits), true);
+        $excludedUnitLookup = array_fill_keys(
+            TicketVista6Exclusions::equipmentUnitKeys($tempData),
+            true
+        );
         $missingUnits = 0;
         foreach ($expectedUnits as $item) {
             for ($unitIndex = 0; $unitIndex < (int) $item->cantidad; $unitIndex++) {
-                if (!isset($persistedLookup[$item->iddetalleCotizacion . ':' . $unitIndex])) {
+                $unitKey = $item->iddetalleCotizacion . ':' . $unitIndex;
+                if (!isset($persistedLookup[$unitKey]) && !isset($excludedUnitLookup[$unitKey])) {
                     $missingUnits++;
                 }
             }

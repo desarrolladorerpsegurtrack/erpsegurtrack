@@ -252,6 +252,44 @@ class CotizacionGestionStatusLinkTest extends TestCase
         $this->assertSame((string) $this->quotationOperationId, (string) $operationField['value']);
     }
 
+    public function test_copy_quote_replaces_default_operation_type_with_source_operation_type(): void
+    {
+        $this->createQuote(
+            'CT-COPY',
+            'IND-COPY',
+            CotizacionService::STATE_GENERADO,
+            'CLIENT-1',
+            $this->otherOperationId
+        );
+
+        $service = app(CotizacionService::class);
+        $applyOptions = new \ReflectionMethod(CotizacionService::class, 'applyCreateFieldOptions');
+        $fields = $applyOptions->invoke(
+            $service,
+            $service->buildFields(),
+            Request::create('/', 'GET'),
+            false,
+            null,
+            collect(),
+            collect(),
+            collect(),
+            collect(),
+            collect(),
+            DB::table('tipooperacion')->get(),
+            (string) $this->quotationOperationId
+        );
+
+        $loadCopy = new \ReflectionMethod(CotizacionService::class, 'loadCopyFromData');
+        [, , $copiedFields] = $loadCopy->invoke(
+            $service,
+            Request::create('/modulos/ventas/cotizaciones', 'GET', ['copy_from' => 'CT-COPY']),
+            $fields
+        );
+
+        $operationField = collect($copiedFields)->firstWhere('name', 'tipoOperacion_idtipoOperacion');
+        $this->assertSame((string) $this->otherOperationId, (string) $operationField['value']);
+    }
+
     public function test_quote_can_be_edited_to_a_different_operation_type(): void
     {
         config(['locks.enabled' => false]);

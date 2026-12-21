@@ -51,6 +51,7 @@
                     ).some((select) => select.value !== select.dataset.initialStatus);
                     if (rows.some((checkbox) => checkbox.checked)
                         || form.dataset.allowEmptyRowSelection === 'true'
+                        || form.querySelector('[data-vista6-exclusion-comment]')
                         || hasStatusChanges) return true;
 
                     rows[0].setCustomValidity('Selecciona al menos una fila antes de continuar.');

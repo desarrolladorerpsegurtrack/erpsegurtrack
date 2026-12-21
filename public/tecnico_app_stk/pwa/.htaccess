@@ -1,8 +1,0 @@
-# Abrir la carpeta pwa/ carga la app.
-DirectoryIndex index.html
-
-# Que Cloudflare y el navegador pregunten siempre si hay versión nueva
-# (responde 304 si no cambió); si no, la app nueva tarda un día en llegar.
-<IfModule mod_headers.c>
-    Header set Cache-Control "no-cache"
-</IfModule>

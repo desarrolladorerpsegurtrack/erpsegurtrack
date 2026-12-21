@@ -165,7 +165,9 @@ class CuentasPorCobrarController extends Controller
             $this->applyQuotationFilters($cotizacionesQuery, $request, 'all');
 
             $quoteStatsRow = $quoteStatsQuery
-                ->selectRaw('COUNT(*) as total, SUM(CASE WHEN c.estado = ? THEN 1 ELSE 0 END) as pendientes, SUM(CASE WHEN c.estado = ? THEN 1 ELSE 0 END) as con_pago', ['1', '2'])
+                ->selectRaw(
+                    "COUNT(*) as total, SUM(CASE WHEN c.estado IN ('1', '3') THEN 1 ELSE 0 END) as pendientes, SUM(CASE WHEN c.estado IN ('2', '4') THEN 1 ELSE 0 END) as con_pago"
+                )
                 ->first();
             $groupCountsQuery = clone $cotizacionesQuery;
 
@@ -308,10 +310,6 @@ class CuentasPorCobrarController extends Controller
                 $row->es_grupo = $isGroup;
                 $row->grupo_count = $isGroup ? ($groupCounts[$batchIdClean] ?? 1) : 1;
                 $row->grupo_display = $batchIdClean !== '' ? $batchIdClean : 'Sin grupo';
-                $approvalDate = $quotationCxcData[(string) $row->nroCotizacion]['fechaRegistro'] ?? null;
-                $row->fecha_aprob_display = $approvalDate
-                    ? Carbon::parse($approvalDate)->format('d/m/Y')
-                    : '-';
                 $row->vigencia_display = trim((string) ($row->vigencia_detalle ?? '')) !== '' ? trim((string) $row->vigencia_detalle) : '-';
 
                 $formaPagoDetalle = trim((string) ($row->forma_pago_detalle ?? ''));
@@ -528,6 +526,9 @@ class CuentasPorCobrarController extends Controller
                 $row->quote_payment_date = $paymentDate
                     ? Carbon::parse($paymentDate)->format('d/m/Y')
                     : '';
+                $row->fecha_pago_display = $row->quote_payment_date !== ''
+                    ? $row->quote_payment_date
+                    : '-';
                 $row->quote_payment_comment = $paymentComment;
                 $withholdingInformation = (string) ($withholdingMovement->informacion ?? '');
                 $withholdingInformationParts = array_map('trim', explode('|', $withholdingInformation));
@@ -1488,16 +1489,26 @@ class CuentasPorCobrarController extends Controller
                         ->where('nroCotizacion', $id)
                         ->lockForUpdate()
                         ->first($quoteColumns);
-                    if (!$quote || (string) $quote->estado !== '1') {
+                    if (!$quote || !in_array((string) $quote->estado, [
+                        CotizacionService::STATE_APROBADO_SP,
+                        CotizacionService::STATE_EJECUTADO_SP,
+                        CotizacionService::STATE_FINALIZADO,
+                    ], true)) {
                         abort(422, 'La cotización ya no tiene una detracción/retención pendiente.');
                     }
 
                     $cxc = DB::table('cuentasporcobrar')
                         ->where('descripcion', 'COTIZACION:' . $id)
                         ->lockForUpdate()
-                        ->first(['idcuentasPorCobrar', 'estado']);
+                        ->first(['idcuentasPorCobrar', 'estado', 'montoActual']);
                     if (!$cxc) {
                         abort(404, 'No se encontró la cuenta por cobrar de esta cotización.');
+                    }
+                    if (!$this->isQuotationAvailableForReceivablePayment(
+                        (string) $quote->estado,
+                        $this->quotationReceivableHasBalance($cxc, $quote)
+                    )) {
+                        abort(422, 'La cotización no tiene un saldo pendiente para registrar.');
                     }
                     $normalizedCxcState = mb_strtolower((string) $cxc->estado, 'UTF-8');
                     $withholdingType = str_contains($normalizedCxcState, 'autodetracción')
@@ -1511,12 +1522,14 @@ class CuentasPorCobrarController extends Controller
                         trim((string) $request->input('descripcion', '')),
                         Carbon::parse($request->input('fecha_pago'))->format('Y-m-d')
                     );
-                    DB::table('cotizacion')->where('nroCotizacion', $id)->update(['estado' => '2']);
+                    $paidQuoteState = $this->quotationStateAfterReceivablePayment((string) $quote->estado);
+                    DB::table('cotizacion')->where('nroCotizacion', $id)->update(['estado' => $paidQuoteState]);
 
                     return [
                         'cxc_id' => (int) $cxc->idcuentasPorCobrar,
                         'batch_id' => $quote->batch_id ?? null,
                         'withholding_type' => $withholdingType,
+                        'quote_state' => $paidQuoteState,
                     ];
                 });
             } catch (\Throwable $exception) {
@@ -1524,13 +1537,13 @@ class CuentasPorCobrarController extends Controller
             }
 
             $this->cleanupQuotationReferenceDocumentIfGroupPaid($id, $completion['batch_id']);
-            $this->publishQuotationPaymentEventsAfterResponse($id, $completion['cxc_id'], '2');
+            $this->publishQuotationPaymentEventsAfterResponse($id, $completion['cxc_id'], $completion['quote_state']);
 
             $withholdingArticle = $completion['withholding_type'] === 'autodetracción' ? 'la ' : '';
 
             return $respond(
                 true,
-                'Depósito de ' . $withholdingArticle . $completion['withholding_type'] . ' registrado y cotización aprobada.'
+                'Depósito de ' . $withholdingArticle . $completion['withholding_type'] . ' registrado correctamente.'
             );
         }
 
@@ -1558,9 +1571,6 @@ class CuentasPorCobrarController extends Controller
                     if (!$quote) {
                         abort(404, 'No se encontró la cotización solicitada.');
                     }
-                    if ((string) $quote->estado !== '1') {
-                        abort(422, 'La cotización ya no está en estado Aprobado(SP).');
-                    }
 
                     $marker = 'COTIZACION:' . $id;
                     $cxc = DB::table('cuentasporcobrar')
@@ -1568,6 +1578,12 @@ class CuentasPorCobrarController extends Controller
                         ->orderByDesc('idcuentasPorCobrar')
                         ->lockForUpdate()
                         ->first();
+                    if (!$this->isQuotationAvailableForReceivablePayment(
+                        (string) $quote->estado,
+                        $this->quotationReceivableHasBalance($cxc, $quote)
+                    )) {
+                        abort(422, 'La cotización no está disponible para registrar su documento de facturación.');
+                    }
                     if (!$cxc) {
                         $cxcData = [
                             'cliente_idcliente' => $quote->cliente_idcliente,
@@ -1715,9 +1731,6 @@ class CuentasPorCobrarController extends Controller
                 if (!$quote) {
                     abort(404, 'No se encontró la cotización solicitada.');
                 }
-                if ((string) $quote->estado !== '1') {
-                    abort(422, 'La cotización ya no está en estado Aprobado(SP).');
-                }
                 $marker = 'COTIZACION:' . $id;
                 $cxc = DB::table('cuentasporcobrar')
                     ->where('descripcion', $marker)
@@ -1732,6 +1745,12 @@ class CuentasPorCobrarController extends Controller
                         ->orderByDesc('idcuentasPorCobrar')
                         ->lockForUpdate()
                         ->first();
+                }
+                if (!$this->isQuotationAvailableForReceivablePayment(
+                    (string) $quote->estado,
+                    $this->quotationReceivableHasBalance($cxc, $quote)
+                )) {
+                    abort(422, 'La cotización no está disponible para gestionar pagos.');
                 }
 
                 $cxcState = mb_strtolower(trim((string) ($cxc->estado ?? '')), 'UTF-8');
@@ -2076,6 +2095,7 @@ class CuentasPorCobrarController extends Controller
                     'Pendiente a Detracción',
                     'Pendiente a Retención',
                 ], true);
+                $quotationIsPaid = $isPaid && !$isWithholdingPending;
                 $paidCxcAmount = $targetBalance;
                 $paidCurrencyId = $targetCurrencyId;
                 $hasOtherCurrencyPayments = $changesDebtCurrency || DB::table('detallecxc')
@@ -2111,13 +2131,19 @@ class CuentasPorCobrarController extends Controller
                     ]);
 
                 $quoteUpdate = [];
-                if ($isPaid) {
-                    $quoteUpdate['estado'] = '2';
+                $paidQuoteState = $this->quotationStateAfterReceivablePayment((string) $quote->estado);
+                $quoteStateAfterPayment = $quotationIsPaid
+                    ? $paidQuoteState
+                    : $this->quotationStateWhileReceivableRemains((string) $quote->estado);
+                if ($quotationIsPaid) {
+                    $quoteUpdate['estado'] = $paidQuoteState;
                     if (DB::getSchemaBuilder()->hasColumn('cotizacion', 'fechaPago')) {
                         $quoteUpdate['fechaPago'] = $validated['fecha_pago'];
                     } elseif (DB::getSchemaBuilder()->hasColumn('cotizacion', 'fecha_pago')) {
                         $quoteUpdate['fecha_pago'] = $validated['fecha_pago'];
                     }
+                } elseif ($quoteStateAfterPayment !== (string) $quote->estado) {
+                    $quoteUpdate['estado'] = $quoteStateAfterPayment;
                 }
                 if ($storedPath !== null && $isInitialPayment) {
                     $quoteUpdate['archivoPago'] = $storedPath;
@@ -2129,6 +2155,7 @@ class CuentasPorCobrarController extends Controller
                 return [
                     'cxc_id' => $cxcId,
                     'paid' => $isPaid,
+                    'quote_state' => $quoteStateAfterPayment,
                     'withholding_pending' => $isWithholdingPending,
                     'withholding_state' => (string) ($updatedCxc->estado ?? ''),
                     'installment_number' => $installmentNumber,
@@ -2147,7 +2174,7 @@ class CuentasPorCobrarController extends Controller
         $this->publishQuotationPaymentEventsAfterResponse(
             $id,
             $result['cxc_id'],
-            $result['paid'] ? '2' : '1'
+            $result['quote_state']
         );
 
         return $respond(true, $result['withholding_pending']
@@ -2155,8 +2182,66 @@ class CuentasPorCobrarController extends Controller
             : (!empty($result['is_credit_continuation']) && !empty($result['installment_number'])
                 ? 'Pago registrado correctamente. Se pagó la cuota ' . $result['installment_number'] . ' de la cotización ' . $id . '.'
                 : ($result['paid']
-                    ? 'Cotización aprobada correctamente.'
+                    ? ($result['quote_state'] === CotizacionService::STATE_FINALIZADO
+                        ? 'Cotización finalizada y pagada correctamente.'
+                        : 'Cotización aprobada correctamente.')
                     : 'Pago registrado.')));
+    }
+
+    private function isQuotationAvailableForReceivablePayment(string $state, bool $hasOpenReceivable = false): bool
+    {
+        return in_array($state, [
+            CotizacionService::STATE_APROBADO_SP,
+            CotizacionService::STATE_EJECUTADO_SP,
+        ], true)
+            || ($state === CotizacionService::STATE_FINALIZADO && $hasOpenReceivable);
+    }
+
+    private function quotationReceivableHasBalance(?object $cxc, ?object $quote = null): bool
+    {
+        if (!$cxc) {
+            if (!$quote || (float) ($quote->total ?? 0) <= 0.01) {
+                return false;
+            }
+
+            $paymentDate = null;
+            if (Schema::hasColumn('cotizacion', 'fechaPago')) {
+                $paymentDate = DB::table('cotizacion')
+                    ->where('nroCotizacion', $quote->nroCotizacion)
+                    ->value('fechaPago');
+            } elseif (Schema::hasColumn('cotizacion', 'fecha_pago')) {
+                $paymentDate = DB::table('cotizacion')
+                    ->where('nroCotizacion', $quote->nroCotizacion)
+                    ->value('fecha_pago');
+            }
+
+            return empty($paymentDate);
+        }
+
+        $state = mb_strtolower(trim((string) ($cxc->estado ?? '')), 'UTF-8');
+        if (in_array($state, ['cancelado', '3', 'aprobado'], true)) {
+            return false;
+        }
+
+        return (float) ($cxc->montoActual ?? 0) > 0.01
+            || str_starts_with($state, 'pendiente');
+    }
+
+    private function quotationStateAfterReceivablePayment(string $currentState): string
+    {
+        return in_array($currentState, [
+            CotizacionService::STATE_EJECUTADO_SP,
+            CotizacionService::STATE_FINALIZADO,
+        ], true)
+            ? CotizacionService::STATE_FINALIZADO
+            : CotizacionService::STATE_APROBADO;
+    }
+
+    private function quotationStateWhileReceivableRemains(string $currentState): string
+    {
+        return $currentState === CotizacionService::STATE_FINALIZADO
+            ? CotizacionService::STATE_EJECUTADO_SP
+            : $currentState;
     }
 
     private function cleanupQuotationReferenceDocumentIfGroupPaid(string $quoteId, ?string $batchId): void
@@ -4696,6 +4781,11 @@ class CuentasPorCobrarController extends Controller
 
     private function applyQuotationFilters($query, Request $request, string $defaultStatus = ''): void
     {
+        $query->where(function ($stateQuery): void {
+            $stateQuery->whereNull('c.estado')
+                ->orWhere('c.estado', '<>', CotizacionService::STATE_ANULADO);
+        });
+
         $client = trim((string) $request->query('quote_client', ''));
         $number = trim((string) $request->query('quote_number', ''));
         $paymentFormat = trim((string) $request->query('quote_payment_format', ''));
@@ -4736,7 +4826,7 @@ class CuentasPorCobrarController extends Controller
         if ($status === 'pending') {
             $query->where(function ($builder) use ($quoteCxcMatch): void {
                 $builder->where(function ($quoteState) use ($quoteCxcMatch): void {
-                    $quoteState->where('c.estado', '1')
+                    $quoteState->whereIn('c.estado', ['1', '3'])
                         ->whereNotExists(function ($subquery) use ($quoteCxcMatch): void {
                             $subquery->selectRaw('1')
                                 ->from('cuentasporcobrar as quote_cxc')
@@ -4820,16 +4910,65 @@ class CuentasPorCobrarController extends Controller
                         ->whereRaw($quoteCxcMatch)
                         ->whereRaw('LOWER(quote_cxc.estado) LIKE ?', ['%pendiente%']);
                 });
-        } else {
-            $query->whereIn('c.estado', ['1', '2']);
         }
 
         if ($date !== '') {
-            $query->whereExists(function ($subquery) use ($quoteCxcMatch, $date): void {
-                $subquery->selectRaw('1')
-                    ->from('cuentasporcobrar as quote_cxc')
-                    ->whereRaw($quoteCxcMatch)
-                    ->whereDate('quote_cxc.fechaRegistro', $date);
+            $query->where(function ($dateQuery) use ($quoteCxcMatch, $date): void {
+                $hasPaymentDateSource = false;
+                if (Schema::hasColumn('cotizacion', 'fechaPago')) {
+                    $dateQuery->whereDate('c.fechaPago', $date);
+                    $hasPaymentDateSource = true;
+                } elseif (Schema::hasColumn('cotizacion', 'fecha_pago')) {
+                    $dateQuery->whereDate('c.fecha_pago', $date);
+                    $hasPaymentDateSource = true;
+                }
+
+                if (
+                    Schema::hasTable('detallecxc')
+                    && Schema::hasTable('bancos')
+                    && Schema::hasColumn('detallecxc', 'fechaPago')
+                ) {
+                    $paymentDateExists = function ($subquery) use ($quoteCxcMatch, $date): void {
+                        $subquery->selectRaw('1')
+                            ->from('cuentasporcobrar as quote_cxc')
+                            ->join(
+                                'detallecxc as quote_payment',
+                                'quote_payment.cuentasPorCobrar_idcuentasPorCobrar',
+                                '=',
+                                'quote_cxc.idcuentasPorCobrar'
+                            )
+                            ->join('bancos as quote_bank', 'quote_bank.idbancos', '=', 'quote_payment.bancos_idbancos')
+                            ->whereRaw($quoteCxcMatch)
+                            ->where('quote_payment.estado', '1')
+                            ->where('quote_bank.tipoMov', 'I')
+                            ->whereDate('quote_payment.fechaPago', $date);
+                    };
+                    if ($hasPaymentDateSource) {
+                        $dateQuery->orWhereExists($paymentDateExists);
+                    } else {
+                        $dateQuery->whereExists($paymentDateExists);
+                    }
+                    $hasPaymentDateSource = true;
+                }
+
+                if (Schema::hasColumn('cuentasporcobrar', 'fechaCancelacion')) {
+                    $cancelledOnPaymentDate = function ($subquery) use ($quoteCxcMatch, $date): void {
+                        $subquery->selectRaw('1')
+                            ->from('cuentasporcobrar as quote_cxc')
+                            ->whereRaw($quoteCxcMatch)
+                            ->whereDate('quote_cxc.fechaCancelacion', $date);
+                    };
+                    if ($hasPaymentDateSource) {
+                        $dateQuery->orWhereExists($cancelledOnPaymentDate);
+                    } else {
+                        $dateQuery->whereExists($cancelledOnPaymentDate);
+                    }
+                    $hasPaymentDateSource = true;
+                }
+
+                if (!$hasPaymentDateSource) {
+                    $dateQuery->whereRaw('1 = 0');
+                }
             });
         }
     }

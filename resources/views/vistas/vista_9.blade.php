@@ -97,7 +97,7 @@
                         Asignación de Equipo
                     </h2>
                     @if(($operationFlow ?? null) === 'accessory_installation' && (int) ($ticket->tipoOperacion_idtipoOperacion ?? 0) === 13)
-                        <form id="imei-form" class="w-full min-w-0" method="POST" action="{{ $advanceUrl ?? '#' }}" data-lock-action="ticket.vista" data-operation-flow="accessory_installation" novalidate>
+                        <form id="imei-form" class="w-full min-w-0" method="POST" action="{{ $advanceUrl ?? '#' }}" data-options-refresh-url="{{ route('modules.tickets.assignment-options', ['ticketId' => $ticket->idticket, 'vistaId' => 9]) }}" data-lock-action="ticket.vista" data-operation-flow="accessory_installation" novalidate>
                             @csrf
                             <div id="nia-imei-validation-error" class="hidden mb-4 rounded-md border border-danger/20 bg-danger/10 px-4 py-3 text-sm text-danger" role="alert"></div>
                             @if(trim((string) ($accessoryInstallationDispatchError ?? '')) !== '')
@@ -107,6 +107,15 @@
                             @endif
                             @php
                                 $dispatchRows = collect($accessoryInstallationDispatchRows ?? []);
+                                $selectedDispatchPlates = collect(old(
+                                    'operation_13_selected_plates',
+                                    data_get($tempData ?? [], 'operation_13.view_9.selected_vehicle_plates', [])
+                                ))
+                                    ->filter(fn ($plate) => is_scalar($plate))
+                                    ->map(fn ($plate) => mb_strtoupper(trim((string) $plate)))
+                                    ->filter()
+                                    ->unique()
+                                    ->all();
                                 $sensorSlots = $dispatchRows->map(fn ($row) => count($row['sensors'] ?? []))->max() ?? 0;
                                 $accessorySlots = $dispatchRows->map(fn ($row) => count($row['accessories'] ?? []))->max() ?? 0;
                                 $dispatchTableMinWidth = 640 + (520 * ($sensorSlots + $accessorySlots));
@@ -136,11 +145,21 @@
                                             </thead>
                                             <tbody>
                                                 @foreach($dispatchRows as $dispatchRow)
-                                                    <tr class="border-t border-slate-200 bg-white" data-dispatch-row>
+                                                    @php
+                                                        $dispatchPlateKey = mb_strtoupper(trim((string) $dispatchRow['vehicle_plate']));
+                                                        $isNiaPartialLocked = in_array($dispatchPlateKey, $selectedDispatchPlates, true);
+                                                    @endphp
+                                                    <tr class="border-t border-slate-200 bg-white" data-dispatch-row
+                                                        data-nia-partial-locked-row="{{ $isNiaPartialLocked ? 'true' : 'false' }}">
                                                         <td class="px-4 py-4 text-center">
+                                                            @if(($partialMode ?? false) && $isNiaPartialLocked)
+                                                                <input type="hidden" name="operation_13_selected_plates[]" value="{{ $dispatchRow['vehicle_plate'] }}">
+                                                            @endif
                                                             <input type="checkbox" name="operation_13_selected_plates[]"
                                                                 value="{{ $dispatchRow['vehicle_plate'] }}"
-                                                                data-dispatch-row-select
+                                                                @checked(in_array(mb_strtoupper(trim((string) $dispatchRow['vehicle_plate'])), $selectedDispatchPlates, true))
+                                                                data-dispatch-row-select data-row-completion-item
+                                                                @disabled(($partialMode ?? false) && $isNiaPartialLocked)
                                                                 class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
                                                                 aria-label="Marcar {{ $dispatchRow['vehicle_plate'] }} para despachar">
                                                         </td>
@@ -164,12 +183,16 @@
                                                                     <select name="operation_13_imeis[{{ $sensor['detailId'] }}][{{ $sensor['unitIndex'] }}]"
                                                                         data-valid-imeis='@json($sensorImeis)'
                                                                         data-placeholder="Selecciona IMEI"
-                                                                        class="tom-select tom-select--compact form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary">
+                                                                        data-refresh-list="imeis"
+                                                                        data-refresh-device-id="{{ $sensor['almacenId'] ?? '' }}"
+                                                                        @disabled(($partialMode ?? false) && $isNiaPartialLocked)
+                                                                        class="imei-input tom-select tom-select--compact form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary">
                                                                         <option value="">Selecciona IMEI</option>
                                                                         @foreach($sensorImeis as $sensorImei)
                                                                             <option value="{{ $sensorImei }}" @selected($selectedSensorImei === (string) $sensorImei)>{{ $sensorImei }}</option>
                                                                         @endforeach
                                                                     </select>
+                                                                    <div data-imei-duplicate-error class="mt-1 hidden text-xs font-semibold text-danger">IMEI duplicado. Selecciona un IMEI único.</div>
                                                                 </td>
                                                             @else
                                                                 <td class="px-4 py-4 text-slate-400">—</td>
@@ -194,12 +217,16 @@
                                                                     <select name="operation_13_imeis[{{ $accessory['detailId'] }}][{{ $accessory['unitIndex'] }}]"
                                                                         data-valid-imeis='@json($accessoryImeis)'
                                                                         data-placeholder="Selecciona IMEI"
-                                                                        class="tom-select tom-select--compact form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary">
+                                                                        data-refresh-list="imeis"
+                                                                        data-refresh-device-id="{{ $accessory['almacenId'] ?? '' }}"
+                                                                        @disabled(($partialMode ?? false) && $isNiaPartialLocked)
+                                                                        class="imei-input tom-select tom-select--compact form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary">
                                                                         <option value="">Selecciona IMEI</option>
                                                                         @foreach($accessoryImeis as $accessoryImei)
                                                                             <option value="{{ $accessoryImei }}" @selected($selectedAccessoryImei === (string) $accessoryImei)>{{ $accessoryImei }}</option>
                                                                         @endforeach
                                                                     </select>
+                                                                    <div data-imei-duplicate-error class="mt-1 hidden text-xs font-semibold text-danger">IMEI duplicado. Selecciona un IMEI único.</div>
                                                                 </td>
                                                             @else
                                                                 <td class="px-4 py-4 text-slate-400">—</td>
@@ -217,6 +244,7 @@
                                     No hay sensores o accesorios pendientes de despacho.
                                 </div>
                             @endif
+                            @include('vistas._previous_comments')
                             <div class="mt-6">
                                 <label for="comentario" class="mb-2 inline-block font-medium text-slate-600">Comentario / Observaciones *</label>
                                 <textarea id="comentario" name="comentario" rows="3" required maxlength="300"
@@ -895,6 +923,35 @@
             const form = document.getElementById('imei-form');
             if (!form) return;
 
+            if (form.dataset.operationFlow === 'accessory_installation') {
+                const master = form.querySelector('[data-dispatch-row-toggle]');
+                const rowCheckboxes = Array.from(form.querySelectorAll('[data-dispatch-row-select]'));
+                const syncMaster = () => {
+                    if (!master) return;
+                    const checked = rowCheckboxes.filter(checkbox => checkbox.checked).length;
+                    master.checked = checked === rowCheckboxes.length && rowCheckboxes.length > 0;
+                    master.indeterminate = checked > 0 && checked < rowCheckboxes.length;
+                };
+                master?.addEventListener('change', () => {
+                    rowCheckboxes.forEach(checkbox => {
+                        checkbox.checked = master.checked;
+                    });
+                    syncMaster();
+                });
+                rowCheckboxes.forEach(checkbox => checkbox.addEventListener('change', syncMaster));
+                syncMaster();
+
+                const clearDuplicateImeiErrors = () => {
+                    form.querySelectorAll('select[name^="operation_13_imeis"]').forEach(select => {
+                        select.closest('td')?.querySelector('[data-imei-duplicate-error]')?.classList.add('hidden');
+                        (select.tomselect?.control || select).classList.remove('border-danger');
+                    });
+                };
+                form.querySelectorAll('select[name^="operation_13_imeis"]').forEach(select => {
+                    select.addEventListener('change', clearDuplicateImeiErrors);
+                });
+            }
+
             form.addEventListener('submit', function (e) {
                 if (form.dataset.operationFlow === 'accessory_installation') {
                     if (e.submitter?.matches('[data-ticket-cancel]')) return;
@@ -924,6 +981,40 @@
                         e.stopImmediatePropagation();
                         if (validationError) {
                             validationError.textContent = 'Selecciona el IMEI de cada sensor y accesorio de las filas marcadas.';
+                            validationError.classList.remove('hidden');
+                            validationError.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        }
+                        return;
+                    }
+
+                    const selectedImeis = selectedRows.flatMap(row =>
+                        Array.from(row.querySelectorAll('select[name^="operation_13_imeis"]'))
+                            .map(select => ({
+                                select,
+                                value: (select.value || '').trim().toUpperCase(),
+                            }))
+                    );
+                    const imeiCounts = selectedImeis.reduce((counts, item) => {
+                        counts.set(item.value, (counts.get(item.value) || 0) + 1);
+                        return counts;
+                    }, new Map());
+                    const duplicatedImeis = selectedImeis.filter(item =>
+                        item.value && imeiCounts.get(item.value) > 1
+                    );
+                    selectedImeis.forEach(({ select }) => {
+                        const error = select.closest('td')?.querySelector('[data-imei-duplicate-error]');
+                        error?.classList.add('hidden');
+                        (select.tomselect?.control || select).classList.remove('border-danger');
+                    });
+                    if (duplicatedImeis.length > 0) {
+                        e.preventDefault();
+                        e.stopImmediatePropagation();
+                        duplicatedImeis.forEach(({ select }) => {
+                            select.closest('td')?.querySelector('[data-imei-duplicate-error]')?.classList.remove('hidden');
+                            (select.tomselect?.control || select).classList.add('border-danger');
+                        });
+                        if (validationError) {
+                            validationError.textContent = 'IMEI duplicado. Selecciona un IMEI único.';
                             validationError.classList.remove('hidden');
                             validationError.scrollIntoView({ behavior: 'smooth', block: 'center' });
                         }
@@ -971,21 +1062,6 @@
                         message.closest('tr')?.querySelector('.operator-select')?.classList.add('border-danger');
                     });
 
-                    const master = form.querySelector('[data-dispatch-row-toggle]');
-                    const rowCheckboxes = Array.from(form.querySelectorAll('[data-dispatch-row-select]'));
-                    const syncMaster = () => {
-                        if (!master) return;
-                        const checked = rowCheckboxes.filter(checkbox => checkbox.checked).length;
-                        master.checked = checked === rowCheckboxes.length && rowCheckboxes.length > 0;
-                        master.indeterminate = checked > 0 && checked < rowCheckboxes.length;
-                    };
-                    master?.addEventListener('change', () => {
-                        rowCheckboxes.forEach(checkbox => {
-                            checkbox.checked = master.checked;
-                        });
-                        syncMaster();
-                    });
-                    rowCheckboxes.forEach(checkbox => checkbox.addEventListener('change', syncMaster));
                     return;
                 }
 

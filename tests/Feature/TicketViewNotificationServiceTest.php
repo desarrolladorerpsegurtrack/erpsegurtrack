@@ -97,6 +97,25 @@ class TicketViewNotificationServiceTest extends TestCase
         $this->assertNotNull(DB::table('notificaciones')->value('read_at'));
     }
 
+    public function test_completing_a_view_marks_its_notifications_as_read_for_all_users(): void
+    {
+        $service = new TicketViewNotificationService(new TicketsService());
+        $service->notifyUsersForView(99, 3, 'Vista 3');
+        $service->notifyUsersForView(99, 4, 'Vista 4');
+
+        $service->markViewNotificationsAsRead(99, 3);
+
+        $vista3Notification = DB::table('notificaciones')
+            ->where('notifiable_id', 'vista-3')
+            ->first();
+        $vista4Notification = DB::table('notificaciones')
+            ->where('notifiable_id', 'vista-4')
+            ->first();
+
+        $this->assertNotNull($vista3Notification->read_at);
+        $this->assertNull($vista4Notification->read_at);
+    }
+
     public function test_dispatch_view_requires_both_view_and_dispatch_permissions(): void
     {
         $service = new TicketViewNotificationService(new TicketsService());

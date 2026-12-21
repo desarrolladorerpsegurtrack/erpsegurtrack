@@ -1354,6 +1354,7 @@ class CxcService
             ? 'CXC' . $periodo
             : 'Cobro por servicio ' . ($dataServicio['vehiculo_placa'] ?? ''))));
         $serviceId = (int) ($dataServicio['idservicioCliente'] ?? 0);
+        $hasPriorServiceReceivables = null;
         $serviceMarkerPattern = '/(^|[^A-Za-z0-9])SC-' . $serviceId . '([^0-9]|$)/';
         if ($serviceId > 0 && $periodo !== '' && !str_contains($descripcion, 'REN-CXC-')) {
             $periodRange = trim($periodo);
@@ -1386,7 +1387,9 @@ class CxcService
         if ($clienteId !== '') {
             if ($serviceId > 0 && $periodo !== '') {
                 $period = $this->periodFromDescription($descripcion);
-                $periodCharges = $this->serviceReceivables($clienteId, $serviceId)
+                $serviceCharges = $this->serviceReceivables($clienteId, $serviceId);
+                $hasPriorServiceReceivables = $serviceCharges->isNotEmpty();
+                $periodCharges = $serviceCharges
                     ->filter(fn(object $charge): bool =>
                         $this->periodFromDescription((string) ($charge->descripcion ?? '')) === $period
                     )
@@ -1473,7 +1476,7 @@ class CxcService
             }
         }
 
-        return DB::table('cuentasporcobrar')->insertGetId([
+        $chargeData = [
             'cliente_idcliente' => $clienteId,
             'tipoCobro_idtipoCobros' => $tipoCobroId,
             'moneda_idmoneda' => $monedaId,
@@ -1485,7 +1488,23 @@ class CxcService
             'fechaRegistro' => null,
             'fechaCancelacion' => $dataServicio['fecheVencimiento'] ?? null,
             'estado' => '1',
-        ]);
+        ];
+        if (Schema::hasColumn('cuentasporcobrar', 'fecha_limita')) {
+            $dueLimit = $dataServicio['fecha_limita'] ?? null;
+            if (
+                empty($dueLimit)
+                && $hasPriorServiceReceivables === false
+                && $serviceId > 0
+                && !empty($dataServicio['fechaInicio'])
+            ) {
+                $dueLimit = Carbon::parse($dataServicio['fechaInicio'])->endOfMonth()->toDateString();
+            }
+            if (!empty($dueLimit)) {
+                $chargeData['fecha_limita'] = Carbon::parse($dueLimit)->toDateString();
+            }
+        }
+
+        return DB::table('cuentasporcobrar')->insertGetId($chargeData);
     }
 
     public function aplicarPagoCotizacionAlServicio(

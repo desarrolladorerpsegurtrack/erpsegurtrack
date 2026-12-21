@@ -22,15 +22,50 @@ class CxcActiveTabResponseTest extends TestCase
         $this->createSchema();
         $this->withViewErrors([]);
         DB::table('cotizacion')->insert([
-            'nroCotizacion' => 'Q-1',
-            'batch_id' => 'B-1',
-            'cliente_idcliente' => 'CLI-1',
-            'moneda_idmoneda' => 1,
-            'formaPago_idformaPago' => 1,
-            'vigenciaOferta_idvigenciaOferta' => 1,
-            'total' => 100,
-            'estado' => '2',
-            'fechaHoraEmision' => '2026-11-01 10:00:00',
+            [
+                'nroCotizacion' => 'Q-1',
+                'batch_id' => 'B-1',
+                'cliente_idcliente' => 'CLI-1',
+                'moneda_idmoneda' => 1,
+                'formaPago_idformaPago' => 1,
+                'vigenciaOferta_idvigenciaOferta' => 1,
+                'total' => 100,
+                'estado' => '2',
+                'fechaHoraEmision' => '2026-11-01 10:00:00',
+            ],
+            [
+                'nroCotizacion' => 'Q-EXECUTED',
+                'batch_id' => 'B-EXECUTED',
+                'cliente_idcliente' => 'CLI-1',
+                'moneda_idmoneda' => 1,
+                'formaPago_idformaPago' => 1,
+                'vigenciaOferta_idvigenciaOferta' => 1,
+                'total' => 200,
+                'estado' => '3',
+                'fechaHoraEmision' => '2026-11-02 10:00:00',
+            ],
+            [
+                'nroCotizacion' => 'Q-FINALIZED',
+                'batch_id' => 'B-FINALIZED',
+                'cliente_idcliente' => 'CLI-1',
+                'moneda_idmoneda' => 1,
+                'formaPago_idformaPago' => 1,
+                'vigenciaOferta_idvigenciaOferta' => 1,
+                'total' => 300,
+                'estado' => '4',
+                'fechaHoraEmision' => '2026-11-03 10:00:00',
+            ],
+            [
+                'nroCotizacion' => 'Q-VOID',
+                'batch_id' => 'B-VOID',
+                'cliente_idcliente' => 'CLI-1',
+                'moneda_idmoneda' => 1,
+                'formaPago_idformaPago' => 1,
+                'vigenciaOferta_idvigenciaOferta' => 1,
+                'total' => 400,
+                'estado' => '5',
+                'fechaHoraEmision' => '2026-11-04 10:00:00',
+            ],
         ]);
         $paginationCountQueries = 0;
         $serviceTableQueries = 0;
@@ -53,6 +88,9 @@ class CxcActiveTabResponseTest extends TestCase
             ->assertSee('id="quote-stats"', false)
             ->assertSee('id="quote-results"', false)
             ->assertSee('Q-1')
+            ->assertSee('Q-EXECUTED')
+            ->assertSee('Q-FINALIZED')
+            ->assertDontSee('Q-VOID')
             ->assertDontSee('id="service-stats"', false)
             ->assertDontSee('id="service-results"', false)
             ->assertDontSee('loadCxcResults', false);
@@ -273,18 +311,19 @@ class CxcActiveTabResponseTest extends TestCase
             strpos($response->getContent(), 'Q-4'),
             strpos($response->getContent(), 'Q-2')
         );
-        $response->assertSee('03/11/2026');
-        $response->assertSee('04/11/2026');
+        $response->assertSee('Fecha de pago');
+        $response->assertDontSee('03/11/2026');
+        $response->assertDontSee('04/11/2026');
     }
 
-    public function test_quote_date_filter_uses_cxc_approval_date(): void
+    public function test_quote_date_filter_uses_payment_date_not_receivable_creation_date(): void
     {
         $this->createSchema();
         $this->withViewErrors([]);
         DB::table('cotizacion')->insert([
             [
-                'nroCotizacion' => 'Q-APPROVED-DATE',
-                'batch_id' => 'B-APPROVED-DATE',
+                'nroCotizacion' => 'Q-PAYMENT-DATE',
+                'batch_id' => 'B-PAYMENT-DATE',
                 'cliente_idcliente' => 'CLI-1',
                 'moneda_idmoneda' => 1,
                 'total' => 100,
@@ -292,8 +331,8 @@ class CxcActiveTabResponseTest extends TestCase
                 'fechaHoraEmision' => '2026-11-01 10:00:00',
             ],
             [
-                'nroCotizacion' => 'Q-EMISSION-DATE',
-                'batch_id' => 'B-EMISSION-DATE',
+                'nroCotizacion' => 'Q-CXC-CREATION-DATE',
+                'batch_id' => 'B-CXC-CREATION-DATE',
                 'cliente_idcliente' => 'CLI-2',
                 'moneda_idmoneda' => 1,
                 'total' => 200,
@@ -301,30 +340,49 @@ class CxcActiveTabResponseTest extends TestCase
                 'fechaHoraEmision' => '2026-11-02 10:00:00',
             ],
         ]);
-        DB::table('cuentasporcobrar')->insert([
-            [
-                'descripcion' => 'COTIZACION:Q-APPROVED-DATE',
-                'estado' => 'NUEVO',
-                'fechaRegistro' => '2026-11-05 10:00:00',
-            ],
-            [
-                'descripcion' => 'COTIZACION:Q-EMISSION-DATE',
-                'estado' => 'NUEVO',
-                'fechaRegistro' => '2026-11-06 10:00:00',
-            ],
+        $paymentCxcId = DB::table('cuentasporcobrar')->insertGetId([
+            'descripcion' => 'COTIZACION:Q-PAYMENT-DATE',
+            'estado' => 'CANCELADO',
+            'fechaRegistro' => '2026-11-06 10:00:00',
+            'fechaCancelacion' => null,
         ]);
+        DB::table('cuentasporcobrar')->insert([
+            'descripcion' => 'COTIZACION:Q-CXC-CREATION-DATE',
+            'estado' => 'NUEVO',
+            'fechaRegistro' => '2026-11-07 10:00:00',
+        ]);
+        DB::table('bancos')->insert([
+            'idbancos' => 1,
+            'monto' => 100,
+            'tipoMov' => 'I',
+            'informacion' => 'Pago cotización Q-PAYMENT-DATE',
+        ]);
+        DB::table('detallecxc')->insert([
+            'cuentasPorCobrar_idcuentasPorCobrar' => $paymentCxcId,
+            'bancos_idbancos' => 1,
+            'moneda_idmoneda' => 1,
+            'descripcion' => 'Pago de cotización',
+            'estado' => '1',
+            'fechaPago' => '2026-11-07 10:00:00',
+        ]);
+        Schema::create('evidenciapago', function (Blueprint $table): void {
+            $table->increments('idevidenciaPago');
+            $table->integer('bancos_idbancos');
+            $table->string('archivo');
+        });
 
         $response = $this->withoutMiddleware()->get(
             route('modules.cuentasporcobrar', [
                 'tab' => 'cotizaciones',
-                'quote_date' => '2026-11-05',
+                'quote_date' => '2026-11-07',
             ]),
             ['X-Requested-With' => 'XMLHttpRequest']
         );
 
         $response->assertOk()
-            ->assertSee('Q-APPROVED-DATE')
-            ->assertDontSee('Q-EMISSION-DATE');
+            ->assertSee('Q-PAYMENT-DATE')
+            ->assertSee('07/11/2026')
+            ->assertDontSee('Q-CXC-CREATION-DATE');
     }
 
     public function test_regular_page_keeps_both_tabs_available(): void

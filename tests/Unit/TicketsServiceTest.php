@@ -4,6 +4,7 @@ namespace Tests\Unit;
 
 use App\Services\TicketsService;
 use App\Services\TicketFuelCsvService;
+use App\Support\TicketTempDataReservations;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -14,6 +15,50 @@ use Tests\TestCase;
 
 class TicketsServiceTest extends TestCase
 {
+    public function test_finishing_a_gestion_keeps_unpaid_quotes_executable_and_paid_quotes_finalized(): void
+    {
+        Schema::create('cotizacion', function (Blueprint $table): void {
+            $table->string('nroCotizacion')->primary();
+            $table->string('batch_id')->nullable();
+            $table->string('estado');
+            $table->decimal('total', 20, 2);
+        });
+        Schema::create('cuentasporcobrar', function (Blueprint $table): void {
+            $table->increments('idcuentasPorCobrar');
+            $table->string('descripcion');
+            $table->string('estado');
+        });
+        DB::table('cotizacion')->insert([
+            ['nroCotizacion' => 'Q-PENDING', 'batch_id' => 'B-1', 'estado' => '2', 'total' => 100],
+            ['nroCotizacion' => 'Q-PAID', 'batch_id' => 'B-1', 'estado' => '2', 'total' => 200],
+            ['nroCotizacion' => 'Q-LEGACY-FINAL', 'batch_id' => 'B-1', 'estado' => '4', 'total' => 300],
+            ['nroCotizacion' => 'Q-VOID', 'batch_id' => 'B-1', 'estado' => '5', 'total' => 400],
+        ]);
+        DB::table('cuentasporcobrar')->insert([
+            ['descripcion' => 'COTIZACION:Q-PENDING', 'estado' => 'NUEVO'],
+            ['descripcion' => 'COTIZACION:Q-PAID', 'estado' => 'CANCELADO'],
+            ['descripcion' => 'COTIZACION:Q-LEGACY-FINAL', 'estado' => 'NUEVO'],
+        ]);
+        $publishedStates = [];
+
+        app(TicketsService::class)->finalizeTicketQuoteStatuses(
+            'B-1',
+            static function (string $resource, string $id, string $event, array $data) use (&$publishedStates): void {
+                $publishedStates[$id] = $data['estado'];
+            }
+        );
+
+        $this->assertSame('3', DB::table('cotizacion')->where('nroCotizacion', 'Q-PENDING')->value('estado'));
+        $this->assertSame('4', DB::table('cotizacion')->where('nroCotizacion', 'Q-PAID')->value('estado'));
+        $this->assertSame('3', DB::table('cotizacion')->where('nroCotizacion', 'Q-LEGACY-FINAL')->value('estado'));
+        $this->assertSame('5', DB::table('cotizacion')->where('nroCotizacion', 'Q-VOID')->value('estado'));
+        $this->assertSame([
+            'Q-PENDING' => '3',
+            'Q-PAID' => '4',
+            'Q-LEGACY-FINAL' => '3',
+        ], $publishedStates);
+    }
+
     public function test_vista_seven_displays_finalization_errors(): void
     {
         session()->flash('error', 'No se pudo finalizar el ticket.');
@@ -41,30 +86,36 @@ class TicketsServiceTest extends TestCase
             'currentStep' => 7,
             'totalSteps' => 7,
             'readerMode' => false,
-            'cotizaciones' => [(object) [
-                'nroCotizacion' => 'COT-1',
-                'cliente_idcliente' => 'CLIENTE-1',
-            ]],
+            'cotizaciones' => [
+                (object) [
+                    'nroCotizacion' => 'COT-1',
+                    'cliente_idcliente' => 'CLIENTE-1',
+                ]
+            ],
             'cotizacionesComentarios' => collect([]),
-            'equipamiento' => [(object) [
-                'iddetalleCotizacion' => 10,
-                'cantidad' => 1,
-                'producto' => 'Equipo',
-                'imeis_seleccionados' => ['IMEI-10'],
-                'placas_seleccionadas' => ['ABC-123'],
-                'numeros_seleccionados' => ['999111222'],
-                'planes_seleccionados' => [[]],
-            ]],
+            'equipamiento' => [
+                (object) [
+                    'iddetalleCotizacion' => 10,
+                    'cantidad' => 1,
+                    'producto' => 'Equipo',
+                    'imeis_seleccionados' => ['IMEI-10'],
+                    'placas_seleccionadas' => ['ABC-123'],
+                    'numeros_seleccionados' => ['999111222'],
+                    'planes_seleccionados' => [[]],
+                ]
+            ],
             'servicios' => [],
             'credentialServices' => [],
             'componentAssignments' => ['products' => [], 'sensors' => [], 'accessories' => []],
             'fuelCsvByEquipmentUnit' => [
-                '10:0' => [[
-                    'key' => '25_0',
-                    'label' => 'Sensor combustible',
-                    'fileName' => 'tabla-combustible.csv',
-                    'downloadUrl' => '/modulos/tickets/1/combustible/25_0/descargar',
-                ]],
+                '10:0' => [
+                    [
+                        'key' => '25_0',
+                        'label' => 'Sensor combustible',
+                        'fileName' => 'tabla-combustible.csv',
+                        'downloadUrl' => '/modulos/tickets/1/combustible/25_0/descargar',
+                    ]
+                ],
             ],
             'tempData' => [],
             'activeEquipmentUnitKeys' => ['10:0'],
@@ -90,18 +141,22 @@ class TicketsServiceTest extends TestCase
             'currentStep' => 7,
             'totalSteps' => 7,
             'readerMode' => false,
-            'cotizaciones' => [(object) [
-                'nroCotizacion' => 'COT-1',
-                'cliente_idcliente' => 'CLIENTE-1',
-            ]],
+            'cotizaciones' => [
+                (object) [
+                    'nroCotizacion' => 'COT-1',
+                    'cliente_idcliente' => 'CLIENTE-1',
+                ]
+            ],
             'cotizacionesComentarios' => collect([]),
             'equipamiento' => [],
             'servicios' => [],
-            'credentialServices' => [[
-                'detailId' => '10',
-                'label' => 'SERVICIO DE RASTREO GPS CORPORATIVO',
-                'platform' => 'Rastreo Segurtrack',
-            ]],
+            'credentialServices' => [
+                [
+                    'detailId' => '10',
+                    'label' => 'SERVICIO DE RASTREO GPS CORPORATIVO',
+                    'platform' => 'Rastreo Segurtrack',
+                ]
+            ],
             'tempData' => [
                 'credenciales' => [
                     '10' => [
@@ -162,10 +217,12 @@ class TicketsServiceTest extends TestCase
             'vista' => (object) ['idvista' => 7],
             'currentStep' => 7,
             'totalSteps' => 7,
-            'cotizaciones' => [(object) [
-                'nroCotizacion' => 'COT-1',
-                'cliente_idcliente' => 'CLIENTE-1',
-            ]],
+            'cotizaciones' => [
+                (object) [
+                    'nroCotizacion' => 'COT-1',
+                    'cliente_idcliente' => 'CLIENTE-1',
+                ]
+            ],
             'cotizacionesComentarios' => collect([]),
             'equipamiento' => [$equipment],
             'servicios' => [],
@@ -426,7 +483,7 @@ class TicketsServiceTest extends TestCase
             ])
         );
         $this->assertSame(
-            'No puedes asignar el mismo IMEI a más de un sensor o accesorio.',
+            'IMEI duplicado. Selecciona un IMEI único.',
             $service->accessoryInstallationView9Error($viewData, [
                 '21' => ['1' => 'SENSOR-IMEI-1'],
                 '22' => ['1' => 'SENSOR-IMEI-1'],
@@ -482,13 +539,15 @@ class TicketsServiceTest extends TestCase
             'clienteTipo' => null,
             'location' => [],
             'operationData' => [],
-            'assignmentRows' => [[
-                'vehicle_plate' => '',
-                'ready' => false,
-                'processed' => false,
-                'selected_items' => [],
-                'vehicle_programming' => [],
-            ]],
+            'assignmentRows' => [
+                [
+                    'vehicle_plate' => '',
+                    'ready' => false,
+                    'processed' => false,
+                    'selected_items' => [],
+                    'vehicle_programming' => [],
+                ]
+            ],
             'allAssignmentRows' => [],
             'existingVehicles' => collect(),
             'plans' => collect(),
@@ -510,54 +569,112 @@ class TicketsServiceTest extends TestCase
 
     public function test_vista_nine_for_accessory_installation_only_renders_vehicle_and_component_imei_columns(): void
     {
-        $html = view('vistas.vista_9', [
+        $viewData = [
             'title' => 'Despacho de mercadería',
             'ticket' => (object) ['idticket' => 13, 'tipoOperacion_idtipoOperacion' => 13],
             'vista' => (object) ['idvista' => 9],
             'currentStep' => 2,
             'totalSteps' => 3,
-            'cotizaciones' => [(object) [
-                'nroCotizacion' => 'COT-13',
-                'cliente_idcliente' => 'CLIENTE-13',
-            ]],
+            'cotizaciones' => [
+                (object) [
+                    'nroCotizacion' => 'COT-13',
+                    'cliente_idcliente' => 'CLIENTE-13',
+                ]
+            ],
             'cotizacionesComentarios' => collect([]),
             'operationFlow' => 'accessory_installation',
+            'previousViewComments' => [
+                [
+                    'name' => 'Configuración de accesorios',
+                    'comment' => 'Comentario de Vista 8',
+                ]
+            ],
+            'tempData' => [
+                'operation_13' => [
+                    'view_9' => ['selected_vehicle_plates' => ['ABC-123']],
+                ],
+            ],
             'accessoryInstallationDispatchError' => null,
-            'accessoryInstallationDispatchRows' => [[
-                'vehicle_plate' => 'ABC-123',
-                'platform' => 'GPS',
-                'sensors' => [[
-                    'detailId' => 21,
-                    'unitIndex' => 1,
-                    'product' => 'Sensor de temperatura',
-                    'selectedImei' => '',
-                    'availableImeis' => ['SENSOR-IMEI-1'],
-                ]],
-                'accessories' => [[
-                    'detailId' => 22,
-                    'unitIndex' => 1,
-                    'product' => 'Accesorio de seguridad',
-                    'selectedImei' => '',
-                    'availableImeis' => ['ACCESSORY-IMEI-1'],
-                ]],
-            ]],
+            'accessoryInstallationDispatchRows' => [
+                [
+                    'vehicle_plate' => 'ABC-123',
+                    'platform' => 'GPS',
+                    'sensors' => [
+                        [
+                            'detailId' => 21,
+                            'unitIndex' => 1,
+                            'almacenId' => 31,
+                            'product' => 'Sensor de temperatura',
+                            'selectedImei' => '',
+                            'availableImeis' => ['SENSOR-IMEI-1'],
+                        ]
+                    ],
+                    'accessories' => [
+                        [
+                            'detailId' => 22,
+                            'unitIndex' => 1,
+                            'almacenId' => 32,
+                            'product' => 'Accesorio de seguridad',
+                            'selectedImei' => '',
+                            'availableImeis' => ['ACCESSORY-IMEI-1'],
+                        ]
+                    ],
+                ],
+                [
+                    'vehicle_plate' => 'XYZ-789',
+                    'platform' => 'GPS',
+                    'sensors' => [],
+                    'accessories' => [],
+                ],
+            ],
             'canAdvance' => true,
             'advanceUrl' => '/advance',
             'cancelUrl' => '/cancel',
             'readerMode' => false,
-        ])->render();
+        ];
+        $html = view('vistas.vista_9', $viewData)->render();
+        $partialHtml = view('vistas.vista_9', ['partialMode' => true] + $viewData)->render();
 
         $this->assertStringContainsString('Vehículo', $html);
+        $this->assertStringContainsString('Comentario de Configuración de accesorios', $html);
+        $this->assertStringContainsString('Comentario de Vista 8', $html);
         $this->assertStringContainsString('Plataforma', $html);
         $this->assertStringContainsString('IMEI sensor 1', $html);
         $this->assertStringContainsString('IMEI accesorio 1', $html);
         $this->assertStringContainsString('data-dispatch-row-select', $html);
+        $this->assertMatchesRegularExpression(
+            '/name="operation_13_selected_plates\[\]"\s+value="ABC-123"[^>]*checked/',
+            $html
+        );
+        $this->assertDoesNotMatchRegularExpression(
+            '/name="operation_13_selected_plates\[\]"\s+value="XYZ-789"[^>]*checked/',
+            $html
+        );
         $this->assertStringContainsString('Comentario / Observaciones *', $html);
         $this->assertStringContainsString('tom-select tom-select--compact', $html);
+        $this->assertStringContainsString(
+            'data-options-refresh-url="' . route('modules.tickets.assignment-options', ['ticketId' => 13, 'vistaId' => 9]) . '"',
+            $html
+        );
+        $this->assertStringContainsString('data-refresh-device-id="31"', $html);
+        $this->assertStringContainsString('data-refresh-device-id="32"', $html);
         $this->assertStringNotContainsString('>Producto</th>', $html);
         $this->assertStringNotContainsString('>Operador</th>', $html);
         $this->assertStringNotContainsString('>Número telefónico</th>', $html);
         $this->assertStringNotContainsString('>IMEI</th>', $html);
+        $this->assertStringContainsString('data-nia-partial-locked-row="true"', $partialHtml);
+        $this->assertMatchesRegularExpression(
+            '/<input type="hidden" name="operation_13_selected_plates\[\]" value="ABC-123">/',
+            $partialHtml
+        );
+        $this->assertMatchesRegularExpression(
+            '/data-row-completion-item[^>]*disabled/',
+            $partialHtml
+        );
+        $this->assertMatchesRegularExpression(
+            '/name="operation_13_imeis\[21\]\[1\]"[^>]*disabled/',
+            $partialHtml
+        );
     }
 
     public function test_accessory_installation_persists_ready_state_per_row(): void
@@ -799,13 +916,15 @@ class TicketsServiceTest extends TestCase
     {
         $service = new TicketsService();
         $viewData = [
-            'equipamiento' => [(object) [
-                'iddetalleCotizacion' => 10,
-                'cantidad' => 2,
-                'imeis_seleccionados' => ['IMEI-1', 'IMEI-2'],
-                'placas_seleccionadas' => ['ABC-123', 'DEF-456'],
-                'numeros_seleccionados' => ['555-1111', '555-2222'],
-            ]],
+            'equipamiento' => [
+                (object) [
+                    'iddetalleCotizacion' => 10,
+                    'cantidad' => 2,
+                    'imeis_seleccionados' => ['IMEI-1', 'IMEI-2'],
+                    'placas_seleccionadas' => ['ABC-123', 'DEF-456'],
+                    'numeros_seleccionados' => ['555-1111', '555-2222'],
+                ]
+            ],
             'tempData' => [],
             'componentAssignments' => ['products' => [], 'sensors' => [], 'accessories' => []],
             'activeEquipmentUnitKeys' => ['10:1'],
@@ -835,6 +954,43 @@ class TicketsServiceTest extends TestCase
 
         $this->assertFalse($service->canAdvanceView(7, ['equipamiento' => [$incomplete]]));
         $this->assertTrue($service->canAdvanceView(7, ['equipamiento' => [$complete]]));
+    }
+
+    public function test_view_seven_can_finalize_when_all_remaining_units_were_excluded_in_view_six(): void
+    {
+        $this->assertTrue((new TicketsService())->canAdvanceView(7, [
+            'activeEquipmentUnitKeys' => [],
+            'tempData' => [
+                'vista6_excluded_assignments' => [
+                    '401|ABC-123' => [
+                        'plate' => 'ABC-123',
+                        'unit_keys' => ['10:0'],
+                    ],
+                ],
+            ],
+        ]));
+    }
+
+    public function test_excluded_view_six_rows_do_not_reserve_their_vehicle_plates(): void
+    {
+        $reservedPlates = TicketTempDataReservations::reservedPlatesFromTempData([
+            (object) [
+                'temp_data' => json_encode([
+                    'placas' => [
+                        '10' => ['ABC-123', 'DEF-456'],
+                    ],
+                    'vista6_excluded_assignments' => [
+                        '401|ABC-123' => [
+                            'plate' => 'ABC-123',
+                            'unit_keys' => ['10:0'],
+                        ],
+                    ],
+                ]),
+            ],
+        ]);
+
+        $this->assertArrayNotHasKey('ABC-123', $reservedPlates);
+        $this->assertArrayHasKey('DEF-456', $reservedPlates);
     }
 
     public function test_actions_partial_hides_save_button_when_view_has_no_data(): void
@@ -1071,18 +1227,22 @@ class TicketsServiceTest extends TestCase
             'currentStep' => 2,
             'totalSteps' => 7,
             'clienteNuevo' => true,
-            'previousViewComments' => [[
-                'name' => 'Asignación de placas y servicios',
-                'comment' => 'Observación guardada en Vista 1',
-            ]],
+            'previousViewComments' => [
+                [
+                    'name' => 'Asignación de placas y servicios',
+                    'comment' => 'Observación guardada en Vista 1',
+                ]
+            ],
             'tempData' => [
                 'comentario_vista1' => 'Observación guardada en Vista 1',
                 'comentario_devolucion' => 'Completa el IMEI pendiente.',
             ],
-            'cotizaciones' => [(object) [
-                'nroCotizacion' => 'COT-1',
-                'cliente_idcliente' => 'CLIENTE-1',
-            ]],
+            'cotizaciones' => [
+                (object) [
+                    'nroCotizacion' => 'COT-1',
+                    'cliente_idcliente' => 'CLIENTE-1',
+                ]
+            ],
             'equipamiento' => [],
         ])->render();
 
@@ -1110,52 +1270,62 @@ class TicketsServiceTest extends TestCase
             'currentStep' => 2,
             'totalSteps' => 7,
             'clienteNuevo' => false,
-            'cotizaciones' => [(object) [
-                'nroCotizacion' => 'COT-1',
-                'cliente_idcliente' => 'CLIENTE-1',
-            ]],
-            'equipamiento' => [(object) [
-                'iddetalleCotizacion' => 100,
-                'cantidad' => 1,
-                'producto' => 'Equipo de prueba',
-                'availableImeis' => ['IMEI-NUEVO'],
-                'imeis_seleccionados' => ['IMEI-ANTERIOR'],
-                'placas_seleccionadas' => ['PLATE-1'],
-                'numeros_seleccionados' => ['555-ANTERIOR'],
-                'operadores_seleccionados' => ['1'],
-                'numeros_disponibles_por_operador' => ['1' => ['555-NUEVO']],
-                'planes_seleccionados' => [[]],
-            ]],
+            'cotizaciones' => [
+                (object) [
+                    'nroCotizacion' => 'COT-1',
+                    'cliente_idcliente' => 'CLIENTE-1',
+                ]
+            ],
+            'equipamiento' => [
+                (object) [
+                    'iddetalleCotizacion' => 100,
+                    'cantidad' => 1,
+                    'producto' => 'Equipo de prueba',
+                    'availableImeis' => ['IMEI-NUEVO'],
+                    'imeis_seleccionados' => ['IMEI-ANTERIOR'],
+                    'placas_seleccionadas' => ['PLATE-1'],
+                    'numeros_seleccionados' => ['555-ANTERIOR'],
+                    'operadores_seleccionados' => ['1'],
+                    'numeros_disponibles_por_operador' => ['1' => ['555-NUEVO']],
+                    'planes_seleccionados' => [[]],
+                ]
+            ],
             'operadores' => [(object) ['idoperador' => 1, 'nombre' => 'Operador']],
             'servicios' => [],
             'componentAssignments' => [
-                'products' => [[
-                    'detailId' => '201',
-                    'unitIndex' => 1,
-                    'equipmentDetailId' => '100',
-                    'equipmentIndex' => 0,
-                    'producto' => 'Producto de prueba',
-                    'availableImeis' => ['PRODUCTO-NUEVO'],
-                    'selectedImei' => 'PRODUCTO-ANTERIOR',
-                ]],
-                'sensors' => [[
-                    'detailId' => '202',
-                    'unitIndex' => 1,
-                    'equipmentDetailId' => '100',
-                    'equipmentIndex' => 0,
-                    'producto' => 'Sensor de prueba',
-                    'availableImeis' => ['SENSOR-NUEVO'],
-                    'selectedImei' => 'SENSOR-ANTERIOR',
-                ]],
-                'accessories' => [[
-                    'detailId' => '203',
-                    'unitIndex' => 1,
-                    'equipmentDetailId' => '100',
-                    'equipmentIndex' => 0,
-                    'producto' => 'Accesorio de prueba',
-                    'availableImeis' => ['ACCESORIO-NUEVO'],
-                    'selectedImei' => 'ACCESORIO-ANTERIOR',
-                ]],
+                'products' => [
+                    [
+                        'detailId' => '201',
+                        'unitIndex' => 1,
+                        'equipmentDetailId' => '100',
+                        'equipmentIndex' => 0,
+                        'producto' => 'Producto de prueba',
+                        'availableImeis' => ['PRODUCTO-NUEVO'],
+                        'selectedImei' => 'PRODUCTO-ANTERIOR',
+                    ]
+                ],
+                'sensors' => [
+                    [
+                        'detailId' => '202',
+                        'unitIndex' => 1,
+                        'equipmentDetailId' => '100',
+                        'equipmentIndex' => 0,
+                        'producto' => 'Sensor de prueba',
+                        'availableImeis' => ['SENSOR-NUEVO'],
+                        'selectedImei' => 'SENSOR-ANTERIOR',
+                    ]
+                ],
+                'accessories' => [
+                    [
+                        'detailId' => '203',
+                        'unitIndex' => 1,
+                        'equipmentDetailId' => '100',
+                        'equipmentIndex' => 0,
+                        'producto' => 'Accesorio de prueba',
+                        'availableImeis' => ['ACCESORIO-NUEVO'],
+                        'selectedImei' => 'ACCESORIO-ANTERIOR',
+                    ]
+                ],
             ],
             'tempData' => [
                 'comentario_devolucion' => 'Corregir IMEI y número.',
@@ -1324,6 +1494,33 @@ class TicketsServiceTest extends TestCase
         ], $comments);
     }
 
+    public function test_previous_accessory_installation_comments_are_shown_in_flow_order(): void
+    {
+        $comments = (new TicketsService())->previousViewComments([
+            'operation_13' => [
+                'view_8' => ['comment' => 'Comentario de configuración'],
+                'view_9' => ['comment' => 'Comentario de despacho'],
+                'view_10' => ['comment' => 'Comentario de revisión'],
+                'view_11' => ['comment' => 'Comentario de carga'],
+                'view_12' => ['comment' => 'Comentario de instalación'],
+            ],
+        ], [
+            (object) ['vista_idvista' => 8, 'vista_nombre' => 'Configuración de accesorios'],
+            (object) ['vista_idvista' => 9, 'vista_nombre' => 'Despacho de mercadería'],
+            (object) ['vista_idvista' => 10, 'vista_nombre' => 'Confirmación de equipamiento'],
+            (object) ['vista_idvista' => 11, 'vista_nombre' => 'Carga en sistema'],
+            (object) ['vista_idvista' => 12, 'vista_nombre' => 'Instalación'],
+        ]);
+
+        $this->assertSame([
+            ['name' => 'Configuración de accesorios', 'comment' => 'Comentario de configuración'],
+            ['name' => 'Despacho de mercadería', 'comment' => 'Comentario de despacho'],
+            ['name' => 'Confirmación de equipamiento', 'comment' => 'Comentario de revisión'],
+            ['name' => 'Carga en sistema', 'comment' => 'Comentario de carga'],
+            ['name' => 'Instalación', 'comment' => 'Comentario de instalación'],
+        ], $comments);
+    }
+
     public function test_vista_three_does_not_offer_return_when_some_equipment_data_is_missing(): void
     {
         $viewData = [
@@ -1343,18 +1540,22 @@ class TicketsServiceTest extends TestCase
                     'comment' => 'Comentario de despacho',
                 ],
             ],
-            'cotizaciones' => [(object) [
-                'nroCotizacion' => 'COT-1',
-                'cliente_idcliente' => 'CLIENTE-1',
-            ]],
-            'equipamiento' => [(object) [
-                'iddetalleCotizacion' => 10,
-                'producto' => 'Equipo de prueba',
-                'cantidad' => 1,
-                'imeis_seleccionados' => ['IMEI-10'],
-                'placas_seleccionadas' => ['ABC-123'],
-                'numeros_seleccionados' => [''],
-            ]],
+            'cotizaciones' => [
+                (object) [
+                    'nroCotizacion' => 'COT-1',
+                    'cliente_idcliente' => 'CLIENTE-1',
+                ]
+            ],
+            'equipamiento' => [
+                (object) [
+                    'iddetalleCotizacion' => 10,
+                    'producto' => 'Equipo de prueba',
+                    'cantidad' => 1,
+                    'imeis_seleccionados' => ['IMEI-10'],
+                    'placas_seleccionadas' => ['ABC-123'],
+                    'numeros_seleccionados' => [''],
+                ]
+            ],
             'showCompletedViewHistory' => true,
             'activeEquipmentUnitKeys' => [],
             'persistedUnits' => ['10:0'],
@@ -1419,20 +1620,24 @@ class TicketsServiceTest extends TestCase
             'vista' => (object) ['idvista' => 4],
             'currentStep' => 4,
             'totalSteps' => 7,
-            'previousViewComments' => [[
-                'name' => 'Confirmación de equipamiento',
-                'comment' => 'Validar los datos observados.',
-            ]],
+            'previousViewComments' => [
+                [
+                    'name' => 'Confirmación de equipamiento',
+                    'comment' => 'Validar los datos observados.',
+                ]
+            ],
             'cotizaciones' => [],
-            'equipamiento' => [(object) [
-                'iddetalleCotizacion' => 10,
-                'cantidad' => 1,
-                'producto' => 'Equipo de prueba',
-                'imeis_seleccionados' => ['IMEI-10'],
-                'placas_seleccionadas' => ['ABC-123'],
-                'numeros_seleccionados' => ['999111222'],
-                'planes_seleccionados' => [[]],
-            ]],
+            'equipamiento' => [
+                (object) [
+                    'iddetalleCotizacion' => 10,
+                    'cantidad' => 1,
+                    'producto' => 'Equipo de prueba',
+                    'imeis_seleccionados' => ['IMEI-10'],
+                    'placas_seleccionadas' => ['ABC-123'],
+                    'numeros_seleccionados' => ['999111222'],
+                    'planes_seleccionados' => [[]],
+                ]
+            ],
             'servicios' => [],
             'tempData' => [
                 'comentario_vista3' => 'Validar los datos observados.',
@@ -1486,15 +1691,17 @@ class TicketsServiceTest extends TestCase
             'currentStep' => 4,
             'totalSteps' => 7,
             'cotizaciones' => [],
-            'equipamiento' => [(object) [
-                'iddetalleCotizacion' => 10,
-                'cantidad' => 1,
-                'producto' => 'Equipo de prueba',
-                'imeis_seleccionados' => ['IMEI-10'],
-                'placas_seleccionadas' => ['ABC-123'],
-                'numeros_seleccionados' => ['999111222'],
-                'planes_seleccionados' => [[]],
-            ]],
+            'equipamiento' => [
+                (object) [
+                    'iddetalleCotizacion' => 10,
+                    'cantidad' => 1,
+                    'producto' => 'Equipo de prueba',
+                    'imeis_seleccionados' => ['IMEI-10'],
+                    'placas_seleccionadas' => ['ABC-123'],
+                    'numeros_seleccionados' => ['999111222'],
+                    'planes_seleccionados' => [[]],
+                ]
+            ],
             'servicios' => [],
             'tempData' => [],
             'partialMode' => true,
@@ -1524,15 +1731,17 @@ class TicketsServiceTest extends TestCase
             'currentStep' => 4,
             'totalSteps' => 7,
             'cotizaciones' => [],
-            'equipamiento' => [(object) [
-                'iddetalleCotizacion' => 10,
-                'cantidad' => 1,
-                'producto' => 'Equipo de prueba',
-                'imeis_seleccionados' => ['IMEI-10'],
-                'placas_seleccionadas' => ['ABC-123'],
-                'numeros_seleccionados' => ['999111222'],
-                'planes_seleccionados' => [[]],
-            ]],
+            'equipamiento' => [
+                (object) [
+                    'iddetalleCotizacion' => 10,
+                    'cantidad' => 1,
+                    'producto' => 'Equipo de prueba',
+                    'imeis_seleccionados' => ['IMEI-10'],
+                    'placas_seleccionadas' => ['ABC-123'],
+                    'numeros_seleccionados' => ['999111222'],
+                    'planes_seleccionados' => [[]],
+                ]
+            ],
             'servicios' => [],
             'tempData' => [
                 'comentario_devolucion_vista4' => 'Corregir la placa.',
@@ -1579,31 +1788,35 @@ class TicketsServiceTest extends TestCase
             'ticketUrl' => '/tickets',
             'lockResource' => 'ticket.vista',
             'lockId' => '1:6',
-            'cotizaciones' => [(object) [
-                'nroCotizacion' => 'COT-1',
-                'cliente_idcliente' => 'CLIENTE-1',
-            ]],
+            'cotizaciones' => [
+                (object) [
+                    'nroCotizacion' => 'COT-1',
+                    'cliente_idcliente' => 'CLIENTE-1',
+                ]
+            ],
             'cotizacionesComentarios' => collect([]),
             'clienteNuevo' => false,
-            'programmedAssignments' => [[
-                'completion_key' => '10|ABC-123',
-                'detail_id' => 1,
-                'service_id' => 10,
-                'service_name' => 'Servicio histórico',
-                'plate' => 'ABC-123',
-                'image_path' => 'gestion/history.jpg',
-                'phone_number' => '999111222',
-                'vehicle_brand' => 'Marca',
-                'vehicle_model' => 'Modelo',
-                'start' => '2026-12-01 10:00:00',
-                'end' => '2026-12-01 11:00:00',
-                'location' => 'Lima',
-                'coordinates' => '',
-                'observation' => 'Instalación completada',
-                'status' => 'Finalizado',
-                'technicians' => [],
-                'devices' => [],
-            ]],
+            'programmedAssignments' => [
+                [
+                    'completion_key' => '10|ABC-123',
+                    'detail_id' => 1,
+                    'service_id' => 10,
+                    'service_name' => 'Servicio histórico',
+                    'plate' => 'ABC-123',
+                    'image_path' => 'gestion/history.jpg',
+                    'phone_number' => '999111222',
+                    'vehicle_brand' => 'Marca',
+                    'vehicle_model' => 'Modelo',
+                    'start' => '2026-12-01 10:00:00',
+                    'end' => '2026-12-01 11:00:00',
+                    'location' => 'Lima',
+                    'coordinates' => '',
+                    'observation' => 'Instalación completada',
+                    'status' => 'Finalizado',
+                    'technicians' => [],
+                    'devices' => [],
+                ]
+            ],
             'readyEquipmentUnitKeys' => [],
             'activeProgrammedAssignmentKeys' => [],
             'persistedProgrammedAssignmentKeys' => ['10|ABC-123'],
@@ -1644,10 +1857,12 @@ class TicketsServiceTest extends TestCase
             'ticketUrl' => '/tickets',
             'lockResource' => 'ticket.vista',
             'lockId' => '1:6',
-            'cotizaciones' => [(object) [
-                'nroCotizacion' => 'COT-1',
-                'cliente_idcliente' => 'CLIENTE-1',
-            ]],
+            'cotizaciones' => [
+                (object) [
+                    'nroCotizacion' => 'COT-1',
+                    'cliente_idcliente' => 'CLIENTE-1',
+                ]
+            ],
             'cotizacionesComentarios' => collect([]),
             'clienteNuevo' => false,
             'programmedAssignments' => [
@@ -1744,12 +1959,20 @@ class TicketsServiceTest extends TestCase
         $this->assertStringContainsString('En proceso', $html);
         $this->assertStringContainsString('Finalizado', $html);
         $this->assertStringContainsString('name="assignment_status[10|ABC-123]"', $html);
-        $this->assertStringContainsString('Falta cargar el CSV de combustible en Vista 5.', $html);
+        $this->assertStringContainsString('Falta cargar el CSV de combustible.', $html);
         $this->assertMatchesRegularExpression(
             '/<option value="2"[^>]*disabled[^>]*>Finalizado<\/option>/',
             $html
         );
         $this->assertStringContainsString('name="assignment_status[11|XYZ-789]"', $html);
+        $this->assertStringContainsString('>Comentario</th>', $html);
+        $this->assertStringContainsString('data-assignment-comment-trigger', $html);
+        $this->assertStringContainsString('data-assignment-comment-modal', $html);
+        $this->assertStringContainsString('excluirse cuando confirmes la Vista 6', $html);
+        $this->assertStringContainsString('data-save-assignment-comment', $html);
+        $this->assertStringContainsString('vista6_exclusion_comments[${assignmentKey}]', $html);
+        $this->assertStringContainsString("style.setProperty('background-color', '#dcfce7', 'important')", $html);
+        $this->assertStringNotContainsString('modules.tickets.vista6.comment', $html);
         $this->assertStringContainsString('data-assignment-status-select', $html);
         $this->assertStringContainsString('data-vehicle-image-dropzone', $html);
         $this->assertStringContainsString('Imagen obligatoria para guardar este vehículo.', $html);
@@ -1826,6 +2049,56 @@ class TicketsServiceTest extends TestCase
         $this->assertTrue($statusHeaderPosition < $dateHeaderPosition);
     }
 
+    public function test_vista_six_keeps_saved_comment_readable_in_history_mode(): void
+    {
+        $html = view('vistas.vista_6', [
+            'title' => 'Confirmación de realización y pruebas',
+            'ticket' => (object) ['idticket' => 1],
+            'vista' => (object) ['idvista' => 6],
+            'currentStep' => 6,
+            'totalSteps' => 7,
+            'readerMode' => true,
+            'showCompletedViewHistory' => true,
+            'cotizaciones' => [
+                (object) [
+                    'nroCotizacion' => 'COT-1',
+                    'cliente_idcliente' => 'CLIENTE-1',
+                    'razonSocial' => 'Cliente de prueba',
+                ],
+            ],
+            'cotizacionesComentarios' => collect([]),
+            'clienteNuevo' => false,
+            'programmedAssignments' => [
+                [
+                    'completion_key' => '11|XYZ-789',
+                    'plate' => 'XYZ-789',
+                    'service_name' => 'Servicio excluido',
+                    'status' => 'En proceso',
+                    'location' => '',
+                    'observation' => '',
+                    'devices' => [],
+                    'technicians' => [],
+                ],
+            ],
+            'tempData' => [
+                'vista6_excluded_assignments' => [
+                    '11|XYZ-789' => [
+                        'comment' => 'El cliente ya no requiere este servicio.',
+                    ],
+                ],
+            ],
+            'errors' => new \Illuminate\Support\MessageBag(),
+        ])->render();
+
+        $this->assertStringContainsString('<a href="#" role="button"', $html);
+        $this->assertStringContainsString('data-assignment-comment-trigger', $html);
+        $this->assertStringContainsString('data-assignment-comment-readonly="true"', $html);
+        $this->assertStringContainsString('Comentario guardado', $html);
+        $this->assertStringContainsString('data-assignment-comment="El cliente ya no requiere este servicio."', $html);
+        $this->assertStringContainsString('assignmentCommentText.readOnly = readOnly;', $html);
+        $this->assertStringContainsString("event.key !== ' '", $html);
+    }
+
     public function test_view_five_keeps_persisted_rows_visible_in_completed_history(): void
     {
         $html = view('vistas.vista_5', [
@@ -1836,21 +2109,25 @@ class TicketsServiceTest extends TestCase
             'totalSteps' => 7,
             'readerMode' => true,
             'showCompletedViewHistory' => true,
-            'cotizaciones' => [(object) [
-                'nroCotizacion' => 'COT-1',
-                'cliente_idcliente' => 'CLIENTE-1',
-            ]],
+            'cotizaciones' => [
+                (object) [
+                    'nroCotizacion' => 'COT-1',
+                    'cliente_idcliente' => 'CLIENTE-1',
+                ]
+            ],
             'cotizacionesComentarios' => collect([]),
             'clienteNuevo' => false,
-            'equipamiento' => [(object) [
-                'iddetalleCotizacion' => 10,
-                'cantidad' => 1,
-                'producto' => 'Equipo histórico',
-                'imeis_seleccionados' => ['IMEI-10'],
-                'placas_seleccionadas' => ['ABC-123'],
-                'numeros_seleccionados' => ['999111222'],
-                'planes_seleccionados' => [[]],
-            ]],
+            'equipamiento' => [
+                (object) [
+                    'iddetalleCotizacion' => 10,
+                    'cantidad' => 1,
+                    'producto' => 'Equipo histórico',
+                    'imeis_seleccionados' => ['IMEI-10'],
+                    'placas_seleccionadas' => ['ABC-123'],
+                    'numeros_seleccionados' => ['999111222'],
+                    'planes_seleccionados' => [[]],
+                ]
+            ],
             'servicios' => [],
             'credentialServices' => [],
             'componentAssignments' => ['products' => [], 'sensors' => [], 'accessories' => []],
@@ -1872,7 +2149,7 @@ class TicketsServiceTest extends TestCase
         $this->assertStringNotContainsString('Tabla combustible (CSV)', $html);
     }
 
-    public function test_view_five_disables_fuel_row_until_csv_is_available(): void
+    public function test_view_five_keeps_fuel_row_selectable_without_csv(): void
     {
         $html = view('vistas.vista_5', [
             'title' => 'Confirmación de carga en sistema',
@@ -1881,30 +2158,36 @@ class TicketsServiceTest extends TestCase
             'currentStep' => 5,
             'totalSteps' => 7,
             'readerMode' => false,
-            'cotizaciones' => [(object) [
-                'nroCotizacion' => 'COT-1',
-                'cliente_idcliente' => 'CLIENTE-1',
-            ]],
+            'cotizaciones' => [
+                (object) [
+                    'nroCotizacion' => 'COT-1',
+                    'cliente_idcliente' => 'CLIENTE-1',
+                ]
+            ],
             'cotizacionesComentarios' => collect([]),
-            'equipamiento' => [(object) [
-                'iddetalleCotizacion' => 10,
-                'cantidad' => 1,
-                'producto' => 'Equipo',
-                'imeis_seleccionados' => ['IMEI-10'],
-                'placas_seleccionadas' => ['ABC-123'],
-                'numeros_seleccionados' => ['999111222'],
-                'planes_seleccionados' => [[]],
-            ]],
+            'equipamiento' => [
+                (object) [
+                    'iddetalleCotizacion' => 10,
+                    'cantidad' => 1,
+                    'producto' => 'Equipo',
+                    'imeis_seleccionados' => ['IMEI-10'],
+                    'placas_seleccionadas' => ['ABC-123'],
+                    'numeros_seleccionados' => ['999111222'],
+                    'planes_seleccionados' => [[]],
+                ]
+            ],
             'servicios' => [],
             'credentialServices' => [],
             'componentAssignments' => ['products' => [], 'sensors' => [], 'accessories' => []],
             'fuelCsvByEquipmentUnit' => [
-                '10:0' => [[
-                    'key' => '25_0',
-                    'label' => 'Sensor combustible',
-                    'fileName' => null,
-                    'downloadUrl' => null,
-                ]],
+                '10:0' => [
+                    [
+                        'key' => '25_0',
+                        'label' => 'Sensor combustible',
+                        'fileName' => null,
+                        'downloadUrl' => null,
+                    ]
+                ],
             ],
             'activeEquipmentUnitKeys' => ['10:0'],
             'tempData' => [],
@@ -1920,6 +2203,10 @@ class TicketsServiceTest extends TestCase
         ])->render();
 
         $this->assertMatchesRegularExpression(
+            '/<input[^>]*data-fuel-csv-pending="true"[^>]*>/',
+            $html
+        );
+        $this->assertDoesNotMatchRegularExpression(
             '/<input[^>]*data-fuel-csv-pending="true"[^>]*disabled[^>]*>/',
             $html
         );
@@ -1935,30 +2222,36 @@ class TicketsServiceTest extends TestCase
             'currentStep' => 5,
             'totalSteps' => 7,
             'readerMode' => false,
-            'cotizaciones' => [(object) [
-                'nroCotizacion' => 'COT-1',
-                'cliente_idcliente' => 'CLIENTE-1',
-            ]],
+            'cotizaciones' => [
+                (object) [
+                    'nroCotizacion' => 'COT-1',
+                    'cliente_idcliente' => 'CLIENTE-1',
+                ]
+            ],
             'cotizacionesComentarios' => collect([]),
-            'equipamiento' => [(object) [
-                'iddetalleCotizacion' => 10,
-                'cantidad' => 1,
-                'producto' => 'Equipo',
-                'imeis_seleccionados' => ['IMEI-10'],
-                'placas_seleccionadas' => ['ABC-123'],
-                'numeros_seleccionados' => ['999111222'],
-                'planes_seleccionados' => [[]],
-            ]],
+            'equipamiento' => [
+                (object) [
+                    'iddetalleCotizacion' => 10,
+                    'cantidad' => 1,
+                    'producto' => 'Equipo',
+                    'imeis_seleccionados' => ['IMEI-10'],
+                    'placas_seleccionadas' => ['ABC-123'],
+                    'numeros_seleccionados' => ['999111222'],
+                    'planes_seleccionados' => [[]],
+                ]
+            ],
             'servicios' => [],
             'credentialServices' => [],
             'componentAssignments' => ['products' => [], 'sensors' => [], 'accessories' => []],
             'fuelCsvByEquipmentUnit' => [
-                '10:0' => [[
-                    'key' => '25_0',
-                    'label' => 'Sensor combustible',
-                    'fileName' => 'tabla.csv',
-                    'downloadUrl' => '/tickets/1/combustible/25_0/descargar',
-                ]],
+                '10:0' => [
+                    [
+                        'key' => '25_0',
+                        'label' => 'Sensor combustible',
+                        'fileName' => 'tabla.csv',
+                        'downloadUrl' => '/tickets/1/combustible/25_0/descargar',
+                    ]
+                ],
             ],
             'activeEquipmentUnitKeys' => ['10:0'],
             'tempData' => [],
@@ -1992,27 +2285,35 @@ class TicketsServiceTest extends TestCase
     public function test_nia_fuel_csv_requirements_are_grouped_by_assigned_plate(): void
     {
         $requirements = (new TicketFuelCsvService())->niaRequirements([
-            'allAssignmentRows' => [[
-                'vehicle_plate' => 'ABC-123',
-                'selected_items' => ['25_unit_1', '26_unit_1'],
-            ], [
-                'vehicle_plate' => 'XYZ-789',
-                'selected_items' => ['25_unit_1'],
-            ]],
-            'sensors' => [(object) [
-                'assignment_key' => '25_unit_1',
-                'tipo_nombre' => 'Sensor de COMBUSTIBLE',
-                'producto' => 'Sensor combustible',
-            ], (object) [
-                'assignment_key' => '26_unit_1',
-                'tipo_nombre' => 'Sensor de temperatura',
-                'producto' => 'Sensor temperatura',
-            ]],
-            'accessories' => [(object) [
-                'assignment_key' => '27_unit_2',
-                'tipo_nombre' => 'Accesorio combustible',
-                'producto' => 'Accesorio combustible',
-            ]],
+            'allAssignmentRows' => [
+                [
+                    'vehicle_plate' => 'ABC-123',
+                    'selected_items' => ['25_unit_1', '26_unit_1'],
+                ],
+                [
+                    'vehicle_plate' => 'XYZ-789',
+                    'selected_items' => ['25_unit_1'],
+                ]
+            ],
+            'sensors' => [
+                (object) [
+                    'assignment_key' => '25_unit_1',
+                    'tipo_nombre' => 'Sensor de COMBUSTIBLE',
+                    'producto' => 'Sensor combustible',
+                ],
+                (object) [
+                    'assignment_key' => '26_unit_1',
+                    'tipo_nombre' => 'Sensor de temperatura',
+                    'producto' => 'Sensor temperatura',
+                ]
+            ],
+            'accessories' => [
+                (object) [
+                    'assignment_key' => '27_unit_2',
+                    'tipo_nombre' => 'Accesorio combustible',
+                    'producto' => 'Accesorio combustible',
+                ]
+            ],
         ]);
 
         $this->assertCount(2, $requirements);
@@ -2022,6 +2323,108 @@ class TicketsServiceTest extends TestCase
 
     public function test_view_eleven_displays_nia_fuel_csv_controls(): void
     {
+        $viewData = [
+            'title' => 'Confirmación de carga en sistema',
+            'ticket' => (object) ['idticket' => 1],
+            'vista' => (object) ['idvista' => 11],
+            'currentStep' => 11,
+            'totalSteps' => 13,
+            'readerMode' => false,
+            'operationFlow' => 'accessory_installation',
+            'clienteNuevo' => true,
+            'cotizaciones' => [
+                (object) [
+                    'fechaEmision' => '2026-12-17 12:23:00',
+                    'cliente_idcliente' => '20133932730',
+                    'razonSocial' => 'AUTOMOTORES MOPAL S.A.',
+                    'correo' => 'cliente@example.com',
+                    'telefono' => '963251478',
+                    'direccion' => 'HUANUCO',
+                    'grupo_cliente_label' => '',
+                ]
+            ],
+            'cotizacionesComentarios' => collect([(object) ['comentario' => 'vehiculo1, vehiculo2']]),
+            'accessoryInstallationReviewRows' => [
+                [
+                    'vehicle_plate' => 'ABC-123',
+                    'platform' => 'Plataforma',
+                    'services' => ['SERVICIO TÉCNICO: INSTALACIÓN POR PUNTO'],
+                    'sensors' => [
+                        [
+                            'product' => 'Sensor combustible',
+                            'selectedImei' => 'IMEI-25',
+                        ]
+                    ],
+                    'accessories' => [],
+                ]
+            ],
+            'fuelCsvByPlate' => [
+                'ABC-123' => [
+                    [
+                        'key' => '25_1',
+                        'label' => 'Sensor combustible',
+                        'fileName' => 'tabla.csv',
+                        'downloadUrl' => '/modulos/tickets/1/combustible/25_1/descargar',
+                    ]
+                ],
+            ],
+            'tempData' => [
+                'operation_13' => [
+                    'view_11' => ['selected_vehicle_plates' => ['ABC-123']],
+                ],
+            ],
+            'canAdvance' => true,
+            'advanceUrl' => '/advance',
+            'cancelUrl' => '/cancel',
+            'errors' => new \Illuminate\Support\MessageBag(),
+        ];
+        $html = view('vistas.vista_11', $viewData)->render();
+        $partialHtml = view('vistas.vista_11', ['partialMode' => true] + $viewData)->render();
+
+        $this->assertStringContainsString('Información de la Cotización', $html);
+        $this->assertSame(1, substr_count($html, 'Información de la Cotización'));
+        $this->assertStringContainsString('Cliente Nuevo', $html);
+        $this->assertStringContainsString('AUTOMOTORES MOPAL S.A.', $html);
+        $this->assertStringContainsString('vehiculo1, vehiculo2', $html);
+        $this->assertStringContainsString('Resumen de Asignaciones', $html);
+        $this->assertStringContainsString('>Servicios</th>', $html);
+        $this->assertStringContainsString('SERVICIO TÉCNICO: INSTALACIÓN POR PUNTO', $html);
+        $this->assertStringContainsString('Sensores / IMEI', $html);
+        $this->assertStringContainsString('Accesorios / IMEI', $html);
+        $this->assertStringContainsString('Tabla combustible (CSV)', $html);
+        $this->assertStringContainsString('name="combustible_csv[25_1]"', $html);
+        $this->assertStringContainsString('enctype="multipart/form-data"', $html);
+        $this->assertStringContainsString('name="operation_13_selected_plates[]"', $html);
+        $this->assertMatchesRegularExpression(
+            '/name="operation_13_selected_plates\[\]"\s+value="ABC-123"[^>]*checked/',
+            $html
+        );
+        $this->assertStringContainsString('accent-color:#c71010!important', $html);
+        $this->assertMatchesRegularExpression(
+            '/<input[^>]*data-fuel-csv-pending="false"[^>]*>/',
+            $html
+        );
+        $this->assertDoesNotMatchRegularExpression(
+            '/<input[^>]*data-fuel-csv-pending="false"[^>]*disabled[^>]*>/',
+            $html
+        );
+        $this->assertStringContainsString('data-nia-partial-locked-row="true"', $partialHtml);
+        $this->assertStringContainsString(
+            '<input type="hidden" form="ticket-flow-form" name="operation_13_selected_plates[]" value="ABC-123">',
+            $partialHtml
+        );
+        $this->assertMatchesRegularExpression(
+            '/<input[^>]*name="operation_13_selected_plates\[\]"[^>]*disabled[^>]*>/',
+            $partialHtml
+        );
+        $this->assertMatchesRegularExpression(
+            '/<input type="file"[^>]*name="combustible_csv\[25_1\]"[^>]*disabled[^>]*>/',
+            $partialHtml
+        );
+    }
+
+    public function test_view_eleven_marks_missing_nia_fuel_csv_but_allows_plate_selection(): void
+    {
         $html = view('vistas.vista_11', [
             'title' => 'Confirmación de carga en sistema',
             'ticket' => (object) ['idticket' => 1],
@@ -2030,35 +2433,50 @@ class TicketsServiceTest extends TestCase
             'totalSteps' => 13,
             'readerMode' => false,
             'operationFlow' => 'accessory_installation',
-            'accessoryInstallationReviewRows' => [[
-                'vehicle_plate' => 'ABC-123',
-                'platform' => 'Plataforma',
-                'sensors' => [[
-                    'product' => 'Sensor combustible',
-                    'selectedImei' => 'IMEI-25',
-                ]],
-                'accessories' => [],
-            ]],
-            'fuelCsvByPlate' => [
-                'ABC-123' => [[
-                    'key' => '25_1',
-                    'label' => 'Sensor combustible',
-                    'fileName' => 'tabla.csv',
-                    'downloadUrl' => '/modulos/tickets/1/combustible/25_1/descargar',
-                ]],
+            'accessoryInstallationReviewRows' => [
+                [
+                    'vehicle_plate' => 'ABC-123',
+                    'platform' => 'Plataforma',
+                    'sensors' => [
+                        [
+                            'product' => 'Sensor combustible',
+                            'selectedImei' => 'IMEI-25',
+                        ]
+                    ],
+                    'accessories' => [],
+                ]
             ],
-            'tempData' => [],
+            'fuelCsvByPlate' => [
+                'ABC-123' => [
+                    [
+                        'key' => '25_1',
+                        'label' => 'Sensor combustible',
+                        'fileName' => null,
+                        'downloadUrl' => null,
+                    ]
+                ],
+            ],
+            'tempData' => [
+                'operation_13' => [
+                    'view_10' => ['selected_vehicle_plates' => ['ABC-123']],
+                ],
+            ],
             'canAdvance' => true,
             'advanceUrl' => '/advance',
             'cancelUrl' => '/cancel',
             'errors' => new \Illuminate\Support\MessageBag(),
         ])->render();
 
-        $this->assertStringContainsString('Tabla combustible (CSV)', $html);
-        $this->assertStringContainsString('name="combustible_csv[25_1]"', $html);
-        $this->assertStringContainsString('enctype="multipart/form-data"', $html);
-        $this->assertStringContainsString('name="operation_13_selected_plates[]"', $html);
-        $this->assertStringContainsString('accent-color:#c71010!important', $html);
+        $this->assertStringContainsString('CSV pendiente', $html);
+        $this->assertMatchesRegularExpression(
+            '/<input[^>]*data-fuel-csv-pending="true"[^>]*>/',
+            $html
+        );
+        $this->assertDoesNotMatchRegularExpression(
+            '/<input[^>]*data-fuel-csv-pending="true"[^>]*disabled[^>]*>/',
+            $html
+        );
+        $this->assertStringNotContainsString('checkbox.disabled = !ready', $html);
     }
 
     public function test_view_ten_allows_selecting_nia_vehicles_to_continue_partially(): void
@@ -2071,25 +2489,74 @@ class TicketsServiceTest extends TestCase
             'totalSteps' => 13,
             'readerMode' => false,
             'operationFlow' => 'accessory_installation',
-            'accessoryInstallationReviewRows' => [[
-                'vehicle_plate' => 'ABC-123',
-                'platform' => 'Plataforma',
-                'sensors' => [],
-                'accessories' => [],
-            ]],
-            'tempData' => [],
+            'cotizaciones' => [
+                (object) [
+                    'fechaEmision' => '2026-12-17 12:23:00',
+                    'cliente_idcliente' => '20133932730',
+                    'razonSocial' => 'AUTOMOTORES MOPAL S.A.',
+                    'correo' => 'cliente@example.com',
+                    'telefono' => '963251478',
+                    'direccion' => 'HUANUCO',
+                    'grupo_cliente_label' => '',
+                ]
+            ],
+            'cotizacionesComentarios' => collect([(object) ['comentario' => 'vehiculo1, vehiculo2']]),
+            'accessoryInstallationReviewRows' => [
+                [
+                    'vehicle_plate' => 'ABC-123',
+                    'platform' => 'Plataforma',
+                    'services' => ['SERVICIO TÉCNICO: INSTALACIÓN POR PUNTO'],
+                    'sensors' => [
+                        [
+                            'product' => 'Sensor de temperatura',
+                            'selectedImei' => 'SENSOR-IMEI-1',
+                        ]
+                    ],
+                    'accessories' => [
+                        [
+                            'product' => 'Alarma',
+                            'selectedImei' => 'ACCESSORY-IMEI-1',
+                        ]
+                    ],
+                ]
+            ],
+            'tempData' => [
+                'operation_13' => [
+                    'view_10' => ['selected_vehicle_plates' => ['ABC-123']],
+                ],
+            ],
             'canAdvance' => true,
             'advanceUrl' => '/advance',
             'cancelUrl' => '/cancel',
             'errors' => new \Illuminate\Support\MessageBag(),
         ])->render();
 
+        $this->assertStringContainsString('Información de la Cotización', $html);
+        $this->assertSame(1, substr_count($html, 'Información de la Cotización'));
+        $this->assertStringContainsString('Datos del Cliente', $html);
+        $this->assertStringContainsString('AUTOMOTORES MOPAL S.A.', $html);
+        $this->assertStringContainsString('Comentarios de la Cotización', $html);
+        $this->assertStringContainsString('vehiculo1, vehiculo2', $html);
+        $this->assertStringContainsString('Resumen de Asignaciones', $html);
+        $this->assertStringContainsString('>Servicios</th>', $html);
+        $this->assertStringContainsString('SERVICIO TÉCNICO: INSTALACIÓN POR PUNTO', $html);
         $this->assertStringContainsString('name="operation_13_selected_plates[]"', $html);
+        $this->assertMatchesRegularExpression(
+            '/name="operation_13_selected_plates\[\]"\s+value="ABC-123"[^>]*checked/',
+            $html
+        );
+        $this->assertStringContainsString('data-row-completion-toggle', $html);
+        $this->assertStringContainsString('Sensores / IMEI', $html);
+        $this->assertStringContainsString('Accesorios / IMEI', $html);
+        $this->assertStringContainsString('Sensor de temperatura', $html);
+        $this->assertStringContainsString('SENSOR-IMEI-1', $html);
+        $this->assertStringContainsString('Alarma', $html);
+        $this->assertStringContainsString('ACCESSORY-IMEI-1', $html);
         $this->assertStringContainsString('accent-color:#c71010!important', $html);
         $this->assertStringContainsString('Los demás quedarán pendientes', $html);
     }
 
-    public function test_view_twelve_selects_each_nia_vehicle_once_with_red_checkbox(): void
+    public function test_view_twelve_renders_service_level_statuses_and_completion_checkboxes(): void
     {
         $html = view('vistas.vista_12', [
             'title' => 'Instalación',
@@ -2099,68 +2566,165 @@ class TicketsServiceTest extends TestCase
             'totalSteps' => 13,
             'readerMode' => false,
             'operationFlow' => 'accessory_installation',
-            'accessoryInstallationScheduledRows' => [[
-                'completion_key' => '21|ABC-123',
-                'plate' => 'ABC-123',
-                'service_name' => 'Instalación',
-                'category' => 'accesorio',
-                'devices' => [['identifier' => 'IMEI-21']],
-                'status' => 'En proceso',
-            ], [
-                'completion_key' => '22|ABC-123',
-                'plate' => 'ABC-123',
-                'service_name' => 'Configuración',
-                'category' => 'servicio',
-                'devices' => [],
-                'status' => 'En proceso',
-            ]],
-            'tempData' => [],
+            'cotizaciones' => [
+                (object) [
+                    'fechaEmision' => '2026-01-15 10:30:00',
+                    'cliente_idcliente' => '12345678',
+                    'razonSocial' => 'Cliente NIA',
+                    'correo' => 'cliente@example.test',
+                    'telefono' => '999888777',
+                    'direccion' => 'Av. Principal 123',
+                    'grupo_cliente_label' => 'Corporativo',
+                ]
+            ],
+            'cotizacionesComentarios' => collect([(object) ['comentario' => 'Instalar accesorios en unidad existente']]),
+            'clienteNuevo' => true,
+            'accessoryInstallationScheduledRows' => [
+                [
+                    'completion_key' => '21|ABC-123',
+                    'plate' => 'ABC-123',
+                    'service_name' => 'Instalación',
+                    'category' => 'accesorio',
+                    'devices' => [['identifier' => 'IMEI-21']],
+                    'status' => 'Finalizado',
+                    'status_value' => '2',
+                ],
+                [
+                    'completion_key' => '22|ABC-123',
+                    'plate' => 'ABC-123',
+                    'service_name' => 'Configuración',
+                    'category' => 'servicio',
+                    'devices' => [],
+                    'status' => 'En proceso',
+                    'status_value' => '2',
+                    'fuel_csv_pending' => true,
+                ]
+            ],
+            'tempData' => [
+                'operation_13' => [
+                    'view_12' => [
+                        'selected_completion_keys' => ['21|ABC-123'],
+                    ],
+                ],
+            ],
             'canAdvance' => true,
             'advanceUrl' => '/advance',
             'cancelUrl' => '/cancel',
             'errors' => new \Illuminate\Support\MessageBag(),
         ])->render();
 
-        $this->assertSame(1, substr_count($html, 'name="operation_13_selected_plates[]"'));
+        $this->assertSame(2, substr_count($html, 'name="row_completion[12][]"'));
+        $this->assertStringNotContainsString('name="operation_13_selected_plates[]"', $html);
+        $this->assertMatchesRegularExpression(
+            '/name="row_completion\[12\]\[\]"\s+value="21\|ABC-123"[^>]*checked/',
+            $html
+        );
+        $this->assertStringContainsString('name="assignment_status[21|ABC-123]"', $html);
+        $this->assertStringContainsString('name="assignment_status[22|ABC-123]"', $html);
+        $this->assertStringContainsString('Falta cargar el CSV de combustible en Vista 11.', $html);
         $this->assertStringContainsString('accent-color:#c71010!important', $html);
-        $this->assertStringContainsString('Marcar o desmarcar todos los vehículos', $html);
+        $this->assertStringContainsString('Marcar o desmarcar todas las filas finalizadas', $html);
+        $this->assertStringContainsString('Información de la Cotización', $html);
+        $this->assertSame(1, substr_count($html, 'Información de la Cotización'));
+        $this->assertStringContainsString('Datos del Cliente', $html);
+        $this->assertStringContainsString('Cliente NIA', $html);
+        $this->assertStringContainsString('Instalar accesorios en unidad existente', $html);
+        $this->assertStringContainsString('Cliente Nuevo', $html);
+        $this->assertStringContainsString('rounded-3xl', $html);
+    }
+
+    public function test_view_thirteen_displays_nia_quote_and_final_installation_summary(): void
+    {
+        $html = view('vistas.vista_13', [
+            'title' => 'Resumen Final',
+            'ticket' => (object) ['idticket' => 1],
+            'vista' => (object) ['idvista' => 13],
+            'currentStep' => 13,
+            'totalSteps' => 13,
+            'readerMode' => false,
+            'operationFlow' => 'accessory_installation',
+            'cotizaciones' => [
+                (object) [
+                    'fechaEmision' => '2026-01-15 10:30:00',
+                    'cliente_idcliente' => '12345678',
+                    'razonSocial' => 'Cliente NIA',
+                    'correo' => 'cliente@example.test',
+                    'telefono' => '999888777',
+                    'direccion' => 'Av. Principal 123',
+                    'grupo_cliente_label' => 'Corporativo',
+                ]
+            ],
+            'cotizacionesComentarios' => collect([(object) ['comentario' => 'Instalar accesorios en unidad existente']]),
+            'clienteNuevo' => true,
+            'accessoryInstallationScheduledRows' => [
+                [
+                    'plate' => 'ABC-123',
+                    'service_name' => 'Instalación de accesorio',
+                    'devices' => [['identifier' => 'IMEI-21']],
+                    'status' => 'Finalizado',
+                ]
+            ],
+            'fuelCsvByPlate' => [],
+            'canAdvance' => true,
+            'advanceUrl' => '/advance',
+            'cancelUrl' => '/cancel',
+            'errors' => new \Illuminate\Support\MessageBag(),
+        ])->render();
+
+        $this->assertStringContainsString('Información de la Cotización', $html);
+        $this->assertSame(1, substr_count($html, 'Información de la Cotización'));
+        $this->assertStringContainsString('Datos del Cliente', $html);
+        $this->assertStringContainsString('Cliente NIA', $html);
+        $this->assertStringContainsString('Instalar accesorios en unidad existente', $html);
+        $this->assertStringContainsString('Cliente Nuevo', $html);
+        $this->assertStringContainsString('ABC-123', $html);
+        $this->assertStringContainsString('IMEI-21', $html);
+        $this->assertStringContainsString('Resumen de instalación', $html);
+        $this->assertStringContainsString('rounded-3xl', $html);
     }
 
     public function test_fuel_csv_requirements_cover_each_assigned_combustible_sensor_or_accessory_unit(): void
     {
         $requirements = (new TicketFuelCsvService())->requirements([
-            'equipamiento' => [(object) [
-                'iddetalleCotizacion' => 10,
-                'placas_seleccionadas' => [0 => 'ABC-123'],
-            ]],
+            'equipamiento' => [
+                (object) [
+                    'iddetalleCotizacion' => 10,
+                    'placas_seleccionadas' => [0 => 'ABC-123'],
+                ]
+            ],
             'tempData' => [],
             'componentAssignments' => [
-                'sensors' => [[
-                    'key' => '25_0',
-                    'detailId' => '25',
-                    'unitIndex' => 0,
-                    'equipmentDetailId' => '10',
-                    'equipmentIndex' => 0,
-                    'tipo_nombre' => 'Sensor de COMBUSTIBLE',
-                    'producto' => 'Sensor 1',
-                ], [
-                    'key' => '26_0',
-                    'detailId' => '26',
-                    'unitIndex' => 0,
-                    'equipmentDetailId' => '10',
-                    'equipmentIndex' => 0,
-                    'tipo_nombre' => 'Sensor de temperatura',
-                    'producto' => 'Sensor 2',
-                ]],
-                'accessories' => [[
-                    'key' => '27_1',
-                    'detailId' => '27',
-                    'unitIndex' => 1,
-                    'equipmentDetailId' => '10',
-                    'equipmentIndex' => 0,
-                    'tipo_nombre' => 'Accesorio combustible',
-                    'producto' => 'Sensor 3',
-                ]],
+                'sensors' => [
+                    [
+                        'key' => '25_0',
+                        'detailId' => '25',
+                        'unitIndex' => 0,
+                        'equipmentDetailId' => '10',
+                        'equipmentIndex' => 0,
+                        'tipo_nombre' => 'Sensor de COMBUSTIBLE',
+                        'producto' => 'Sensor 1',
+                    ],
+                    [
+                        'key' => '26_0',
+                        'detailId' => '26',
+                        'unitIndex' => 0,
+                        'equipmentDetailId' => '10',
+                        'equipmentIndex' => 0,
+                        'tipo_nombre' => 'Sensor de temperatura',
+                        'producto' => 'Sensor 2',
+                    ]
+                ],
+                'accessories' => [
+                    [
+                        'key' => '27_1',
+                        'detailId' => '27',
+                        'unitIndex' => 1,
+                        'equipmentDetailId' => '10',
+                        'equipmentIndex' => 0,
+                        'tipo_nombre' => 'Accesorio combustible',
+                        'producto' => 'Sensor 3',
+                    ]
+                ],
             ],
         ]);
 

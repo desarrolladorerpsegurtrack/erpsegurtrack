@@ -16,6 +16,11 @@
     @php
         $persistedProgrammedAssignmentLookup = array_fill_keys($persistedProgrammedAssignmentKeys ?? [], true);
         $activeProgrammedAssignmentKeys = $activeProgrammedAssignmentKeys ?? [];
+        $pendingVista6CommentDrafts = old('vista6_exclusion_comments', []);
+        $pendingVista6CommentDrafts = is_array($pendingVista6CommentDrafts) ? $pendingVista6CommentDrafts : [];
+        $vista6ExcludedAssignments = $vista6ExcludedAssignments
+            ?? data_get($tempData ?? [], 'vista6_excluded_assignments', []);
+        $vista6ExcludedAssignments = is_array($vista6ExcludedAssignments) ? $vista6ExcludedAssignments : [];
     @endphp
     <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-2xl font-semibold text-slate-900">
@@ -31,6 +36,11 @@
     @if(session('error'))
         <div class="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800" role="alert">
             {{ session('error') }}
+        </div>
+    @endif
+    @if(session('success'))
+        <div class="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status">
+            {{ session('success') }}
         </div>
     @endif
     @if(session('warning'))
@@ -145,7 +155,7 @@
                                         $hasAccessoryColumn = $hasAccessoryColumn || str_contains($programmedDeviceType, 'accesor');
                                     }
                                 }
-                                $tableMinWidth = 2280 + ($hasSensorColumn ? 220 : 0) + ($hasAccessoryColumn ? 220 : 0);
+                                $tableMinWidth = 2440 + ($hasSensorColumn ? 220 : 0) + ($hasAccessoryColumn ? 220 : 0);
                             @endphp
                             <div class="mb-6 w-full min-w-0 max-w-full overflow-hidden rounded-md border border-slate-300 bg-slate-50 shadow-sm">
                                 <div class="max-h-[28rem] w-full min-w-0 max-w-full overflow-auto overscroll-contain">
@@ -154,6 +164,7 @@
                                             <col style="width: 64px;">
                                             <col style="width: 90px;">
                                             <col style="width: 135px;">
+                                            <col style="width: 95px;">
                                             <col style="width: 210px;">
                                             <col style="width: 160px;">
                                             <col style="width: 200px;">
@@ -179,6 +190,7 @@
                                                 </th>
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Placa</th>
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Vehículo</th>
+                                                <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Comentario</th>
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Equipo / IMEI</th>
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Número Telefónico</th>
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Servicio</th>
@@ -187,7 +199,7 @@
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Horario / duración</th>
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Técnicos</th>
                                                 <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Ubicación</th>
-                                                <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Comentario</th>
+                                                <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Observación</th>
                                                 @if($hasSensorColumn)
                                                     <th scope="col" class="sticky top-0 z-10 bg-slate-200 px-3 py-3">Sensor</th>
                                                 @endif
@@ -222,6 +234,17 @@
                                                     $originalAssignmentStatus = ($assignment['status'] ?? '') === 'Finalizado' ? '2' : '1';
                                                     $isAssignmentFinished = $originalAssignmentStatus === '2';
                                                     $assignmentKey = (string) ($assignment['completion_key'] ?? '');
+                                                    $assignmentCommentRecord = $vista6ExcludedAssignments[$assignmentKey] ?? [];
+                                                    $assignmentCommentRecord = is_array($assignmentCommentRecord) ? $assignmentCommentRecord : [];
+                                                    $pendingAssignmentComment = $pendingVista6CommentDrafts[$assignmentKey] ?? '';
+                                                    $pendingAssignmentComment = is_scalar($pendingAssignmentComment)
+                                                        ? trim((string) $pendingAssignmentComment)
+                                                        : '';
+                                                    $assignmentCommentText = $pendingAssignmentComment !== ''
+                                                        ? $pendingAssignmentComment
+                                                        : trim((string) ($assignmentCommentRecord['comment'] ?? ''));
+                                                    $isAssignmentExcluded = array_key_exists($assignmentKey, $vista6ExcludedAssignments);
+                                                    $isAssignmentCommentReady = $isAssignmentExcluded || $pendingAssignmentComment !== '';
                                                     $selectedAssignmentKeys = old('row_completion.6', $rowCompletionSelected ?? []);
                                                     $selectedAssignmentKeys = is_array($selectedAssignmentKeys) ? $selectedAssignmentKeys : [];
                                                     $isAssignmentEditable = !($readerMode ?? false)
@@ -242,14 +265,47 @@
                                                     && empty($showCompletedViewHistory))
                                                 <tr class="align-top even:bg-slate-50/70">
                                                     <td class="px-3 py-3 text-center">
-                                                        <input type="checkbox" data-row-completion-item form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $assignment['completion_key'] }}"
-                                                            class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
-                                                            aria-label="Marcar servicio de {{ $assignment['plate'] }} como completado"
-                                                            @checked(isset($persistedProgrammedAssignmentLookup[$assignmentKey]) || ($isAssignmentFinished && in_array($assignmentKey, $selectedAssignmentKeys, true)))
-                                                            @disabled(isset($persistedProgrammedAssignmentLookup[(string) $assignment['completion_key']]) || !$isAssignmentFinished)>
+                                                        @if($isAssignmentExcluded)
+                                                            <input type="checkbox" data-row-completion-item checked disabled
+                                                                class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important;"
+                                                                aria-label="Fila excluida de Servicio al Cliente">
+                                                            <input type="hidden" form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $assignmentKey }}">
+                                                        @else
+                                                            <input type="checkbox" data-row-completion-item form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $assignment['completion_key'] }}"
+                                                                class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
+                                                                aria-label="Marcar servicio de {{ $assignment['plate'] }} como completado"
+                                                                @checked(isset($persistedProgrammedAssignmentLookup[$assignmentKey]) || ($isAssignmentFinished && in_array($assignmentKey, $selectedAssignmentKeys, true)))
+                                                                @disabled(isset($persistedProgrammedAssignmentLookup[(string) $assignment['completion_key']]) || !$isAssignmentFinished)>
+                                                        @endif
                                                     </td>
                                                     <td class="break-words px-3 py-3 font-bold text-slate-900">{{ $assignment['plate'] }}</td>
                                                     <td class="break-words px-3 py-3 font-medium text-slate-800">{{ $vehicleName !== '' ? $vehicleName : 'Sin datos del vehículo' }}</td>
+                                                    <td class="px-3 py-3">
+                                                        @if($isAssignmentExcluded)
+                                                            <a href="#" role="button"
+                                                                class="inline-flex rounded-md border border-emerald-600 px-3 py-1.5 text-xs font-semibold text-emerald-800"
+                                                                style="background-color:#dcfce7!important;color:#166534!important;border:1px solid #16a34a!important;"
+                                                                data-assignment-comment-trigger
+                                                                data-assignment-comment-readonly="true"
+                                                                data-assignment-key="{{ $assignmentKey }}"
+                                                                data-assignment-comment="{{ $assignmentCommentText }}">
+                                                                Comentario guardado
+                                                            </a>
+                                                            <span class="mt-1 block text-xs text-slate-500">No se enviará al cliente</span>
+                                                        @elseif($isAssignmentEditable)
+                                                            <button type="button"
+                                                                class="rounded-md border px-3 py-1.5 text-xs font-semibold {{ $isAssignmentCommentReady ? 'border-emerald-600 text-emerald-700 hover:bg-emerald-50' : 'border-danger text-danger hover:bg-red-50' }}"
+                                                                @if($isAssignmentCommentReady) style="background-color:#dcfce7!important;color:#166534!important;border:1px solid #16a34a!important;" @endif
+                                                                data-assignment-comment-trigger
+                                                                data-assignment-comment-readonly="false"
+                                                                data-assignment-key="{{ $assignmentKey }}"
+                                                                data-assignment-comment="{{ $assignmentCommentText }}">
+                                                                {{ $pendingAssignmentComment !== '' ? 'Comentario listo' : 'Comentario' }}
+                                                            </button>
+                                                        @else
+                                                            <span class="text-xs text-slate-400">—</span>
+                                                        @endif
+                                                    </td>
                                                     <td class="break-words px-3 py-3">
                                                         @forelse($equipmentDevices as $device)
                                                             <div class="mb-1 text-xs text-slate-700">
@@ -263,9 +319,15 @@
                                                         @endforelse
                                                     </td>
                                                     <td class="break-words px-3 py-3 text-slate-800">@include('vistas._copyable_value', ['value' => trim((string) ($assignment['phone_number'] ?? '')) ?: '—', 'label' => 'número telefónico'])</td>
-                                                    <td class="break-words px-3 py-3 text-xs text-slate-700">{{ $assignment['service_name'] }}</td>
+                                                    <td class="break-words px-3 py-3 text-xs text-slate-700">
+                                                        @foreach($assignment['services'] ?? [$assignment['service_name'] ?? 'Servicio'] as $serviceName)
+                                                            <div class="mb-1 last:mb-0">{{ $serviceName }}</div>
+                                                        @endforeach
+                                                    </td>
                                                     <td class="px-3 py-3">
-                                                        @if($isAssignmentEditable)
+                                                        @if($isAssignmentExcluded)
+                                                            <span class="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">No se guardardo</span>
+                                                        @elseif($isAssignmentEditable)
                                                             <span class="relative inline-flex">
                                                                 <select
                                                                     form="ticket-flow-form"
@@ -282,7 +344,7 @@
                                                             </span>
                                                             @if(!empty($assignment['fuel_csv_pending']))
                                                                 <p class="mt-1 max-w-[12rem] text-xs font-medium text-danger">
-                                                                    Falta cargar el CSV de combustible en Vista 5.
+                                                                    Falta cargar el CSV de combustible.
                                                                 </p>
                                                             @endif
                                                         @else
@@ -367,10 +429,11 @@
                     </section>
                     @if(count($programmedAssignments ?? []) > 0)
                         @php
+                            $vista6ExcludedAssignmentLookup = array_fill_keys(array_keys($vista6ExcludedAssignments), true);
                             $vehicleImageCards = collect($programmedAssignments)
                                 ->filter(fn ($assignment) => trim((string) ($assignment['plate'] ?? '')) !== '')
                                 ->groupBy(fn ($assignment) => mb_strtoupper(trim((string) $assignment['plate'])))
-                                ->map(function ($vehicleAssignments, $plate) use ($activeProgrammedAssignmentKeys, $persistedProgrammedAssignmentLookup) {
+                                ->map(function ($vehicleAssignments, $plate) use ($activeProgrammedAssignmentKeys, $persistedProgrammedAssignmentLookup, $vista6ExcludedAssignmentLookup) {
                                     $firstAssignment = $vehicleAssignments->first();
                                     $imagePath = (string) ($vehicleAssignments
                                         ->pluck('image_path')
@@ -381,6 +444,7 @@
                                     $isEditable = $completionKeys->contains(fn ($key) =>
                                         in_array($key, $activeProgrammedAssignmentKeys ?? [], true)
                                         && !isset($persistedProgrammedAssignmentLookup[$key])
+                                        && !isset($vista6ExcludedAssignmentLookup[$key])
                                     );
 
                                     return [
@@ -517,9 +581,55 @@
                             </div>
                         </div>
                     @endif
+                    <div
+                        style="position:fixed;inset:0;display:none;align-items:center;justify-content:center;padding:16px;z-index:2147483646;background:rgba(15,23,42,.72);"
+                        data-assignment-comment-modal
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="assignment-comment-title">
+                        <div
+                            style="width:min(520px,100%);border-radius:12px;background:#fff;padding:24px;box-shadow:0 24px 70px rgba(2,6,23,.4);">
+                            <input type="hidden" name="assignment_key" data-assignment-comment-key>
+                            <div class="mb-2 flex items-center justify-between gap-3">
+                                <h2 id="assignment-comment-title" class="text-lg font-semibold text-slate-900">Comentario de la fila</h2>
+                                <button type="button"
+                                    class="ml-auto inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                                    data-close-assignment-comment
+                                    aria-label="Cerrar modal">
+                                    <i data-lucide="x" class="h-5 w-5" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                            <p class="mb-4 text-sm text-slate-600" data-assignment-comment-description>Al guardar el comentario, la fila quedará marcada para excluirse cuando confirmes la Vista 6.</p>
+                            <label for="assignment-comment-text" class="mb-2 block text-sm font-medium text-slate-700">Comentario *</label>
+                            <textarea id="assignment-comment-text" name="assignment_comment" rows="4" maxlength="1000" required
+                                class="w-full rounded-md border border-slate-300 p-3 text-sm text-slate-800 focus:border-danger focus:outline-none focus:ring-2 focus:ring-red-100"
+                                placeholder="Indica por qué el cliente ya no requiere esta fila."
+                                data-assignment-comment-text></textarea>
+                            <div class="mt-5 flex justify-end gap-3">
+                                <button type="button" class="rounded-md border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700" data-close-assignment-comment>Cancelar</button>
+                                <button type="button" class="rounded-md bg-danger px-4 py-2 text-sm font-semibold text-white" data-save-assignment-comment>Guardar</button>
+                            </div>
+                        </div>
+                    </div>
                     @include('vistas._previous_comments')
                     <form id="ticket-flow-form" method="POST" action="{{ $advanceUrl ?? '#' }}" enctype="multipart/form-data" data-lock-action="ticket.vista">
                         @csrf
+                        @foreach($pendingVista6CommentDrafts as $pendingAssignmentKey => $pendingAssignmentComment)
+                            @if(is_scalar($pendingAssignmentKey)
+                                && is_string($pendingAssignmentComment)
+                                && trim($pendingAssignmentComment) !== ''
+                                && in_array((string) $pendingAssignmentKey, $activeProgrammedAssignmentKeys, true))
+                                <input type="hidden"
+                                    name="vista6_exclusion_comments[{{ $pendingAssignmentKey }}]"
+                                    value="{{ $pendingAssignmentComment }}"
+                                    data-vista6-exclusion-comment
+                                    data-assignment-key="{{ $pendingAssignmentKey }}">
+                                <input type="hidden"
+                                    name="row_completion[6][]"
+                                    value="{{ $pendingAssignmentKey }}"
+                                    data-vista6-excluded-row>
+                            @endif
+                        @endforeach
                         <input type="hidden" name="current_vista_id" value="{{ $vista->idvista ?? '' }}">
                         <input type="hidden" id="erp-lock-resource" value="{{ $lockResource ?? 'ticket.vista' }}">
                         <input type="hidden" id="erp-lock-id" value="{{ $lockId ?? ($ticket->idticket ?? '') }}">
@@ -570,7 +680,21 @@
             const imagePreviewModalImg = imagePreviewModal
                 ? imagePreviewModal.querySelector('[data-vehicle-image-preview-modal-img]')
                 : null;
+            const assignmentCommentModal = document.querySelector('[data-assignment-comment-modal]');
+            const assignmentCommentKey = assignmentCommentModal
+                ? assignmentCommentModal.querySelector('[data-assignment-comment-key]')
+                : null;
+            const assignmentCommentText = assignmentCommentModal
+                ? assignmentCommentModal.querySelector('[data-assignment-comment-text]')
+                : null;
+            const assignmentCommentSave = assignmentCommentModal
+                ? assignmentCommentModal.querySelector('[data-save-assignment-comment]')
+                : null;
+            const assignmentCommentDescription = assignmentCommentModal
+                ? assignmentCommentModal.querySelector('[data-assignment-comment-description]')
+                : null;
             let imagePreviewTrigger = null;
+            let assignmentCommentTrigger = null;
             let previousBodyOverflow = '';
 
             const closeImagePreview = () => {
@@ -610,6 +734,123 @@
                 });
                 document.addEventListener('keydown', (event) => {
                     if (event.key === 'Escape') closeImagePreview();
+                });
+            }
+
+            const closeAssignmentCommentModal = () => {
+                if (!assignmentCommentModal || assignmentCommentModal.style.display === 'none') return;
+                assignmentCommentModal.style.display = 'none';
+                document.body.style.overflow = previousBodyOverflow;
+                if (assignmentCommentTrigger && assignmentCommentTrigger.isConnected) assignmentCommentTrigger.focus();
+            };
+
+            if (assignmentCommentModal) {
+                document.body.appendChild(assignmentCommentModal);
+                document.addEventListener('keydown', (event) => {
+                    if (event.key !== ' ' || !(event.target instanceof Element)) return;
+                    const trigger = event.target.closest('a[data-assignment-comment-trigger][role="button"]');
+                    if (!trigger) return;
+                    event.preventDefault();
+                    trigger.click();
+                });
+                document.addEventListener('click', (event) => {
+                    const trigger = event.target instanceof Element
+                        ? event.target.closest('[data-assignment-comment-trigger]')
+                        : null;
+                    if (trigger && assignmentCommentKey && assignmentCommentText) {
+                        event.preventDefault();
+                        assignmentCommentTrigger = trigger;
+                        assignmentCommentKey.value = trigger.dataset.assignmentKey || '';
+                        assignmentCommentText.value = trigger.dataset.assignmentComment || '';
+                        const readOnly = trigger.dataset.assignmentCommentReadonly === 'true';
+                        assignmentCommentText.readOnly = readOnly;
+                        assignmentCommentText.required = !readOnly;
+                        if (assignmentCommentSave) assignmentCommentSave.hidden = readOnly;
+                        if (assignmentCommentDescription) {
+                            assignmentCommentDescription.textContent = readOnly
+                                ? 'Comentario registrado para esta fila; no se enviará a Servicio al Cliente.'
+                                : 'Al guardar el comentario, la fila quedará marcada para excluirse cuando confirmes la Vista 6.';
+                        }
+                        assignmentCommentText.setCustomValidity('');
+                        previousBodyOverflow = document.body.style.overflow;
+                        document.body.style.overflow = 'hidden';
+                        assignmentCommentModal.style.display = 'flex';
+                        assignmentCommentText.focus();
+                        return;
+                    }
+
+                    if (event.target instanceof Element
+                        && event.target.closest('[data-save-assignment-comment]')
+                        && assignmentCommentKey
+                        && assignmentCommentText
+                        && assignmentCommentTrigger) {
+                        if (assignmentCommentTrigger.dataset.assignmentCommentReadonly === 'true') return;
+                        const comment = assignmentCommentText.value.trim();
+                        if (comment === '') {
+                            assignmentCommentText.setCustomValidity('Escribe un comentario para esta fila.');
+                            assignmentCommentText.reportValidity();
+                            return;
+                        }
+
+                        assignmentCommentText.setCustomValidity('');
+                        const assignmentKey = assignmentCommentKey.value;
+                        const flowForm = document.getElementById('ticket-flow-form');
+                        if (!flowForm || assignmentKey === '') return;
+
+                        const pendingComments = Array.from(
+                            flowForm.querySelectorAll('[data-vista6-exclusion-comment]')
+                        );
+                        let pendingComment = pendingComments.find(
+                            (input) => input.dataset.assignmentKey === assignmentKey
+                        );
+                        if (!pendingComment) {
+                            pendingComment = document.createElement('input');
+                            pendingComment.type = 'hidden';
+                            pendingComment.dataset.vista6ExclusionComment = '';
+                            pendingComment.dataset.assignmentKey = assignmentKey;
+                            flowForm.appendChild(pendingComment);
+                        }
+                        pendingComment.name = `vista6_exclusion_comments[${assignmentKey}]`;
+                        pendingComment.value = comment;
+
+                        const selectedRows = Array.from(
+                            flowForm.querySelectorAll('input[name="row_completion[6][]"]')
+                        );
+                        const hasHiddenSelection = selectedRows.some(
+                            (input) => input.type === 'hidden' && input.value === assignmentKey
+                        );
+                        if (!hasHiddenSelection) {
+                            const selectedRow = document.createElement('input');
+                            selectedRow.type = 'hidden';
+                            selectedRow.name = 'row_completion[6][]';
+                            selectedRow.value = assignmentKey;
+                            selectedRow.dataset.vista6ExcludedRow = '';
+                            flowForm.appendChild(selectedRow);
+                        }
+
+                        assignmentCommentTrigger.dataset.assignmentComment = comment;
+                        assignmentCommentTrigger.textContent = 'Comentario listo';
+                        assignmentCommentTrigger.classList.remove(
+                            'border-danger',
+                            'text-danger',
+                            'hover:bg-red-50'
+                        );
+                        assignmentCommentTrigger.classList.add(
+                            'border-emerald-600',
+                            'text-emerald-700',
+                            'hover:bg-emerald-50'
+                        );
+                        assignmentCommentTrigger.style.setProperty('background-color', '#dcfce7', 'important');
+                        assignmentCommentTrigger.style.setProperty('color', '#166534', 'important');
+                        assignmentCommentTrigger.style.setProperty('border', '1px solid #16a34a', 'important');
+                        closeAssignmentCommentModal();
+                        return;
+                    }
+
+                    if (event.target instanceof Element
+                        && event.target.closest('[data-close-assignment-comment]')) {
+                        closeAssignmentCommentModal();
+                    }
                 });
             }
 
@@ -843,7 +1084,7 @@
                 const actionUrl = submitter ? submitter.getAttribute('formaction') : '';
                 const actionLabel = submitter ? submitter.textContent.trim() : 'Confirmar';
                 const confirmationText = hasStatusChanges()
-                    ? '¿Confirmas la actualización de los estados? Los servicios En proceso seguirán pendientes y no se avanzará a otra vista.'
+                    ? '¿Confirmas la actualización de los estados? Los servicios En proceso seguirán pendientes.'
                     : '¿Estás seguro que deseas guardar y continuar con el proceso?';
 
                 function onModalConfirm() {

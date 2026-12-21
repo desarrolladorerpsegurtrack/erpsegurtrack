@@ -30,6 +30,11 @@
             {{ session('error') }}
         </div>
     @endif
+    @if(session('warning'))
+        <div class="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="status">
+            {{ session('warning') }}
+        </div>
+    @endif
     @if($readerMode ?? false)
         <fieldset disabled class="contents">
     @endif
@@ -255,7 +260,7 @@
                                                             aria-label="Marcar fila {{ $i + 1 }} como completada"
                                                             data-fuel-csv-pending="{{ $isFuelCsvPending ? 'true' : 'false' }}"
                                                             @checked($isPersistedUnit || ($isConfirmedRow && !$isBlockedUnit))
-                                                            @disabled($isPersistedUnit || $isFuelCsvPending || $isBlockedUnit || (($partialMode ?? false) && $isConfirmedRow))>
+                                                            @disabled($isPersistedUnit || $isBlockedUnit || (($partialMode ?? false) && $isConfirmedRow))>
                                                         @if($isFuelCsvPending)
                                                             <div class="mt-2 text-xs font-medium text-danger" data-fuel-pending-label>CSV pendiente</div>
                                                         @endif
@@ -342,36 +347,34 @@
                                                                             Descargar {{ $fuelCsvComponent['fileName'] }}
                                                                         </a>
                                                                     @endif
-                                                                    @unless($readerMode ?? false)
-                                                                        <label
-                                                                            class="relative mt-2 flex cursor-pointer flex-col items-center justify-center overflow-hidden rounded-md border border-dashed px-3 py-4 text-center text-sm transition"
-                                                                            style="height:9rem;min-height:9rem;max-height:9rem;box-sizing:border-box;padding:8px;border-color:#fca5a5;background-color:#fff5f5;color:#475569;"
-                                                                            data-fuel-file-dropzone
-                                                                            data-fuel-file-loaded="{{ !empty($fuelCsvComponent['downloadUrl']) ? 'true' : 'false' }}"
-                                                                            tabindex="0"
-                                                                            role="button"
-                                                                            aria-label="{{ !empty($fuelCsvComponent['downloadUrl']) ? 'Reemplazar tabla de combustible' : 'Subir tabla de combustible' }}">
-                                                                            <input
-                                                                                type="file"
-                                                                                name="combustible_csv[{{ $fuelCsvComponent['key'] }}]"
-                                                                                form="ticket-flow-form"
-                                                                                accept=".csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
-                                                                                class="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
-                                                                                data-fuel-file-input
-                                                                                aria-label="Subir tabla CSV o XLSX de {{ $fuelCsvComponent['label'] }}">
-                                                                            <span class="pointer-events-none flex flex-col items-center" data-fuel-file-empty>
-                                                                                <i data-lucide="upload-cloud" class="mb-2 h-6 w-6 text-slate-600" aria-hidden="true"></i>
-                                                                                <span class="font-semibold text-slate-800" data-fuel-file-label>Cargar tabla de combustible</span>
-                                                                                <span class="mt-1 text-xs text-slate-500">Haz clic o arrastra el archivo aquí</span>
-                                                                                <span class="mt-1 text-xs text-slate-400">CSV o XLSX (máx. 10 MB)</span>
-                                                                            </span>
-                                                                            <div class="pointer-events-none hidden w-full" style="width:100%;" data-fuel-file-preview>
-                                                                                <i data-lucide="file-spreadsheet" class="mx-auto mb-2 h-8 w-8 text-emerald-600" aria-hidden="true"></i>
-                                                                                <span class="block truncate text-xs font-medium text-slate-700" data-fuel-file-name></span>
-                                                                                <span class="mt-1 block text-xs text-slate-400">Archivo seleccionado</span>
-                                                                            </div>
-                                                                        </label>
-                                                                    @endunless
+                                                                    <label
+                                                                        class="relative mt-2 flex cursor-pointer flex-col items-center justify-center overflow-hidden rounded-md border border-dashed px-3 py-4 text-center text-sm transition"
+                                                                        style="height:9rem;min-height:9rem;max-height:9rem;box-sizing:border-box;padding:8px;border-color:#fca5a5;background-color:#fff5f5;color:#475569;"
+                                                                        data-fuel-file-dropzone
+                                                                        data-fuel-file-loaded="{{ !empty($fuelCsvComponent['downloadUrl']) ? 'true' : 'false' }}"
+                                                                        tabindex="0"
+                                                                        role="button"
+                                                                        aria-label="{{ !empty($fuelCsvComponent['downloadUrl']) ? 'Reemplazar tabla de combustible' : 'Subir tabla de combustible' }}">
+                                                                        <input
+                                                                            type="file"
+                                                                            name="combustible_csv[{{ $fuelCsvComponent['key'] }}]"
+                                                                            form="ticket-flow-form"
+                                                                            accept=".csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+                                                                            class="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
+                                                                            data-fuel-file-input
+                                                                            aria-label="Subir tabla CSV o XLSX de {{ $fuelCsvComponent['label'] }}">
+                                                                        <span class="pointer-events-none flex flex-col items-center" data-fuel-file-empty>
+                                                                            <i data-lucide="upload-cloud" class="mb-2 h-6 w-6 text-slate-600" aria-hidden="true"></i>
+                                                                            <span class="font-semibold text-slate-800" data-fuel-file-label>Cargar tabla de combustible</span>
+                                                                            <span class="mt-1 text-xs text-slate-500">Haz clic o arrastra el archivo aquí</span>
+                                                                            <span class="mt-1 text-xs text-slate-400">CSV o XLSX (máx. 10 MB)</span>
+                                                                        </span>
+                                                                        <div class="pointer-events-none hidden w-full" style="width:100%;" data-fuel-file-preview>
+                                                                            <i data-lucide="file-spreadsheet" class="mx-auto mb-2 h-8 w-8 text-emerald-600" aria-hidden="true"></i>
+                                                                            <span class="block truncate text-xs font-medium text-slate-700" data-fuel-file-name></span>
+                                                                            <span class="mt-1 block text-xs text-slate-400">Archivo seleccionado</span>
+                                                                        </div>
+                                                                    </label>
                                                                 </div>
                                                             @empty
                                                                 <span class="text-slate-500">No aplica</span>
@@ -431,7 +434,6 @@
                                                 autocomplete="username"
                                                 value="{{ old("credenciales.{$credentialDetailId}.usuario", $credentialUser) }}"
                                                 @if(!($partialMode ?? false) && !empty($isGestionesWorkflow) && !empty($clienteNuevo)) required @endif
-                                                @if(($partialMode ?? false) && trim((string) old("credenciales.{$credentialDetailId}.usuario", $storedCredential['usuario'] ?? '')) !== '' && empty($canEditPartialCurrentData)) readonly @endif
                                                 class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary">
                                             @if($errors->has("credenciales.{$credentialDetailId}.usuario"))
                                                 <p class="mt-1 text-xs text-danger">{{ $errors->first("credenciales.{$credentialDetailId}.usuario") }}</p>
@@ -560,7 +562,6 @@
                     });
 
                     if (checkbox && row.dataset.persistedUnit !== 'true') {
-                        checkbox.disabled = !ready;
                         checkbox.dataset.fuelCsvPending = ready ? 'false' : 'true';
                     }
                     if (pendingLabel) pendingLabel.classList.toggle('hidden', ready);

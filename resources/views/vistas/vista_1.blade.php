@@ -174,11 +174,11 @@
                                     </label>
                                 </div>
                                 <label class="block text-xs font-medium text-slate-600">
-                                    Ubicación *
+                                    Ubicación de referencia (opcional)
                                     <span class="ticket-reference-location-search mt-1">
                                         <input form="asignacion-form" type="search" maxlength="200" name="referencia_cliente[ubicacion]"
                                             value="{{ old('referencia_cliente.ubicacion', data_get($referenciaCliente, 'ubicacion', '')) }}"
-                                            placeholder="Busca una dirección" autocomplete="off" required
+                                            placeholder="Busca una dirección (opcional)" autocomplete="off"
                                             data-reference-location-search
                                             @disabled(!$canEditStoredReference && $storedLocation)
                                             class="form-control min-w-0 flex-1 rounded-lg border border-slate-300 px-2 py-2 text-xs text-slate-900">
@@ -198,7 +198,7 @@
                                     </span>
                                     <span class="ticket-reference-search-results" data-reference-location-results hidden></span>
                                     <span class="mt-1 block text-[11px] font-normal text-slate-500" data-reference-location-message>
-                                        Escribe una dirección para ver sugerencias o selecciona un punto del mapa.
+                                        Si no tienes la ubicación de referencia del cliente, puedes dejar este campo vacío.
                                     </span>
                                     @error('referencia_cliente.ubicacion')
                                         <span class="mt-1 block text-xs text-danger">{{ $message }}</span>
@@ -319,7 +319,7 @@
                                             </th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 300px;">Producto</th>
                                             <th class="whitespace-nowrap px-4 py-3 text-center" style="width: 72px;">Mapa</th>
-                                            <th class="whitespace-nowrap px-4 py-3" style="width: 220px;">Placa / Vehículo</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: 220px;">Placa / Vehículo (opcional)</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 240px;">Operador</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 220px;">Plataforma</th>
                                             @foreach($categoriasAsignacion as $categoriaLabel)
@@ -3323,8 +3323,6 @@
                     select.classList.remove('border-danger');
                     if (value !== '') {
                         addPlacaValue(select, value);
-                    } else {
-                        hasIncompleteData = true;
                     }
                 });
 
@@ -3389,7 +3387,7 @@
                 if (hasIncompleteData) {
                     showConfirmModal(
                         'Advertencia: Datos Incompletos',
-                        'Faltan placas o asignaciones de operador. ¿Estás seguro que deseas continuar con los datos incompletos?',
+                        'Faltan asignaciones de operador. ¿Estás seguro que deseas continuar con los datos incompletos?',
                         actionLabel,
                         onModalConfirm
                     );

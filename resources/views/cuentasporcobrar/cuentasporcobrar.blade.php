@@ -194,7 +194,7 @@
                             </select>
                         </label>
                         <label class="erp-service-filter-field">
-                            <span>Fecha Aprob.</span>
+                            <span>Fecha de pago</span>
                             <input type="date" id="quote-filter-date" value="{{ $quoteFilters['quote_date'] ?? '' }}">
                         </label>
                         <div class="erp-service-filter-actions">
@@ -216,7 +216,7 @@
                                 <table class="erp-table erp-quotations-table">
                                     <thead>
                                         <tr>
-                                            @foreach(['', 'N° Cotiz', 'Cliente', 'Monto', 'Vigencia de oferta', 'Formato de pago', 'Fecha Aprob.', 'Grupo', 'Servicio', 'Estado', 'Acción'] as $heading)
+                                            @foreach(['', 'N° Cotiz', 'Cliente', 'Monto', 'Vigencia de oferta', 'Formato de pago', 'Fecha de pago', 'Grupo', 'Servicio', 'Estado', 'Acción'] as $heading)
                                                 <th>{{ $heading }}</th>
                                             @endforeach
                                         </tr>
@@ -263,7 +263,7 @@
                                             <th class="bg-slate-50">Monto</th>
                                             <th class="bg-slate-50">Vigencia de oferta</th>
                                             <th class="bg-slate-50">Formato de pago</th>
-                                            <th class="bg-slate-50">Fecha Aprob.</th>
+                                            <th class="bg-slate-50">Fecha de pago</th>
                                             <th class="bg-slate-50">Grupo</th>
                                             <th class="bg-slate-50">Servicio</th>
                                             <th class="bg-slate-50">Estado</th>
@@ -319,8 +319,8 @@
                                                 <td title="{{ $cotizacion->forma_pago_display ?? '-' }}">
                                                     {{ $cotizacion->forma_pago_display ?? '-' }}
                                                 </td>
-                                                <td title="{{ $cotizacion->fecha_aprob_display ?? '-' }}">
-                                                    {{ $cotizacion->fecha_aprob_display ?? '-' }}
+                                                <td title="{{ $cotizacion->fecha_pago_display ?? '-' }}">
+                                                    {{ $cotizacion->fecha_pago_display ?? '-' }}
                                                 </td>
                                                 <td title="{{ $cotizacion->grupo_display ?? 'Sin grupo' }}">
                                                     {{ $cotizacion->grupo_display ?? 'Sin grupo' }}
@@ -362,9 +362,16 @@
                                                         $isFacturadoQuote = in_array(mb_strtoupper(trim($cxcStatus), 'UTF-8'), ['FACTURADO', '2'], true);
                                                         $isPendingQuote = $cxcStatus === 'NUEVO' || $isFacturadoQuote || $isPendingCreditQuote || $isPendingWithholdingQuote || $isPendingPaymentQuote;
                                                         $hasPaymentReceipt = !empty($cotizacion->payment_receipt_url) || !empty($cotizacion->archivoPago);
+                                                        $isFinalizedAndPaidQuote = (string) ($cotizacion->estado ?? '') === '4'
+                                                            && (
+                                                                in_array($cxcStatus, ['Cancelado', 'CANCELADO', 'Aprobado', '3'], true)
+                                                                || !empty($cotizacion->quote_payment_date)
+                                                                || !empty($cotizacion->archivoPago)
+                                                            );
                                                         $isApprovedQuote = !$isPendingQuote && (
-                                                            in_array($cxcStatus, ['Cancelado', 'CANCELADO', 'Aprobado'], true)
+                                                            in_array($cxcStatus, ['Cancelado', 'CANCELADO', 'Aprobado', '3'], true)
                                                             || (string) ($cotizacion->estado ?? '') === '2'
+                                                            || $isFinalizedAndPaidQuote
                                                         );
                                                         $hasQuoteReceipt = $isApprovedQuote;
                                                     @endphp
@@ -3290,7 +3297,7 @@
                             : 'erp-table erp-quotations-table';
                         const headerLabels = tab === 'servicios'
                             ? ['', 'RUC', 'Cliente', 'N° UNID', 'N° SERV', 'Fecha Registro', 'Fecha Límite', 'Mes', 'Documento', 'Estado', 'Días Serv', 'Monto', 'Acción']
-                            : ['', 'N° Cotiz', 'Cliente', 'Monto', 'Vigencia de oferta', 'Formato de pago', 'Fecha Aprob.', 'Grupo', 'Servicio', 'Estado', 'Acción'];
+                            : ['', 'N° Cotiz', 'Cliente', 'Monto', 'Vigencia de oferta', 'Formato de pago', 'Fecha de pago', 'Grupo', 'Servicio', 'Estado', 'Acción'];
                         const thead = document.createElement('thead');
                         const headerRow = document.createElement('tr');
                         headerLabels.forEach((label) => {

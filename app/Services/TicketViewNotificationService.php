@@ -89,6 +89,31 @@ class TicketViewNotificationService
         ];
     }
 
+    public function markViewNotificationsAsRead(int $ticketId, int $vistaId): void
+    {
+        $notificationIds = DB::table('notificaciones')
+            ->where('type', self::NOTIFICATION_TYPE)
+            ->get(['id', 'data'])
+            ->filter(function ($row) use ($ticketId, $vistaId): bool {
+                $data = is_string($row->data) ? json_decode($row->data, true) : (array) $row->data;
+
+                return is_array($data)
+                    && (int) ($data['ticket_id'] ?? 0) === $ticketId
+                    && (int) ($data['vista_id'] ?? 0) === $vistaId;
+            })
+            ->pluck('id')
+            ->all();
+
+        if ($notificationIds === []) {
+            return;
+        }
+
+        DB::table('notificaciones')
+            ->whereIn('id', $notificationIds)
+            ->whereNull('read_at')
+            ->update(['read_at' => Carbon::now()]);
+    }
+
     /**
      * @return array<int,string>
      */

@@ -69,18 +69,23 @@ class TicketFlowProgressTest extends TestCase
         ]);
         $progress = [8 => 'pendiente'];
 
-        $this->assertFalse(TicketFlowProgress::isAccessoryInstallationEligible($rules[1], $rules, $progress, false));
+        $this->assertTrue(TicketFlowProgress::isAccessoryInstallationEligible($rules[1], $rules, $progress, false));
         $this->assertTrue(TicketFlowProgress::isAccessoryInstallationEligible($rules[1], $rules, $progress, true));
 
         $progress[9] = 'completado';
         $this->assertTrue(TicketFlowProgress::isAccessoryInstallationEligible($rules[2], $rules, $progress, true));
-        $this->assertFalse(TicketFlowProgress::isAccessoryInstallationEligible($rules[3], $rules, $progress, true));
+        $this->assertTrue(TicketFlowProgress::isAccessoryInstallationEligible($rules[3], $rules, $progress, true));
 
         $progress[9] = 'parcial';
         $this->assertTrue(TicketFlowProgress::isAccessoryInstallationEligible($rules[2], $rules, $progress, true));
 
         $progress[10] = 'parcial';
         $this->assertTrue(TicketFlowProgress::isAccessoryInstallationEligible($rules[3], $rules, $progress, true));
+        $progress[9] = 'pendiente';
+        $progress[10] = 'completado';
+        $this->assertTrue(TicketFlowProgress::isAccessoryInstallationEligible($rules[3], $rules, $progress, true));
+        $progress[9] = 'parcial';
+        $progress[10] = 'parcial';
         $progress[11] = 'parcial';
         $this->assertTrue(TicketFlowProgress::isAccessoryInstallationEligible($rules[4], $rules, $progress, true));
         $progress[12] = 'parcial';
@@ -138,7 +143,7 @@ class TicketFlowProgressTest extends TestCase
             ]),
         ];
 
-        $this->assertFalse($method->invoke(
+        $this->assertTrue($method->invoke(
             $controller,
             $rules[1],
             $rules,
@@ -156,12 +161,60 @@ class TicketFlowProgressTest extends TestCase
             $ticket,
             42
         ));
-        $this->assertFalse($method->invoke(
+        $this->assertTrue($method->invoke(
             $controller,
             $rules[3],
             $rules,
             [8 => 'pendiente', 9 => 'completado'],
             $ticket,
+            42
+        ));
+        $this->assertTrue($method->invoke(
+            $controller,
+            $rules[1],
+            $rules,
+            [8 => 'pendiente', 9 => 'parcial'],
+            $ticketWithoutReadyBatch,
+            42
+        ));
+        $this->assertTrue($method->invoke(
+            $controller,
+            $rules[3],
+            $rules,
+            [8 => 'pendiente', 9 => 'pendiente', 10 => 'pendiente', 11 => 'parcial'],
+            $ticketWithoutReadyBatch,
+            42
+        ));
+        $this->assertTrue($method->invoke(
+            $controller,
+            $rules[3],
+            $rules,
+            [],
+            $ticketWithoutReadyBatch,
+            42
+        ));
+        $ticketWithSelectedView10Rows = (object) [
+            'tipoOperacion_idtipoOperacion' => 13,
+            'temp_data' => json_encode([
+                'operation_13' => [
+                    'view_8' => [
+                        'assignments' => [[
+                            'vehicle_plate' => 'ABC-123',
+                            'ready' => true,
+                            'processed' => false,
+                            'selected_items' => ['21_unit_1'],
+                        ]],
+                    ],
+                    'view_10' => ['selected_vehicle_plates' => ['ABC-123']],
+                ],
+            ]),
+        ];
+        $this->assertTrue($method->invoke(
+            $controller,
+            $rules[3],
+            $rules,
+            [8 => 'pendiente', 9 => 'pendiente', 10 => 'pendiente'],
+            $ticketWithSelectedView10Rows,
             42
         ));
 

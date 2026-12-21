@@ -41,6 +41,53 @@ class CxcAutomaticPeriodGenerationTest extends TestCase
         $this->assertSame([1], $query->pluck('id')->all());
     }
 
+    public function test_new_service_charge_stores_limit_without_changing_its_real_end_date(): void
+    {
+        Schema::create('cuentasporcobrar', function (Blueprint $table): void {
+            $table->increments('idcuentasPorCobrar');
+            $table->string('cliente_idcliente');
+            $table->integer('tipoCobro_idtipoCobros');
+            $table->integer('moneda_idmoneda')->nullable();
+            $table->string('docReferencia')->nullable();
+            $table->string('descripcion')->nullable();
+            $table->decimal('montoOriginal', 10, 2)->nullable();
+            $table->decimal('montoActual', 10, 2)->nullable();
+            $table->integer('canCuotas')->nullable();
+            $table->dateTime('fechaRegistro')->nullable();
+            $table->dateTime('fechaCancelacion')->nullable();
+            $table->date('fecha_limita')->nullable();
+            $table->string('estado')->nullable();
+        });
+
+        $cxcId = (new CxcService())->crearCobroDesdeServicio([
+            'cliente_idcliente' => 'CLIENTE-1',
+            'tipoCobro_idtipoCobros' => 5,
+            'moneda_idmoneda' => 1,
+            'monto' => 120,
+            'idservicioCliente' => 99,
+            'fechaInicio' => '2027-02-10',
+            'fecheVencimiento' => '2027-03-10',
+        ]);
+
+        $charge = DB::table('cuentasporcobrar')->where('idcuentasPorCobrar', $cxcId)->first();
+
+        $this->assertSame('2027-02-28', $charge->fecha_limita);
+        $this->assertSame('2027-03-10', substr((string) $charge->fechaCancelacion, 0, 10));
+
+        $nextCxcId = (new CxcService())->crearCobroDesdeServicio([
+            'cliente_idcliente' => 'CLIENTE-1',
+            'tipoCobro_idtipoCobros' => 5,
+            'moneda_idmoneda' => 1,
+            'monto' => 120,
+            'idservicioCliente' => 99,
+            'fechaInicio' => '2027-03-10',
+            'fecheVencimiento' => '2027-04-10',
+        ]);
+        $nextCharge = DB::table('cuentasporcobrar')->where('idcuentasPorCobrar', $nextCxcId)->first();
+
+        $this->assertNull($nextCharge->fecha_limita);
+    }
+
     public function test_service_period_filter_is_not_applied_when_all_months_and_years_are_selected(): void
     {
         $service = new CuentasPorCobrarService();
@@ -7593,6 +7640,7 @@ class CxcAutomaticPeriodGenerationTest extends TestCase
             $table->integer('canCuotas')->nullable();
             $table->date('fechaRegistro')->nullable();
             $table->date('fechaCancelacion')->nullable();
+            $table->date('fecha_limita')->nullable();
             $table->string('estado');
             $table->string('mod_monto', 30)->nullable();
         });

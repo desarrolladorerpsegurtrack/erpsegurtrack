@@ -1886,7 +1886,7 @@
                                 <span class="text-[10px] font-extrabold uppercase tracking-wider text-[#c1121f]">${item.ticket_id ? 'Alerta de Gestión' : 'Alerta de Servicio'}</span>
                                 <span class="text-[10px] font-semibold text-slate-400">Ahora</span>
                             </div>
-                            <p class="text-xs font-semibold text-slate-700 leading-snug mb-3">${item.mensaje.replace(/(Vence en \d+ días?)/i, '<strong class="font-extrabold text-slate-800">$1</strong>')}</p>
+                            <p class="toast-message text-xs font-semibold text-slate-700 leading-snug mb-3"></p>
                             <div class="flex items-center justify-end">
                                 <button type="button" class="btn-toast-action inline-flex items-center gap-1.5 px-3 py-1.5 bg-danger hover:bg-[#a00e1a] text-white text-xs font-bold rounded-lg shadow-xs transition-all duration-150 transform hover:scale-[1.02] cursor-pointer">
                                     <span>Revisar</span>
@@ -1895,6 +1895,24 @@
                             </div>
                         </div>
                     `;
+
+                    const messageEl = toastNode.querySelector('.toast-message');
+                    const clientName = String(item.cliente || '').trim();
+                    const message = String(item.mensaje || '').trimEnd();
+                    if (item.ticket_id && clientName && message.endsWith(clientName)) {
+                        messageEl.append(document.createTextNode(message.slice(0, -clientName.length)));
+                        const clientEl = document.createElement('span');
+                        clientEl.style.cssText = 'display: inline-block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom;';
+                        clientEl.textContent = clientName.length > 30
+                            ? `${clientName.slice(0, 27).trimEnd()}...`
+                            : clientName;
+                        clientEl.title = clientName;
+                        messageEl.append(clientEl);
+                    } else if (item.ticket_id) {
+                        messageEl.textContent = message;
+                    } else {
+                        messageEl.innerHTML = message.replace(/(Vence en \d+ días?)/i, '<strong class="font-extrabold text-slate-800">$1</strong>');
+                    }
 
                     toastNode.querySelector('.btn-toast-action').addEventListener('click', function (e) {
                         e.stopPropagation();

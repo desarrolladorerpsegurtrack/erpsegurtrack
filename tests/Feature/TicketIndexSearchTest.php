@@ -603,6 +603,256 @@ class TicketIndexSearchTest extends TestCase
         $this->assertTrue($completeAvailableViews[0]['completada']);
     }
 
+    public function test_nia_views_nine_and_eleven_offer_add_pending_mode_when_a_partial_batch_has_unselected_vehicles(): void
+    {
+        Schema::table('ticket', function (Blueprint $table): void {
+            $table->text('temp_data')->nullable();
+        });
+        DB::table('tipooperacion')->insert([
+            'idtipoOperacion' => 13,
+            'nomenclatura' => 'NIA',
+            'detalle' => 'Instalación de accesorios',
+        ]);
+        $flowId = DB::table('flujo')->insertGetId([
+            'tipoOperacion_idtipoOperacion' => 13,
+        ]);
+        $rules = [];
+        foreach ([8, 9, 10, 11, 12] as $index => $viewId) {
+            DB::table('vista')->insert(['idvista' => $viewId, 'nombre' => 'Vista ' . $viewId]);
+            $rules[$viewId] = DB::table('flujoregla')->insertGetId([
+                'flujo_idflujo' => $flowId,
+                'vista_idvista' => $viewId,
+                'orden' => $index + 1,
+            ]);
+        }
+        $ticketId = DB::table('ticket')->insertGetId([
+            'pedidoReferencia' => 'PED-NIA-PARTIAL',
+            'tipoOperacion_idtipoOperacion' => 13,
+            'estado' => 'En proceso',
+            'temp_data' => json_encode([
+                'operation_13' => [
+                    'view_8' => [
+                        'assignments' => [
+                            ['vehicle_plate' => 'ABC-123', 'ready' => true, 'processed' => false],
+                            ['vehicle_plate' => 'XYZ-789', 'ready' => true, 'processed' => false],
+                        ],
+                    ],
+                    'view_9' => ['selected_vehicle_plates' => ['ABC-123']],
+                    'view_11' => ['selected_vehicle_plates' => ['ABC-123']],
+                ],
+            ], JSON_UNESCAPED_UNICODE),
+        ]);
+        DB::table('historialflujo')->insert([
+            [
+                'ticket_idticket' => $ticketId,
+                'vista_idvista' => 8,
+                'flujoregla_idflujoregla' => $rules[8],
+                'detalle' => 'Orden 1',
+                'resultado' => 'completado',
+            ],
+            [
+                'ticket_idticket' => $ticketId,
+                'vista_idvista' => 9,
+                'flujoregla_idflujoregla' => $rules[9],
+                'detalle' => 'Avance parcial: lote de vehículos NIA',
+                'resultado' => 'pendiente',
+            ],
+            [
+                'ticket_idticket' => $ticketId,
+                'vista_idvista' => 10,
+                'flujoregla_idflujoregla' => $rules[10],
+                'detalle' => 'Orden 3',
+                'resultado' => 'completado',
+            ],
+            [
+                'ticket_idticket' => $ticketId,
+                'vista_idvista' => 11,
+                'flujoregla_idflujoregla' => $rules[11],
+                'detalle' => 'Avance parcial: lote de vehículos NIA',
+                'resultado' => 'pendiente',
+            ],
+        ]);
+
+        $extraData = [
+            'operationFlow' => 'accessory_installation',
+            'tempData' => json_decode((string) DB::table('ticket')->where('idticket', $ticketId)->value('temp_data'), true),
+            'accessoryInstallationPendingCount' => 2,
+            'accessoryInstallationDispatchRows' => [
+                ['vehicle_plate' => 'ABC-123'],
+                ['vehicle_plate' => 'XYZ-789'],
+            ],
+            'accessoryInstallationReviewRows' => [
+                ['vehicle_plate' => 'ABC-123'],
+                ['vehicle_plate' => 'XYZ-789'],
+            ],
+        ];
+        $ticketsService = \Mockery::mock(TicketsService::class)->makePartial();
+        $ticketsService->shouldReceive('buildShowExtraData')->andReturn($extraData);
+        $ticketsService->shouldReceive('previousViewComments')->andReturn([]);
+        $this->app->instance(TicketsService::class, $ticketsService);
+
+        $session = app('session')->driver();
+        $session->put('erp_auth', ['roles' => ['admin']]);
+        foreach ([9, 11] as $viewId) {
+            $request = Request::create('/modulos/tickets/' . $ticketId . '/vistas/' . $viewId, 'GET');
+            $request->setLaravelSession($session);
+            $response = app(TicketsController::class)->showVista($request, $ticketId, $viewId);
+
+            $this->assertInstanceOf(\Illuminate\View\View::class, $response);
+            $this->assertTrue($response->getData()['readerMode']);
+            $this->assertTrue($response->getData()['canAddPartial']);
+            $this->assertFalse($response->getData()['partialMode']);
+        }
+    }
+
+    public function test_nia_view_eleven_is_available_in_parallel_with_view_nine_after_view_ten(): void
+    {
+        Schema::table('ticket', function (Blueprint $table): void {
+            $table->text('temp_data')->nullable();
+        });
+        DB::table('tipooperacion')->insert([
+            'idtipoOperacion' => 13,
+            'nomenclatura' => 'NIA',
+            'detalle' => 'Instalación de accesorios',
+        ]);
+        $flowId = DB::table('flujo')->insertGetId([
+            'tipoOperacion_idtipoOperacion' => 13,
+        ]);
+        $rules = [];
+        foreach ([8, 9, 10, 11] as $index => $viewId) {
+            DB::table('vista')->insert(['idvista' => $viewId, 'nombre' => 'Vista ' . $viewId]);
+            $rules[$viewId] = DB::table('flujoregla')->insertGetId([
+                'flujo_idflujo' => $flowId,
+                'vista_idvista' => $viewId,
+                'orden' => $index + 1,
+            ]);
+        }
+        $ticketId = DB::table('ticket')->insertGetId([
+            'pedidoReferencia' => 'PED-NIA-PARALLEL',
+            'tipoOperacion_idtipoOperacion' => 13,
+            'estado' => 'En proceso',
+            'temp_data' => json_encode([
+                'operation_13' => [
+                    'view_8' => [
+                        'assignments' => [
+                            [
+                                'vehicle_plate' => 'ABC-123',
+                                'ready' => true,
+                                'processed' => false,
+                                'selected_items' => ['25_unit_1'],
+                            ],
+                            [
+                                'vehicle_plate' => 'XYZ-789',
+                                'ready' => true,
+                                'processed' => false,
+                                'selected_items' => ['25_unit_2'],
+                            ],
+                        ],
+                    ],
+                    'view_10' => ['selected_vehicle_plates' => ['ABC-123', 'XYZ-789']],
+                    'view_11' => ['selected_vehicle_plates' => ['ABC-123']],
+                ],
+            ], JSON_UNESCAPED_UNICODE),
+        ]);
+        DB::table('historialflujo')->insert([
+            [
+                'ticket_idticket' => $ticketId,
+                'vista_idvista' => 8,
+                'flujoregla_idflujoregla' => $rules[8],
+                'detalle' => 'Orden 1',
+                'resultado' => 'completado',
+            ],
+            [
+                'ticket_idticket' => $ticketId,
+                'vista_idvista' => 9,
+                'flujoregla_idflujoregla' => $rules[9],
+                'detalle' => 'Pendiente',
+                'resultado' => 'pendiente',
+            ],
+            [
+                'ticket_idticket' => $ticketId,
+                'vista_idvista' => 10,
+                'flujoregla_idflujoregla' => $rules[10],
+                'detalle' => 'Orden 3',
+                'resultado' => 'completado',
+            ],
+            [
+                'ticket_idticket' => $ticketId,
+                'vista_idvista' => 11,
+                'flujoregla_idflujoregla' => $rules[11],
+                'detalle' => 'Orden 4',
+                'resultado' => 'completado',
+            ],
+        ]);
+
+        $request = Request::create('/modulos/tickets/' . $ticketId . '/vistas-disponibles', 'GET');
+        $session = app('session')->driver();
+        $session->put('erp_auth', [
+            'roles' => [],
+            'permissions' => ['tickets' => ['ver']],
+            'allowed_vistas' => [8, 9, 10, 11],
+        ]);
+        $request->setLaravelSession($session);
+
+        $views = app(TicketsController::class)->availableViews($request, $ticketId)->getData(true)['vistas'];
+        $vista9 = collect($views)->firstWhere('idvista', 9);
+        $vista11 = collect($views)->firstWhere('idvista', 11);
+        $flowStatus = app(TicketsController::class)->flowStatus($request, $ticketId)->getData(true)['vistas'];
+        $vista11Status = collect($flowStatus)->firstWhere('orden', 4);
+
+        $this->assertTrue($vista9['disponible']);
+        $this->assertTrue($vista11['disponible']);
+        $this->assertSame('Parcial', $vista11Status['estado']);
+    }
+
+    public function test_nia_views_nine_and_eleven_are_entry_points_before_other_stages_are_completed(): void
+    {
+        Schema::table('ticket', function (Blueprint $table): void {
+            $table->text('temp_data')->nullable();
+        });
+        DB::table('tipooperacion')->insert([
+            'idtipoOperacion' => 13,
+            'nomenclatura' => 'NIA',
+            'detalle' => 'Instalación de accesorios',
+        ]);
+        $flowId = DB::table('flujo')->insertGetId([
+            'tipoOperacion_idtipoOperacion' => 13,
+        ]);
+        foreach ([8, 9, 10, 11, 12, 13] as $index => $viewId) {
+            DB::table('vista')->insert(['idvista' => $viewId, 'nombre' => 'Vista ' . $viewId]);
+            DB::table('flujoregla')->insert([
+                'flujo_idflujo' => $flowId,
+                'vista_idvista' => $viewId,
+                'orden' => $index + 1,
+            ]);
+        }
+        $ticketId = DB::table('ticket')->insertGetId([
+            'tipoOperacion_idtipoOperacion' => 13,
+            'estado' => 'Pendiente',
+            'temp_data' => json_encode(['operation_13' => []]),
+        ]);
+
+        $request = Request::create('/modulos/tickets/' . $ticketId . '/vistas-disponibles', 'GET');
+        $session = app('session')->driver();
+        $session->put('erp_auth', [
+            'roles' => [],
+            'permissions' => ['tickets' => ['ver']],
+            'allowed_vistas' => [8, 9, 10, 11, 12, 13],
+        ]);
+        $request->setLaravelSession($session);
+
+        $availability = app(TicketsController::class)->availableViews($request, $ticketId)->getData(true);
+        $views = $availability['vistas'];
+        $vista9 = collect($views)->firstWhere('idvista', 9);
+        $vista10 = collect($views)->firstWhere('idvista', 10);
+        $vista11 = collect($views)->firstWhere('idvista', 11);
+
+        $this->assertTrue($availability['isAccessoryInstallation']);
+        $this->assertTrue($vista9['disponible']);
+        $this->assertFalse($vista10['disponible']);
+        $this->assertTrue($vista11['disponible']);
+    }
+
     public function test_ticket_list_tracks_the_latest_cohort_stage_after_an_older_unit_completed_the_flow(): void
     {
         $operationId = DB::table('tipooperacion')->insertGetId([
@@ -937,6 +1187,98 @@ class TicketIndexSearchTest extends TestCase
         $method->setAccessible(true);
 
         $this->assertSame(0, $method->invoke($controller, $ticket));
+    }
+
+    public function test_flow_status_keeps_completed_vista_six_and_user_when_a_unit_is_excluded(): void
+    {
+        Schema::table('ticket', function (Blueprint $table): void {
+            $table->text('temp_data')->nullable();
+        });
+        Schema::create('tipoelemento', function (Blueprint $table): void {
+            $table->increments('idtipoElemento');
+            $table->string('nombre');
+        });
+        Schema::create('almacen', function (Blueprint $table): void {
+            $table->increments('idalmacen');
+            $table->unsignedInteger('tipoElemento_idtipoElemento');
+            $table->string('usaRedMovil')->nullable();
+        });
+        Schema::create('detallecotizacion', function (Blueprint $table): void {
+            $table->increments('iddetalleCotizacion');
+            $table->string('cotizacion_nroCotizacion');
+            $table->unsignedInteger('almacen_idalmacen');
+            $table->unsignedInteger('cantidad');
+        });
+
+        $operationId = DB::table('tipooperacion')->insertGetId(['nomenclatura' => 'NI']);
+        $flowId = DB::table('flujo')->insertGetId([
+            'tipoOperacion_idtipoOperacion' => $operationId,
+        ]);
+        DB::table('vista')->insert(['idvista' => 6, 'nombre' => 'Vista 6']);
+        $ruleId = DB::table('flujoregla')->insertGetId([
+            'flujo_idflujo' => $flowId,
+            'vista_idvista' => 6,
+            'orden' => 1,
+        ]);
+        $ticketId = DB::table('ticket')->insertGetId([
+            'pedidoReferencia' => 'COT-VISTA6-EXCLUSION',
+            'tipoOperacion_idtipoOperacion' => $operationId,
+            'estado' => 'En proceso',
+        ]);
+        DB::table('cotizacion')->insert([
+            'nroCotizacion' => 'COT-VISTA6-EXCLUSION',
+            'estado' => 'Pendiente',
+        ]);
+        DB::table('usuario')->insert(['usuario' => 'test-user']);
+        $typeId = DB::table('tipoelemento')->insertGetId(['nombre' => 'Equipo']);
+        $warehouseId = DB::table('almacen')->insertGetId([
+            'tipoElemento_idtipoElemento' => $typeId,
+            'usaRedMovil' => 'S',
+        ]);
+        $detailId = DB::table('detallecotizacion')->insertGetId([
+            'cotizacion_nroCotizacion' => 'COT-VISTA6-EXCLUSION',
+            'almacen_idalmacen' => $warehouseId,
+            'cantidad' => 5,
+        ]);
+        $tempData = [
+            'persisted_units' => [
+                $detailId . ':0' => '2026-12-10 10:00:00',
+                $detailId . ':1' => '2026-12-10 10:00:00',
+                $detailId . ':2' => '2026-12-10 10:00:00',
+                $detailId . ':3' => '2026-12-10 10:00:00',
+            ],
+            'vista6_excluded_assignments' => [
+                'service|ABC-123' => [
+                    'comment' => 'El cliente ya no requiere esta fila.',
+                    'unit_keys' => [$detailId . ':4'],
+                ],
+            ],
+        ];
+        DB::table('ticket')->where('idticket', $ticketId)->update([
+            'temp_data' => json_encode($tempData),
+        ]);
+        DB::table('historialflujo')->insert([
+            'ticket_idticket' => $ticketId,
+            'vista_idvista' => 6,
+            'flujoregla_idflujoregla' => $ruleId,
+            'resultado' => 'completado',
+            'usuario_usuario' => 'test-user',
+        ]);
+
+        $ticketsService = \Mockery::mock(TicketsService::class)->makePartial();
+        $ticketsService->shouldReceive('buildShowExtraData')->andReturn([]);
+        $this->app->instance(TicketsService::class, $ticketsService);
+
+        $request = Request::create('/modulos/tickets/' . $ticketId . '/flujo-estado', 'GET');
+        $session = app('session')->driver();
+        $session->put('erp_auth', ['roles' => ['admin']]);
+        $request->setLaravelSession($session);
+
+        $vista6 = app(TicketsController::class)->flowStatus($request, $ticketId)->getData(true)['vistas'][0];
+
+        $this->assertSame('Realizado', $vista6['estado']);
+        $this->assertTrue($vista6['resuelta']);
+        $this->assertSame('test-user', $vista6['usuario']);
     }
 
     public function test_saved_partial_row_completion_overrides_a_completed_history_record(): void
@@ -1986,6 +2328,41 @@ class TicketIndexSearchTest extends TestCase
         );
 
         $this->assertTrue($hasNewPartialData);
+    }
+
+    public function test_nia_partial_save_only_accepts_new_vehicle_selections_in_views_nine_and_eleven(): void
+    {
+        $method = new \ReflectionMethod(TicketsController::class, 'hasPartialSaveChanges');
+        $method->setAccessible(true);
+        $storedTempData = [
+            'operation_13' => [
+                'view_11' => ['selected_vehicle_plates' => ['ABC-123']],
+            ],
+        ];
+
+        $hasNewVehicle = $method->invoke(
+            app(TicketsController::class),
+            Request::create('/', 'POST', [
+                'current_vista_id' => 11,
+                'operation_13_selected_plates' => ['abc-123', 'XYZ-789'],
+            ]),
+            $storedTempData
+        );
+        $hasOnlyExistingVehicle = $method->invoke(
+            app(TicketsController::class),
+            Request::create('/', 'POST', [
+                'current_vista_id' => 9,
+                'operation_13_selected_plates' => ['abc-123'],
+            ]),
+            [
+                'operation_13' => [
+                    'view_9' => ['selected_vehicle_plates' => ['ABC-123']],
+                ],
+            ]
+        );
+
+        $this->assertTrue($hasNewVehicle);
+        $this->assertFalse($hasOnlyExistingVehicle);
     }
 
     public function test_partial_save_accepts_vista_one_comment_and_reference_changes(): void

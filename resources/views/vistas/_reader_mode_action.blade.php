@@ -297,6 +297,19 @@
                         });
                     });
 
+                Array.from(document.querySelectorAll('tbody tr[data-nia-partial-locked-row="true"]'))
+                    .filter((row) => Array.from(row.querySelectorAll('input[data-row-completion-item]'))
+                        .some((checkbox) => checkbox.form === form && checkbox.checked))
+                    .forEach((row) => {
+                        row.querySelectorAll('input, select, textarea, button').forEach((control) => {
+                            if (control.type === 'hidden') return;
+                            setControlDisabled(control, true);
+                            if (control instanceof HTMLSelectElement && control.tomselect) {
+                                control.tomselect.disable();
+                            }
+                        });
+                    });
+
                 partialEditorFieldsets.forEach((partialFieldset) => {
                     partialFieldset.disabled = false;
                     const editor = partialFieldset.closest('[data-partial-assignment-editor]');

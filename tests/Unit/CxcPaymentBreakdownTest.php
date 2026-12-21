@@ -1107,6 +1107,86 @@ class CxcPaymentBreakdownTest extends TestCase
             ->value('estado'));
     }
 
+    public function test_all_quotation_filter_includes_executed_and_finalized_quotes(): void
+    {
+        Schema::create('cotizacion', function (Blueprint $table): void {
+            $table->string('nroCotizacion')->primary();
+            $table->string('estado');
+        });
+        DB::table('cotizacion')->insert([
+            ['nroCotizacion' => 'Q-EXECUTED', 'estado' => '3'],
+            ['nroCotizacion' => 'Q-FINALIZED', 'estado' => '4'],
+            ['nroCotizacion' => 'Q-ANNULLED', 'estado' => '5'],
+        ]);
+
+        $controller = new CuentasPorCobrarController(
+            new CxcService(),
+            new CuentasPorCobrarService(),
+            new CotizacionService()
+        );
+        $applyFilters = new \ReflectionMethod($controller, 'applyQuotationFilters');
+        $applyFilters->setAccessible(true);
+        $query = DB::table('cotizacion as c');
+        $applyFilters->invoke($controller, $query, Request::create('/?quote_status=all'), 'all');
+
+        $quoteIds = $query->orderBy('c.nroCotizacion')->pluck('c.nroCotizacion')->all();
+        $this->assertSame(['Q-EXECUTED', 'Q-FINALIZED'], $quoteIds);
+    }
+
+    public function test_executed_quote_can_be_paid_and_only_finalizes_after_full_payment(): void
+    {
+        $controller = new CuentasPorCobrarController(
+            new CxcService(),
+            new CuentasPorCobrarService(),
+            new CotizacionService()
+        );
+        $isAvailable = new \ReflectionMethod($controller, 'isQuotationAvailableForReceivablePayment');
+        $isAvailable->setAccessible(true);
+        $paidState = new \ReflectionMethod($controller, 'quotationStateAfterReceivablePayment');
+        $paidState->setAccessible(true);
+        $openState = new \ReflectionMethod($controller, 'quotationStateWhileReceivableRemains');
+        $openState->setAccessible(true);
+
+        $this->assertTrue($isAvailable->invoke($controller, '3'));
+        $this->assertFalse($isAvailable->invoke($controller, '4'));
+        $this->assertTrue($isAvailable->invoke($controller, '4', true));
+        $this->assertSame('3', $openState->invoke($controller, '3'));
+        $this->assertSame('3', $openState->invoke($controller, '4'));
+        $this->assertSame('4', $paidState->invoke($controller, '3'));
+    }
+
+    public function test_legacy_finalized_quote_without_payment_date_remains_collectible(): void
+    {
+        Schema::create('cotizacion', function (Blueprint $table): void {
+            $table->string('nroCotizacion')->primary();
+            $table->string('estado');
+            $table->decimal('total', 20, 2);
+            $table->date('fechaPago')->nullable();
+        });
+        DB::table('cotizacion')->insert([
+            'nroCotizacion' => 'Q-LEGACY-FINAL',
+            'estado' => '4',
+            'total' => 250,
+            'fechaPago' => null,
+        ]);
+        $controller = new CuentasPorCobrarController(
+            new CxcService(),
+            new CuentasPorCobrarService(),
+            new CotizacionService()
+        );
+        $hasBalance = new \ReflectionMethod($controller, 'quotationReceivableHasBalance');
+        $hasBalance->setAccessible(true);
+
+        $quote = DB::table('cotizacion')->where('nroCotizacion', 'Q-LEGACY-FINAL')->first();
+        $this->assertTrue($hasBalance->invoke($controller, null, $quote));
+
+        DB::table('cotizacion')->where('nroCotizacion', 'Q-LEGACY-FINAL')->update([
+            'fechaPago' => '2026-12-19',
+        ]);
+        $paidQuote = DB::table('cotizacion')->where('nroCotizacion', 'Q-LEGACY-FINAL')->first();
+        $this->assertFalse($hasBalance->invoke($controller, null, $paidQuote));
+    }
+
     public function test_approved_sp_quote_creates_one_new_receivable_and_only_once(): void
     {
         Schema::create('cotizacion', function (Blueprint $table): void {

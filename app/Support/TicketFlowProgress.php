@@ -69,16 +69,21 @@ final class TicketFlowProgress
             return false;
         }
 
+        if (in_array((int) $rule->vista_idvista, [9, 11], true)) {
+            return true;
+        }
+
         foreach ($rules->take($index) as $previousRule) {
+            $previousVistaId = (int) $previousRule->vista_idvista;
             $previousProgress = $progress[(int) $previousRule->idflujoregla] ?? null;
             if (self::isComplete($previousRule, $progress)) {
                 continue;
             }
 
-            if ((int) $previousRule->vista_idvista === 8 && $hasReadyBatch) {
+            if ($previousVistaId === 8 && $hasReadyBatch) {
                 continue;
             }
-            if (in_array((int) $previousRule->vista_idvista, [9, 10, 11], true)
+            if (in_array($previousVistaId, [9, 10, 11], true)
                 && $previousProgress === 'parcial') {
                 continue;
             }

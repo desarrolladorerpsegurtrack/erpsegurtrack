@@ -43,16 +43,29 @@ class TicketTempDataReservations
                 continue;
             }
 
-            $plates = is_array($tempData['placas'] ?? null)
-                ? collect($tempData['placas'])->flatten()
-                : collect();
-            foreach ($plates as $plate) {
-                self::reservePlate($reserved, $plate);
+            $excludedUnitLookup = array_fill_keys(
+                TicketVista6Exclusions::equipmentUnitKeys($tempData),
+                true
+            );
+            $excludedPlateLookup = TicketVista6Exclusions::plateLookup($tempData);
+            foreach (is_array($tempData['placas'] ?? null) ? $tempData['placas'] : [] as $detailId => $units) {
+                if (!is_array($units)) {
+                    continue;
+                }
+                foreach ($units as $unitIndex => $plate) {
+                    if (isset($excludedUnitLookup[(string) $detailId . ':' . (string) $unitIndex])) {
+                        continue;
+                    }
+                    self::reservePlate($reserved, $plate);
+                }
             }
 
             foreach (is_array($tempData['vehiculos'] ?? null) ? $tempData['vehiculos'] : [] as $vehicle) {
                 if (is_array($vehicle)) {
-                    self::reservePlate($reserved, $vehicle['placa'] ?? '');
+                    $plate = mb_strtoupper(trim((string) ($vehicle['placa'] ?? '')), 'UTF-8');
+                    if ($plate !== '' && !isset($excludedPlateLookup[$plate])) {
+                        self::reservePlate($reserved, $plate);
+                    }
                 }
             }
         }

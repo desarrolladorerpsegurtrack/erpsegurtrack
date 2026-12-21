@@ -307,6 +307,7 @@ class CuentasPorCobrarService
         }
         $hasModifiedAmount = $this->hasColumn('cuentasporcobrar', 'mod_monto');
         $hasInvoiceFile = $this->hasColumn('cuentasporcobrar', 'docFactura');
+        $hasDueLimit = $this->hasColumn('cuentasporcobrar', 'fecha_limita');
         $candidateReceivables = DB::table('cuentasporcobrar')
             ->whereIn('estado', $allowedCxcStates)
             ->where(function ($query): void {
@@ -337,8 +338,14 @@ class CuentasPorCobrarService
         if ($hasInvoiceFile) {
             $candidateReceivables->addSelect('docFactura');
         }
-        $candidateReceivableIds = (clone $candidateReceivables)
-            ->select(['idcuentasPorCobrar', 'cliente_idcliente', 'fechaCancelacion']);
+        if ($hasDueLimit) {
+            $candidateReceivables->addSelect('fecha_limita');
+        }
+        $candidateReceivableIdColumns = ['idcuentasPorCobrar', 'cliente_idcliente', 'fechaCancelacion'];
+        if ($hasDueLimit) {
+            $candidateReceivableIdColumns[] = 'fecha_limita';
+        }
+        $candidateReceivableIds = (clone $candidateReceivables)->select($candidateReceivableIdColumns);
 
         if ($this->hasTable('cuentasporcobrar_serviciocliente')) {
             $linkedRows = DB::query()
@@ -356,7 +363,12 @@ class CuentasPorCobrarService
                 'linked_client_filter',
                 $filters
             );
-            $this->applyPeriodFilters($linkedRows, 'candidate_c.fechaCancelacion', $filters);
+            $this->applyCxcPeriodFilters(
+                $linkedRows,
+                'candidate_c.fechaCancelacion',
+                'candidate_c.fecha_limita',
+                $filters
+            );
             foreach ($linkedRows->get() as $link) {
                 $candidateCxcId = (int) $link->candidate_cxc_id;
                 if ($candidateCxcId > 0) {
@@ -400,7 +412,12 @@ class CuentasPorCobrarService
                 'paid_client_filter',
                 $filters
             );
-            $this->applyPeriodFilters($paidRows, 'candidate_c.fechaCancelacion', $filters);
+            $this->applyCxcPeriodFilters(
+                $paidRows,
+                'candidate_c.fechaCancelacion',
+                'candidate_c.fecha_limita',
+                $filters
+            );
             if ($this->hasColumn('detallecxc', 'fechaPago')) {
                 $paidRows->whereNotNull('dc.fechaPago');
             }
@@ -559,6 +576,9 @@ class CuentasPorCobrarService
         if ($hasInvoiceFile) {
             $services->addSelect('c.docFactura as cxc_docFactura');
         }
+        if ($hasDueLimit) {
+            $services->addSelect('c.fecha_limita as cxc_fecha_limita');
+        }
 
         $clientFilter = trim((string) ($filters['service_client'] ?? ''));
         if ($clientFilter !== '') {
@@ -574,7 +594,12 @@ class CuentasPorCobrarService
                 $periodQuery->where(function ($servicePeriod) use ($filters): void {
                     $this->applyPeriodFilters($servicePeriod, 'sc.fecheVencimiento', $filters);
                 })->orWhere(function ($cancelledCxcPeriod) use ($filters): void {
-                    $this->applyPeriodFilters($cancelledCxcPeriod, 'c.fechaCancelacion', $filters);
+                    $this->applyCxcPeriodFilters(
+                        $cancelledCxcPeriod,
+                        'c.fechaCancelacion',
+                        'c.fecha_limita',
+                        $filters
+                    );
                 });
             });
         }
@@ -948,7 +973,12 @@ class CuentasPorCobrarService
             })
             ->selectRaw('pending_detail.cuentasPorCobrar_idcuentasPorCobrar as cxc_id, MAX(pending_detail.iddetalleCXC) as detail_id')
             ->groupBy('pending_detail.cuentasPorCobrar_idcuentasPorCobrar');
-        $this->applyPeriodFilters($pendingWithholdingQuery, 'pending_cxc.fechaCancelacion', $filters);
+        $this->applyCxcPeriodFilters(
+            $pendingWithholdingQuery,
+            'pending_cxc.fechaCancelacion',
+            'pending_cxc.fecha_limita',
+            $filters
+        );
 
         $query = DB::table('cuentasporcobrar as c')
             ->leftJoinSub(
@@ -981,11 +1011,14 @@ class CuentasPorCobrarService
                 'c.descripcion',
                 'c.moneda_idmoneda',
             ]);
+        if ($this->hasColumn('cuentasporcobrar', 'fecha_limita')) {
+            $query->addSelect('c.fecha_limita');
+        }
         if ($this->hasColumn('cuentasporcobrar', 'mod_monto')) {
             $query->addSelect('c.mod_monto as cxc_mod_monto');
         }
 
-        $this->applyPeriodFilters($query, 'c.fechaCancelacion', $filters);
+        $this->applyCxcPeriodFilters($query, 'c.fechaCancelacion', 'c.fecha_limita', $filters);
 
         $historicalCharges = $query
             ->addSelect('withholding_detail.descripcion as withholding_description')
@@ -1051,6 +1084,29 @@ class CuentasPorCobrarService
                 }
             });
         }
+    }
+
+    private function applyCxcPeriodFilters(
+        $query,
+        string $dateColumn,
+        string $dueLimitColumn,
+        array $filters
+    ): void {
+        if (!$this->hasColumn('cuentasporcobrar', 'fecha_limita') || !$this->hasServicePeriodFilters($filters)) {
+            $this->applyPeriodFilters($query, $dateColumn, $filters);
+
+            return;
+        }
+
+        $query->where(function ($dateQuery) use ($dateColumn, $dueLimitColumn, $filters): void {
+            $dateQuery
+                ->where(function ($periodQuery) use ($dateColumn, $filters): void {
+                    $this->applyPeriodFilters($periodQuery, $dateColumn, $filters);
+                })
+                ->orWhere(function ($limitQuery) use ($dueLimitColumn, $filters): void {
+                    $this->applyPeriodFilters($limitQuery, $dueLimitColumn, $filters);
+                });
+        });
     }
 
     private function applyServiceClientQueryFilter(
@@ -1790,6 +1846,9 @@ class CuentasPorCobrarService
                 $creditDeadline,
                 $cxc->withholding_description ?? null
             );
+            $displayDate = !empty($cxc->cxc_fecha_limita)
+                ? $this->parsedCarbonDate($parsedDates, $cxc->cxc_fecha_limita)
+                : $periodEnd;
             $original = round((float) ($cxc->cxc_montoOriginal ?? $cxc->montoOriginal ?? $servicesAmount), 2);
             $financialGroupCharges = $primaryCharges->reject(
                 fn($charge): bool => (bool) ($charge->service_credit_installment ?? false)
@@ -1940,8 +1999,8 @@ class CuentasPorCobrarService
                 'adelanto_meses' => CxcService::advanceMonthsFromDescription((string) ($cxc->descripcion ?? '')),
                 'cxc_fecha_cancelacion' => $cxc->cxc_fechaCancelacion ?? null,
                 'puede_revertir' => $canRevertGroup,
-                'mes' => $periodEnd->locale('es')->monthName,
-                'anio' => $periodEnd->year,
+                'mes' => $displayDate->locale('es')->monthName,
+                'anio' => $displayDate->year,
                 'estado_pago' => $this->paymentState($effectiveState, $hasUnpaid),
                 'estado_servicio' => $active->isNotEmpty() ? 'activo' : 'vencido',
                 'dias_restantes' => $closest->dias_restantes ?? 0,

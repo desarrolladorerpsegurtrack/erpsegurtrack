@@ -1159,7 +1159,11 @@ class CotizacionService
 
         foreach ($fields as $idx => $field) {
             $fieldName = $field['name'] ?? null;
-            if (! $fieldName || array_key_exists('value', $field)) {
+            if (! $fieldName) {
+                continue;
+            }
+            if (array_key_exists('value', $field)
+                && $fieldName !== 'tipoOperacion_idtipoOperacion') {
                 continue;
             }
             if (property_exists($record, $fieldName)) {

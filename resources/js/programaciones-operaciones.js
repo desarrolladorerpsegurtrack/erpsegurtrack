@@ -68,8 +68,18 @@ const createModal = () => {
     errorContainer = modal.querySelector('[data-attendance-error]');
 };
 
-const assignmentKey = (assignment, operationId = assignment.operation_id) =>
-    `${Number(operationId)}|${Number(assignment.service_id)}|${String(assignment.plate).toLocaleUpperCase()}`;
+const assignmentKey = (assignment, operationId = assignment.operation_id) => {
+    const identity = assignment.assignment_key
+        ? `assignment|${assignment.assignment_key}`
+        : `${Number(assignment.service_id)}|${String(assignment.plate).toLocaleUpperCase()}`;
+
+    return `${Number(operationId)}|${identity}`;
+};
+
+const matchesServiceAssignment = (item, assignmentKeyValue, serviceId, plate) => assignmentKeyValue !== ''
+    ? item.assignment_key === assignmentKeyValue
+    : Number(item.service_id) === serviceId
+        && String(item.plate || '').toLocaleUpperCase() === plate;
 
 const technicianPicker = (technicians) => `
     <div class="attendance-tech-picker">
@@ -147,6 +157,7 @@ const renderServiceAssignments = (assignments, mode) => {
                     <div class="attendance-service-entry" data-service-row data-service-key="${escapeHtml(key)}"
                         data-operation-id="${Number(assignment.operation_id)}" data-ticket-id="${Number(ticketId)}"
                         data-service-id="${Number(assignment.service_id)}" data-service-plate="${escapeHtml(plate)}"
+                        data-assignment-key="${escapeHtml(assignment.assignment_key || '')}"
                         data-suggested-start="${escapeHtml(assignment.suggested_schedule?.start || '')}"
                         data-suggested-end="${escapeHtml(assignment.suggested_schedule?.end || '')}"
                         data-suggested-location="${escapeHtml(assignment.suggested_schedule?.location || '')}"
@@ -199,6 +210,7 @@ const renderRegisteredTable = (records) => {
             <td><button type="button" class="attendance-button attendance-button--copy" data-registered-copy
                 data-operation-id="${Number(record.operation_id || 0)}"
                 data-service-id="${Number(record.service_id || 0)}"
+                data-assignment-key="${escapeHtml(record.assignment_key || '')}"
                 data-plate="${escapeHtml(record.plate)}">Copiar</button></td>
             <td>${escapeHtml(record.location || '-')}</td>
             <td>${escapeHtml(record.observation || '-')}</td>
@@ -224,13 +236,12 @@ const copyRegisteredRecord = async (button) => {
 
     const serviceId = Number(button.dataset.serviceId);
     const plate = String(button.dataset.plate || '').toLocaleUpperCase();
+    const assignmentKeyValue = String(button.dataset.assignmentKey || '');
     const record = operation.registered.find((item) =>
-        Number(item.service_id) === serviceId
-        && String(item.plate || '').toLocaleUpperCase() === plate
+        matchesServiceAssignment(item, assignmentKeyValue, serviceId, plate)
     );
     const assignment = operation.assignments.find((item) =>
-        Number(item.service_id) === serviceId
-        && String(item.plate || '').toLocaleUpperCase() === plate
+        matchesServiceAssignment(item, assignmentKeyValue, serviceId, plate)
     );
     if (!record || !assignment) {
         showError('No se encontró la información completa del servicio para copiar.');
@@ -881,6 +892,7 @@ const collectPayload = (panel) => {
         services.push({
             service_id: Number(row.dataset.serviceId),
             vehicle_plate: row.dataset.servicePlate,
+            assignment_key: row.dataset.assignmentKey || '',
             technicians: panel.__technicianAssignments[row.dataset.serviceKey] || [],
             registered: row.dataset.serviceRegistered === '1',
         });
@@ -1022,8 +1034,12 @@ const clearUnsavedSelection = (panel, clearForm = false) => {
 const applyReprogramDefaults = (panel, row) => {
     const operationData = panel.__operationsData.get(Number(row.dataset.operationId));
     const assignment = operationData?.assignments.find((item) =>
-        Number(item.service_id) === Number(row.dataset.serviceId)
-        && String(item.plate).toLocaleUpperCase() === String(row.dataset.servicePlate).toLocaleUpperCase()
+        matchesServiceAssignment(
+            item,
+            row.dataset.assignmentKey || '',
+            Number(row.dataset.serviceId),
+            String(row.dataset.servicePlate).toLocaleUpperCase()
+        )
     );
     const schedule = assignment?.schedule;
     if (!assignment?.registered || !schedule) {
@@ -1080,7 +1096,7 @@ const refreshCombinedPanel = (panel) => {
     refreshTechnicianAvailability(panel);
 };
 
-const updateOperationListRow = (operationId, status) => {
+const updateOperationListRow = (operationId, status, assignments = []) => {
     const rowCheckbox = [...document.querySelectorAll('.list-row-checkbox')]
         .find((checkbox) => Number(checkbox.value) === operationId);
     const actionMarker = document.querySelector(`[data-operation-actions="${operationId}"]`);
@@ -1101,6 +1117,11 @@ const updateOperationListRow = (operationId, status) => {
     statusBadge.dataset.operationStatus = String(status);
     statusBadge.style.backgroundColor = statusDetails.background;
     statusBadge.style.color = statusDetails.color;
+    const progress = row.querySelector(`[data-operation-progress="${operationId}"]`);
+    if (progress) {
+        const scheduledCount = assignments.filter((assignment) => assignment.registered).length;
+        progress.textContent = `${scheduledCount} de ${assignments.length}`;
+    }
     actions.innerHTML = String(status) === '2'
         ? `<button type="button" class="programaciones-operation-action" data-operation-view="${operationId}">Ver</button>`
         : (config.canAttendOperations
@@ -1149,7 +1170,7 @@ const submitAttendance = async (panel, button) => {
                 const operationData = panel.__operationsData.get(payload.operation_id);
                 operationData.assignments = result.assignments;
                 operationData.registered = result.registered;
-                updateOperationListRow(payload.operation_id, result.operation_status);
+                updateOperationListRow(payload.operation_id, result.operation_status, result.assignments);
                 payload.services.forEach((service) => {
                     delete panel.__technicianAssignments[assignmentKey(service, payload.operation_id)];
                 });

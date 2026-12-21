@@ -3,7 +3,7 @@
 @push('styles')
     <style>
         #list-table-wrapper.programaciones-operaciones-table table td {
-            max-width: 380px !important;
+            max-width: 325px !important;
         }
 
         #list-table-wrapper.programaciones-operaciones-table table tbody tr > td:nth-child(3) > span,
@@ -15,7 +15,7 @@
             white-space: nowrap !important;
         }
 
-        #list-table-wrapper.programaciones-operaciones-table table tr > td:nth-child(8) {
+        #list-table-wrapper.programaciones-operaciones-table table tr > td:nth-child(9) {
             text-align: center !important;
         }
     </style>

@@ -2190,7 +2190,7 @@ class TicketsServiceTest extends TestCase
                 ],
             ],
             'activeEquipmentUnitKeys' => ['10:0'],
-            'tempData' => [],
+            'tempData' => ['row_completion_pending' => [5 => ['10:0']]],
             'persistedUnits' => [],
             'rowCompletionSelected' => [],
             'previousViewComments' => [],
@@ -2208,6 +2208,10 @@ class TicketsServiceTest extends TestCase
         );
         $this->assertDoesNotMatchRegularExpression(
             '/<input[^>]*data-fuel-csv-pending="true"[^>]*disabled[^>]*>/',
+            $html
+        );
+        $this->assertMatchesRegularExpression(
+            '/<input[^>]*data-fuel-csv-pending="true"[^>]*checked[^>]*>/',
             $html
         );
         $this->assertStringContainsString('CSV pendiente', $html);
@@ -2853,6 +2857,7 @@ class TicketsServiceTest extends TestCase
         Schema::create('ticket', function (Blueprint $table): void {
             $table->unsignedBigInteger('idticket')->primary();
             $table->text('temp_data')->nullable();
+            $table->unsignedBigInteger('tipoOperacion_idtipoOperacion')->default(0);
         });
         DB::table('ticket')->insert([
             'idticket' => 1,
@@ -3123,12 +3128,54 @@ class TicketsServiceTest extends TestCase
         }
     }
 
+    public function test_returned_persisted_unit_can_be_corrected_in_vista_two(): void
+    {
+        Schema::dropIfExists('ticket');
+        Schema::create('ticket', function (Blueprint $table): void {
+            $table->unsignedBigInteger('idticket')->primary();
+            $table->text('temp_data')->nullable();
+            $table->unsignedBigInteger('tipoOperacion_idtipoOperacion')->default(0);
+        });
+        DB::table('ticket')->insert([
+            'idticket' => 1,
+            'temp_data' => json_encode([
+                'persisted_units' => ['10:0' => '2026-12-18 10:00:00'],
+                'imeis' => ['10' => [0 => 'IMEI-123']],
+                'returned_equipment_units' => [
+                    '10:0' => [
+                        'status' => 'returned',
+                        'comment' => 'IMEI incorrecto',
+                    ],
+                ],
+            ]),
+        ]);
+
+        try {
+            $savedData = (new TicketsService())->persistTempSession(
+                Request::create('/', 'POST', [
+                    'action' => 'partial_save',
+                    'imeis' => ['10' => [0 => 'IMEI-963']],
+                ]),
+                2,
+                'ticket_temp_1',
+                1,
+                'despacho',
+                ['imeis']
+            );
+
+            $this->assertSame('IMEI-963', $savedData['imeis']['10'][0]);
+        } finally {
+            Schema::dropIfExists('ticket');
+        }
+    }
+
     public function test_vista_two_reentry_leaves_later_view_selections_pending_for_reconfirmation(): void
     {
         Schema::dropIfExists('ticket');
         Schema::create('ticket', function (Blueprint $table): void {
             $table->unsignedBigInteger('idticket')->primary();
             $table->text('temp_data')->nullable();
+            $table->unsignedBigInteger('tipoOperacion_idtipoOperacion')->default(0);
         });
         DB::table('ticket')->insert([
             'idticket' => 1,
@@ -3174,6 +3221,7 @@ class TicketsServiceTest extends TestCase
         Schema::dropIfExists('ticket');
         Schema::create('ticket', function (Blueprint $table): void {
             $table->unsignedBigInteger('idticket')->primary();
+            $table->unsignedBigInteger('tipoOperacion_idtipoOperacion')->default(0);
             $table->text('temp_data')->nullable();
         });
         DB::table('ticket')->insert([
@@ -3190,6 +3238,7 @@ class TicketsServiceTest extends TestCase
                     'action' => 'edit_save',
                     'row_completion_present' => '1',
                     'row_completion' => [5 => ['10:1']],
+                    'row_completion_pending' => [5 => ['10:0']],
                 ]),
                 5,
                 'ticket_temp_1',
@@ -3198,6 +3247,7 @@ class TicketsServiceTest extends TestCase
             );
 
             $this->assertSame(['10:1'], $savedData['row_completion'][5]);
+            $this->assertSame(['10:0'], $savedData['row_completion_pending'][5]);
             $this->assertTrue($savedData['row_completion_saved'][5]);
             $this->assertSame('operador', $savedData['row_completion_users'][5]);
 
@@ -3205,6 +3255,7 @@ class TicketsServiceTest extends TestCase
                 Request::create('/', 'POST', [
                     'action' => 'edit_save',
                     'row_completion_present' => '1',
+                    'row_completion_pending' => [5 => []],
                 ]),
                 5,
                 'ticket_temp_1',
@@ -3213,6 +3264,7 @@ class TicketsServiceTest extends TestCase
             );
 
             $this->assertSame([], $savedData['row_completion'][5]);
+            $this->assertSame([], $savedData['row_completion_pending'][5]);
         } finally {
             Schema::dropIfExists('ticket');
         }
@@ -3224,6 +3276,7 @@ class TicketsServiceTest extends TestCase
         Schema::create('ticket', function (Blueprint $table): void {
             $table->unsignedBigInteger('idticket')->primary();
             $table->text('temp_data')->nullable();
+            $table->unsignedBigInteger('tipoOperacion_idtipoOperacion')->default(0);
         });
         DB::table('ticket')->insert([
             'idticket' => 1,

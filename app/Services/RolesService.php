@@ -13,12 +13,39 @@ class RolesService
 {
     public function getVistasCatalog(): Collection
     {
+        $operationTypesByVista = DB::table('flujoregla as fr')
+            ->join('flujo as f', 'f.idflujo', '=', 'fr.flujo_idflujo')
+            ->join('tipooperacion as t', 't.idtipoOperacion', '=', 'f.tipoOperacion_idtipoOperacion')
+            ->select('fr.vista_idvista', 't.nomenclatura', 't.detalle')
+            ->distinct()
+            ->orderBy('t.detalle')
+            ->get()
+            ->groupBy('vista_idvista')
+            ->map(fn (Collection $operationTypes): string => $operationTypes
+                ->map(function ($operationType): string {
+                    $label = trim(implode(' - ', array_filter([
+                        trim((string) ($operationType->nomenclatura ?? '')),
+                        trim((string) ($operationType->detalle ?? '')),
+                    ])));
+
+                    return $label;
+                })
+                ->filter()
+                ->unique()
+                ->values()
+                ->implode(', '));
+
         return DB::table('vista')
             ->select('idvista', 'nombre', 'detalle', 'estado')
             ->orderBy('nombre')
             ->get()
-            ->map(function ($vista) {
+            ->map(function ($vista) use ($operationTypesByVista) {
                 $vista->view_name = 'vistas.vista_' . $vista->idvista;
+                $vista->tipo_operacion = $operationTypesByVista->get(
+                    $vista->idvista,
+                    'Sin tipo de operación'
+                );
+
                 return $vista;
             });
     }

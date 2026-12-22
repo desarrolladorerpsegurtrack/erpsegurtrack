@@ -251,8 +251,13 @@ body.programaciones-attendance-modal-open {
 }
 
 #programaciones-attendance-modal .attendance-status--pending {
-    background: #fef3c7;
-    color: #92400e;
+    background: #e5e7eb;
+    color: #4b5563;
+}
+
+#programaciones-attendance-modal .attendance-status--excluded {
+    background: #e5e7eb;
+    color: #374151;
 }
 
 #programaciones-attendance-modal .attendance-registered-technicians {
@@ -1034,8 +1039,8 @@ body.programaciones-attendance-modal-open {
 }
 
 #programaciones-attendance-modal .attendance-status--pending {
-    background: #fff0dd;
-    color: #9a5d19;
+    background: #e5e7eb;
+    color: #4b5563;
 }
 
 #programaciones-attendance-modal .attendance-service-expand {
@@ -1355,8 +1360,14 @@ body.programaciones-attendance-modal-open {
 
 #programaciones-attendance-modal .attendance-service-entry {
     flex: 0 0 auto;
-    margin-bottom: 0.25rem;
+    margin-bottom: 0.75rem;
     border-radius: 0.65rem;
+}
+
+#programaciones-attendance-modal .attendance-service-entry:has(.attendance-service-card.is-selected) {
+    border-color: #b42332;
+    border-left-color: #b42332;
+    box-shadow: 0 0 0 1px rgb(180 35 50 / 22%);
 }
 
 #programaciones-attendance-modal .attendance-plate-card {
@@ -1553,6 +1564,12 @@ body.programaciones-attendance-modal-open {
     background: #fff1f2;
 }
 
+#programaciones-attendance-modal .attendance-service-entry.is-expanded,
+#programaciones-attendance-modal .attendance-service-group.is-expanded {
+    border-color: #b42332;
+    box-shadow: 0 0 0 1px rgb(180 35 50 / 18%);
+}
+
 #programaciones-attendance-modal .attendance-service-card.is-expanded .attendance-service-summary > strong {
     color: #284766;
 }
@@ -1661,6 +1678,311 @@ body.programaciones-attendance-modal-open {
     flex-basis: 100%;
 }
 
+#programaciones-attendance-modal .attendance-service-group {
+    margin-bottom: 0.75rem;
+    overflow: hidden;
+    border: 1px solid #d5dee7;
+    border-radius: 0.65rem;
+    background: #ffffff;
+}
+
+#programaciones-attendance-modal .attendance-service-group.is-expanded > .attendance-service-technicians {
+    display: none;
+}
+
+#programaciones-attendance-modal .attendance-service-group.has-selected-assignments {
+    border-color: #b42332;
+    box-shadow: 0 0 0 1px rgb(180 35 50 / 18%);
+}
+
+#programaciones-attendance-modal .attendance-service-group-card {
+    border: 0;
+    border-radius: 0;
+}
+
+#programaciones-attendance-modal .attendance-service-group-card.is-selected .attendance-service-checkmark {
+    border-color: #a51f2d;
+    background: #a51f2d;
+}
+
+#programaciones-attendance-modal .attendance-service-group-card .attendance-service-select input:indeterminate + .attendance-service-checkmark {
+    border-color: #a51f2d;
+    background: #a51f2d;
+}
+
+#programaciones-attendance-modal .attendance-service-group-card .attendance-service-select input:indeterminate + .attendance-service-checkmark::after {
+    width: 0.7rem;
+    height: 0.12rem;
+    border-radius: 999px;
+    background: #ffffff;
+    content: "";
+}
+
+#programaciones-attendance-modal .attendance-service-group-name {
+    max-width: 100%;
+    overflow: hidden;
+    flex-basis: 100%;
+    font-size: 0.68rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#programaciones-attendance-modal .attendance-service-group-item {
+    margin: 0 0.75rem 0 0.75rem;
+    background: #ffffff;
+}
+
+#programaciones-attendance-modal .attendance-service-card--group-child {
+    grid-template-columns: 2rem minmax(0, 1fr) 1.75rem;
+}
+
+#programaciones-attendance-modal .attendance-service-group-items {
+    display: grid;
+    gap: 0.60rem;
+    margin: 0;
+    padding: 0 0 0.50rem 0;
+}
+
+#programaciones-attendance-modal .attendance-status--in-progress {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+#programaciones-attendance-modal .attendance-service-entry[data-service-status="finalized"] {
+    border-left: 3px solid #16a34a;
+}
+
+#programaciones-attendance-modal .attendance-service-entry[data-service-status="finalized"] .attendance-service-card,
+#programaciones-attendance-modal .attendance-service-group-card[data-service-status="finalized"] {
+    background: #f0fdf4;
+}
+
+#programaciones-attendance-modal .attendance-service-group[data-service-status="finalized"] {
+    border-left: 3px solid #16a34a;
+}
+
+#programaciones-attendance-modal .attendance-service-entry[data-service-status="scheduled"] {
+    border-left: 3px solid #3b82f6;
+}
+
+#programaciones-attendance-modal .attendance-service-entry[data-service-status="scheduled"] .attendance-service-card,
+#programaciones-attendance-modal .attendance-service-group-card[data-service-status="scheduled"] {
+    background: #eff6ff;
+}
+
+#programaciones-attendance-modal .attendance-service-group[data-service-status="scheduled"] {
+    border-left: 3px solid #3b82f6;
+}
+
+#programaciones-attendance-modal .attendance-service-entry[data-service-status="in-progress"] {
+    border-left: 3px solid #eab308;
+}
+
+#programaciones-attendance-modal .attendance-service-entry[data-service-status="in-progress"] .attendance-service-card,
+#programaciones-attendance-modal .attendance-service-group-card[data-service-status="in-progress"] {
+    background: #fffbeb;
+}
+
+#programaciones-attendance-modal .attendance-service-group[data-service-status="in-progress"] {
+    border-left: 3px solid #eab308;
+}
+
+#programaciones-attendance-modal .attendance-service-entry[data-service-status="excluded"] {
+    border-left: 3px solid #6b7280;
+}
+
+#programaciones-attendance-modal .attendance-service-group[data-service-status="excluded"],
+#programaciones-attendance-modal .attendance-service-group[data-service-status="pending"] {
+    border-left: 3px solid #6b7280;
+}
+
+#programaciones-attendance-modal .attendance-service-entry[data-service-status="excluded"] .attendance-service-card,
+#programaciones-attendance-modal .attendance-service-group-card[data-service-status="excluded"] {
+    background: #f3f4f6;
+}
+
+#programaciones-attendance-modal .attendance-service-entry[data-service-status="pending"] .attendance-service-card,
+#programaciones-attendance-modal .attendance-service-group-card[data-service-status="pending"] {
+    background: #f3f4f6;
+}
+
+#programaciones-attendance-modal .attendance-service-entry[data-service-status="finalized"] .attendance-service-checkmark {
+    border-color: #16a34a;
+    background: #16a34a;
+}
+
+#programaciones-attendance-modal .attendance-service-entry[data-service-status="scheduled"] .attendance-service-checkmark {
+    border-color: #3b82f6;
+    background: #3b82f6;
+}
+
+#programaciones-attendance-modal .attendance-service-entry[data-service-status="in-progress"] .attendance-service-checkmark {
+    border-color: #d97706;
+    background: #d97706;
+}
+
+#programaciones-attendance-modal .attendance-service-entry[data-service-status="excluded"] .attendance-service-checkmark {
+    border-color: #6b7280;
+    background: #6b7280;
+}
+
+#programaciones-attendance-modal .attendance-service-entry[data-service-status="pending"] .attendance-service-checkmark {
+    border-color: #6b7280;
+    background: #6b7280;
+}
+
+#programaciones-attendance-modal .attendance-service-group-item .attendance-service-summary {
+    align-items: center;
+}
+
+#programaciones-attendance-modal .attendance-service-group-item .attendance-service-summary > strong {
+    flex: 1 1 8rem;
+    min-width: 0;
+    color: #334155;
+    font-size: 0.68rem;
+    font-weight: 700;
+    line-height: 1.25;
+}
+
+#programaciones-attendance-modal .attendance-service-card--group-child .attendance-service-summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.25rem 0.4rem;
+}
+
+#programaciones-attendance-modal .attendance-service-card--group-child .attendance-service-summary > strong {
+    flex: none;
+    font-size: 0.66rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#programaciones-attendance-modal .attendance-service-card--group-child .attendance-status {
+    justify-self: end;
+    white-space: nowrap;
+}
+
+#programaciones-attendance-modal .attendance-service-child-technician {
+    grid-column: 1 / -1;
+    width: 100%;
+    border-radius: 0.35rem;
+    background: #fff1f2;
+    padding: 0.28rem 0.45rem;
+    color: #475569;
+    font-size: 0.68rem;
+}
+
+#programaciones-attendance-modal .attendance-service-child-technician strong {
+    color: #7f1d2b;
+}
+
+@media (max-width: 760px) {
+}
+
+#programaciones-attendance-modal .attendance-registered-group-row td {
+    background: #e5e7eb;
+    font-weight: 600;
+}
+
+#programaciones-attendance-modal .attendance-registered-group-row td:first-child {
+    border-left: 3px solid #9ca3af;
+}
+
+#programaciones-attendance-modal .attendance-registered-group-child:nth-child(even) td {
+    background: #f8fafc;
+}
+
+#programaciones-attendance-modal .attendance-table--registered tbody tr[data-service-status="finalized"] td {
+    background: #f0fdf4;
+}
+
+#programaciones-attendance-modal .attendance-table--registered tbody tr[data-service-status="scheduled"] td {
+    background: #e0f2fe;
+}
+
+#programaciones-attendance-modal .attendance-table--registered tbody tr[data-service-status="scheduled"] td:first-child {
+    border-left: 3px solid #0ea5e9;
+}
+
+#programaciones-attendance-modal .attendance-table--registered tbody tr[data-service-status="scheduled"] .attendance-status--scheduled {
+    background: #bae6fd;
+    color: #075985;
+}
+
+#programaciones-attendance-modal .attendance-table--registered tbody tr[data-service-status="in-progress"] td {
+    background: #fffbeb;
+}
+
+#programaciones-attendance-modal .attendance-table--registered tbody tr[data-service-status="excluded"] td {
+    background: #f3f4f6;
+}
+
+#programaciones-attendance-modal .attendance-table--registered tbody tr[data-service-status="finalized"] td:first-child {
+    border-left: 3px solid #16a34a;
+}
+
+#programaciones-attendance-modal .attendance-table--registered tbody tr[data-service-status="in-progress"] td:first-child {
+    border-left: 3px solid #eab308;
+}
+
+#programaciones-attendance-modal .attendance-registered-group-status {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.2rem;
+}
+
+#programaciones-attendance-modal .attendance-registered-group-toggle {
+    display: inline-flex;
+    min-height: 2rem;
+    align-items: center;
+    gap: 0.3rem;
+    border: 1px solid #cbd5e1;
+    border-radius: 0.45rem;
+    background: #ffffff;
+    padding: 0.2rem 0.4rem;
+    color: #334155;
+    cursor: pointer;
+    font: inherit;
+    white-space: nowrap;
+}
+
+#programaciones-attendance-modal .attendance-registered-group-toggle:hover {
+    border-color: #94a3b8;
+    background: #f8fafc;
+}
+
+#programaciones-attendance-modal .attendance-registered-group-toggle svg {
+    width: 0.9rem;
+    height: 0.9rem;
+    transition: transform 120ms ease;
+}
+
+#programaciones-attendance-modal .attendance-registered-group-toggle.is-open svg {
+    transform: rotate(180deg);
+}
+
+#programaciones-attendance-modal .attendance-registered-group-label {
+    display: block;
+    margin-top: 0.2rem;
+    color: #64748b;
+    font-size: 0.62rem;
+}
+
+#programaciones-attendance-modal .attendance-service-select input:indeterminate + .attendance-service-checkmark {
+    border-color: #a51f2d;
+    background: #a51f2d;
+}
+
+#programaciones-attendance-modal .attendance-service-select input:indeterminate + .attendance-service-checkmark::after {
+    width: 0.7rem;
+    height: 0.12rem;
+    border-radius: 999px;
+    background: #ffffff;
+    content: "";
+}
+
 @media (max-width: 760px) {
     #programaciones-attendance-modal .attendance-operation-summary {
         align-items: flex-start;
@@ -1716,4 +2038,139 @@ body.programaciones-attendance-modal-open {
 #programaciones-attendance-modal .attendance-tech-option input:disabled {
     cursor: not-allowed;
     opacity: 0.55;
+}
+
+#programaciones-attendance-modal .attendance-record-actions-cell {
+    min-width: 3.5rem;
+    overflow: visible;
+    text-align: center;
+}
+
+#programaciones-attendance-modal .attendance-record-actions {
+    position: relative;
+    display: inline-flex;
+}
+
+#programaciones-attendance-modal .attendance-record-actions-toggle {
+    display: inline-grid;
+    width: 2rem;
+    height: 2rem;
+    place-items: center;
+    border: 1px solid #cbd5e1;
+    border-radius: 0.45rem;
+    background: #ffffff;
+    color: #475569;
+    cursor: pointer;
+}
+
+#programaciones-attendance-modal .attendance-record-actions-toggle:hover,
+#programaciones-attendance-modal .attendance-record-actions-toggle:focus-visible {
+    border-color: #94a3b8;
+    background: #f8fafc;
+    color: #1e293b;
+}
+
+#programaciones-attendance-modal .attendance-record-actions-toggle svg {
+    width: 1.1rem;
+    height: 1.1rem;
+}
+
+#programaciones-attendance-modal .attendance-record-actions-menu {
+    position: absolute;
+    top: calc(100% + 0.25rem);
+    right: 0;
+    z-index: 20;
+    display: flex;
+    min-width: 8rem;
+    flex-direction: column;
+    gap: 0.15rem;
+    border: 1px solid #dbe2ea;
+    border-radius: 0.55rem;
+    background: #ffffff;
+    padding: 0.3rem;
+    box-shadow: 0 8px 20px rgb(15 23 42 / 16%);
+    text-align: left;
+}
+
+#programaciones-attendance-modal .attendance-record-actions-menu[hidden] {
+    display: none;
+}
+
+#programaciones-attendance-modal .attendance-record-actions-menu.is-floating {
+    position: fixed;
+    top: 0;
+    right: auto;
+    bottom: auto;
+    left: 0;
+    z-index: 100100;
+}
+
+#programaciones-attendance-modal .attendance-record-actions-menu.is-open-up {
+    top: auto;
+    bottom: calc(100% + 0.25rem);
+}
+
+#programaciones-attendance-modal .attendance-record-actions-menu button {
+    width: 100%;
+    border: 0;
+    border-radius: 0.35rem;
+    background: transparent;
+    padding: 0.5rem 0.65rem;
+    color: #334155;
+    cursor: pointer;
+    font: inherit;
+    text-align: left;
+}
+
+#programaciones-attendance-modal .attendance-record-actions-menu button:hover,
+#programaciones-attendance-modal .attendance-record-actions-menu button:focus-visible {
+    background: #f1f5f9;
+}
+
+#programaciones-attendance-modal .attendance-record-actions-menu button.is-danger {
+    color: #b42332;
+}
+
+#programaciones-attendance-modal .attendance-record-actions-menu button.is-danger:hover,
+#programaciones-attendance-modal .attendance-record-actions-menu button.is-danger:focus-visible {
+    background: #fff1f2;
+}
+
+#programaciones-attendance-modal .attendance-delete-confirmation {
+    position: absolute;
+    inset: 0;
+    z-index: 100000;
+    display: grid;
+    place-items: center;
+    padding: 1rem;
+    background: rgb(15 23 42 / 55%);
+}
+
+#programaciones-attendance-modal .attendance-delete-confirmation-dialog {
+    width: min(28rem, 100%);
+    border: 1px solid #dbe2ea;
+    border-radius: 0.8rem;
+    background: #ffffff;
+    padding: 1.25rem;
+    box-shadow: 0 24px 60px rgb(15 23 42 / 30%);
+}
+
+#programaciones-attendance-modal .attendance-delete-confirmation-dialog h2 {
+    margin: 0;
+    color: #1e293b;
+    font-size: 1rem;
+    font-weight: 700;
+}
+
+#programaciones-attendance-modal .attendance-delete-confirmation-dialog p {
+    margin: 0.75rem 0 1.25rem;
+    color: #475569;
+    font-size: 0.85rem;
+    line-height: 1.5;
+}
+
+#programaciones-attendance-modal .attendance-delete-confirmation-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
 }

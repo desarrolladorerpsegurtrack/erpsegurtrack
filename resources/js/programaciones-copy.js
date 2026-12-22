@@ -3,6 +3,22 @@ export const normalizedComponentText = (component) => `${component.type || ''} $
     .replace(/[\u0300-\u036f]/g, '')
     .toLocaleLowerCase();
 
+export const googleMapsSearchUrl = (coordinates) => {
+    const match = String(coordinates || '').trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+    if (!match) {
+        return '';
+    }
+
+    const latitude = Number(match[1]);
+    const longitude = Number(match[2]);
+    if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90
+        || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+        return '';
+    }
+
+    return `https://www.google.com/maps/search/${match[1]}, ${match[2]}`;
+};
+
 export const formatWhatsAppMessage = (details, event) => {
     const asDate = (value) => value instanceof Date ? value : new Date(value);
     const start = asDate(details.startDateTime || event.start);
@@ -33,6 +49,7 @@ export const formatWhatsAppMessage = (details, event) => {
         : '-';
     const vehicle = [details.vehicleBrand, details.vehicleModel].filter(Boolean).join(' ');
     const observation = String(details.observation || '').trim();
+    const mapsUrl = googleMapsSearchUrl(details.coordinates);
     const observationLines = observation
         ? observation.split(/\r?\n/).map((line) => `> ${line}`).join('\n')
         : '> -';
@@ -70,6 +87,7 @@ export const formatWhatsAppMessage = (details, event) => {
         '',
         '📍 *UBICACIÓN DE ATENCIÓN*',
         `• *Dirección:* ${details.location || '-'}`,
+        ...(mapsUrl ? [`• *Google Maps:* ${mapsUrl}`] : []),
         '',
         '📌 *OBSERVACIONES*',
         observationLines,

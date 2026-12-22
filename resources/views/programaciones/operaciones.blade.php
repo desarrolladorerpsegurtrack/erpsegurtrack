@@ -26,11 +26,13 @@
         window.programacionesAttendanceConfig = {
             dataUrlTemplate: @json(route('modules.programaciones.operaciones.attendance.show', ['operationId' => '__OPERATION_ID__'])),
             serviceStatusUrlTemplate: @json(route('modules.programaciones.operaciones.service-status.update', ['operationId' => '__OPERATION_ID__'])),
+            serviceDeleteUrlTemplate: @json(route('modules.programaciones.operaciones.services.destroy', ['operationId' => '__OPERATION_ID__'])),
             technicianAvailabilityUrl: @json(route('modules.programaciones.operaciones.technicians.availability')),
             locationSearchUrl: @json(route('modules.programaciones.operaciones.location.search')),
             locationReverseUrl: @json(route('modules.programaciones.operaciones.location.reverse')),
             storeUrl: @json(route('modules.programaciones.operaciones.attend')),
             canEditServiceStatus: @json($canEditServiceStatus),
+            canDeleteServiceSchedule: @json($canDeleteServiceSchedule),
             canAttendOperations: @json($canAttendOperations),
             csrfToken: @json(csrf_token()),
         };

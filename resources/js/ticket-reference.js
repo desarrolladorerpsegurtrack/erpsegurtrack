@@ -108,15 +108,40 @@ const initializeReferenceMap = (panel) => {
         window.requestAnimationFrame(() => map.invalidateSize());
     };
 
-    const selectPlace = (place) => {
+    const selectPlace = async (place) => {
         window.clearTimeout(searchTimer);
         searchController?.abort();
-        searchToken++;
+        const selectionToken = ++searchToken;
         locationInput.value = String(place.display_name || '').slice(0, 200);
         setCoordinates(place.lat, place.lon);
         map.setView([Number(place.lat), Number(place.lon)], 16);
         resultsElement.hidden = true;
-        messageElement.textContent = 'Dirección y ubicación listas para guardar.';
+        if (place.needs_reverse !== true) {
+            messageElement.textContent = 'Dirección y ubicación listas para guardar.';
+            return;
+        }
+
+        messageElement.textContent = 'Buscando el nombre de la ubicación...';
+        const query = new URLSearchParams({ lat: String(place.lat), lon: String(place.lon) });
+        try {
+            const reversePlace = await requestGeocoder(
+                `${config.reverseUrl}?${query.toString()}`,
+                `reverse:${Number(place.lat).toFixed(5)},${Number(place.lon).toFixed(5)}`
+            );
+            if (selectionToken !== searchToken) {
+                return;
+            }
+            if (reversePlace.display_name) {
+                locationInput.value = String(reversePlace.display_name).slice(0, 200);
+                messageElement.textContent = 'Nombre del lugar y ubicación listos para guardar.';
+            } else {
+                messageElement.textContent = 'Ubicación encontrada; no se pudo obtener el nombre del lugar.';
+            }
+        } catch (error) {
+            if (selectionToken === searchToken) {
+                messageElement.textContent = error.message || 'Ubicación encontrada; no se pudo obtener el nombre del lugar.';
+            }
+        }
     };
 
     const showResults = (places) => {

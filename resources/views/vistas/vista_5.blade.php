@@ -13,7 +13,13 @@
     </nav>
 @endsection
 @section('content')
-    @php $persistedUnitLookup = array_fill_keys($persistedUnits ?? [], true); @endphp
+    @php
+        $persistedUnitLookup = array_fill_keys($persistedUnits ?? [], true);
+        $pendingFuelCsvSelectionLookup = array_fill_keys(array_map(
+            'strval',
+            (array) data_get($tempData ?? [], 'row_completion_pending.5', [])
+        ), true);
+    @endphp
     <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-2xl font-semibold text-slate-900">
             <span class="h-5 w-1.5 shrink-0 rounded-full bg-danger" aria-hidden="true"></span>
@@ -248,9 +254,16 @@
                                                     $fuelCsvComponents = $fuelCsvByEquipmentUnit[$rowCompletionKey] ?? [];
                                                     $isFuelCsvPending = collect($fuelCsvComponents)
                                                         ->contains(fn ($component) => empty($component['downloadUrl']));
+                                                    $isFuelCsvSelectionPending = isset($pendingFuelCsvSelectionLookup[$rowCompletionKey]);
+                                                    $isReadyToConfirm = !$isBlockedUnit
+                                                        && !$isFuelCsvPending
+                                                        && ($isPersistedUnit || $isConfirmedRow);
+                                                    $confirmationStatus = $isReturnedUnit
+                                                        ? 'returned'
+                                                        : ($isReadyToConfirm ? 'confirmed' : 'pending');
                                                 @endphp
                                                 @continue(isset($activeEquipmentUnitKeys) && !in_array($rowCompletionKey, $activeEquipmentUnitKeys, true) && empty($showCompletedViewHistory))
-                                                <tr data-persisted-unit="{{ $isPersistedUnit ? 'true' : 'false' }}" data-fuel-row="{{ $rowCompletionKey }}" class="border-t border-slate-300 bg-white">
+                                                <tr data-persisted-unit="{{ $isPersistedUnit ? 'true' : 'false' }}" data-fuel-row="{{ $rowCompletionKey }}" class="border-t border-slate-300 {{ $isConfirmedRow && $confirmationStatus === 'confirmed' ? 'confirmation-row-confirmed' : 'bg-white' }}">
                                                     <td class="px-2 py-4 text-center">
                                                         @if(($partialMode ?? false) && $isConfirmedRow && !$isBlockedUnit)
                                                             <input type="hidden" form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $rowCompletionKey }}">
@@ -259,17 +272,17 @@
                                                             class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
                                                             aria-label="Marcar fila {{ $i + 1 }} como completada"
                                                             data-fuel-csv-pending="{{ $isFuelCsvPending ? 'true' : 'false' }}"
-                                                            @checked($isPersistedUnit || ($isConfirmedRow && !$isBlockedUnit))
+                                                            @checked($isPersistedUnit || (($isConfirmedRow || $isFuelCsvSelectionPending) && !$isBlockedUnit))
                                                             @disabled($isPersistedUnit || $isBlockedUnit || (($partialMode ?? false) && $isConfirmedRow))>
                                                         @if($isFuelCsvPending)
                                                             <div class="mt-2 text-xs font-medium text-danger" data-fuel-pending-label>CSV pendiente</div>
                                                         @endif
                                                     </td>
                                                     <td class="px-4 py-4 text-slate-900">
-                                                        <div class="font-semibold">{{ $item->producto }}</div>
-                                                        @if($isReturnedUnit)
-                                                            <span class="mt-1 inline-flex rounded-full bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-800">Devuelto</span>
-                                                        @endif
+                                                        <div class="flex min-w-0 items-start gap-2">
+                                                            <span class="min-w-0 break-words font-semibold">{{ $item->producto }}</span>
+                                                            @include('vistas._confirmation_status', ['confirmationStatus' => $confirmationStatus])
+                                                        </div>
                                                         @if($isBlockedUnit)
                                                             <span class="mt-1 inline-flex rounded-full bg-slate-200 px-2 py-1 text-xs font-semibold text-slate-700">{{ $blockedReason }}</span>
                                                         @endif

@@ -276,10 +276,114 @@
         }
         .vista-selector-list {
             display: grid;
-            gap: 0.55rem;
+            gap: 0.8rem;
             max-height: 19rem;
             overflow: auto;
             padding-right: 0.15rem;
+        }
+        .vista-selector-group {
+            display: grid;
+            border: 1px solid #e2e8f0;
+            border-radius: 0.65rem;
+            background: #ffffff;
+            overflow: hidden;
+        }
+        .vista-selector-group.is-hidden {
+            display: none;
+        }
+        .vista-selector-group-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+            min-height: 2.8rem;
+            padding: 0.45rem 0.65rem;
+            background: #f8fafc;
+        }
+        .vista-selector-group-title {
+            min-width: 0;
+            overflow-wrap: anywhere;
+            color: #475569;
+            font-size: 0.78rem;
+            font-weight: 800;
+            letter-spacing: 0.04em;
+        }
+        .vista-selector-group-controls {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.55rem;
+            flex-shrink: 0;
+        }
+        .vista-selector-group-count {
+            color: #64748b;
+            font-size: 0.72rem;
+            white-space: nowrap;
+        }
+        .vista-selector-group-select-all {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 1.2rem;
+            height: 1.2rem;
+            cursor: pointer;
+        }
+        .vista-selector-group-select-all input {
+            position: absolute;
+            inset: 0;
+            z-index: 1;
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            opacity: 0;
+            cursor: pointer;
+        }
+        .vista-selector-group-select-all .permission-action-checkbox-box {
+            width: 1.05rem;
+            height: 1.05rem;
+        }
+        .vista-selector-group-select-all input:focus-visible + .permission-action-checkbox-box {
+            box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.15);
+        }
+        .vista-selector-group-toggle {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 1.6rem;
+            height: 1.6rem;
+            border: 1px solid #dbe2ea;
+            border-radius: 0.4rem;
+            background: #ffffff;
+            cursor: pointer;
+        }
+        .vista-selector-group-toggle:hover {
+            border-color: #94a3b8;
+            background: #f1f5f9;
+        }
+        .vista-selector-group-toggle:focus-visible {
+            outline: 2px solid #ef4444;
+            outline-offset: 2px;
+        }
+        .vista-selector-group-chevron {
+            width: 0.45rem;
+            height: 0.45rem;
+            border-right: 1.5px solid #475569;
+            border-bottom: 1.5px solid #475569;
+            transform: translateY(-0.1rem) rotate(45deg);
+            transition: transform 0.18s ease;
+        }
+        .vista-selector-group[data-vista-open="true"] .vista-selector-group-chevron,
+        .vista-selector-group[data-vista-search-open="true"] .vista-selector-group-chevron {
+            transform: translateY(0.1rem) rotate(225deg);
+        }
+        .vista-selector-group-options {
+            display: grid;
+            gap: 0.45rem;
+            padding: 0.55rem;
+            border-top: 1px solid #e2e8f0;
+        }
+        .vista-selector-group:not([data-vista-open="true"]):not([data-vista-search-open="true"]) .vista-selector-group-options {
+            display: none;
         }
         .vista-selector-option {
             display: flex;
@@ -417,7 +521,7 @@
         }
         .vista-selector-select {
             width: 100%;
-            min-height: 16rem;
+            min-height: 20rem;
             border-radius: 0.75rem;
             border: 1px solid #d1d5db;
             background-color: #ffffff;
@@ -430,8 +534,9 @@
         .vista-selected-list {
             display: grid;
             gap: 0.4rem;
-            max-height: 30rem;
-            overflow: auto;
+            max-height: 23rem;
+            overflow-y: auto;
+            overflow-x: hidden;
             padding-right: 0.15rem;
         }
         .vista-selected-head,
@@ -847,6 +952,17 @@
             border-color: #dc2626;
         }
         .permission-action-checkbox:checked + .permission-action-checkbox-box::after {
+            background-color: #ffffff;
+            transform: scale(1);
+        }
+        .permission-action-checkbox:indeterminate + .permission-action-checkbox-box {
+            background-color: #dc2626;
+            border-color: #dc2626;
+        }
+        .permission-action-checkbox:indeterminate + .permission-action-checkbox-box::after {
+            width: 0.42rem;
+            height: 2px;
+            border-radius: 9999px;
             background-color: #ffffff;
             transform: scale(1);
         }
@@ -2888,6 +3004,9 @@
                                         @case('vista-permissions')
                                             @php
                                                 $vistaOptions = $field['optionsData'] ?? [];
+                                                $vistaGroups = collect($vistaOptions)
+                                                    ->groupBy(fn ($vista) => data_get($vista, 'tipo_operacion') ?: 'Sin tipo de operación')
+                                                    ->sortKeys(SORT_NATURAL | SORT_FLAG_CASE);
                                                 $selectedVistaIds = is_array($fieldValue) ? array_map('strval', $fieldValue) : [];
                                                 $selectedVistas = collect($vistaOptions)
                                                     ->filter(fn ($vista) => in_array((string) data_get($vista, $field['optionKey'] ?? 'idvista'), $selectedVistaIds, true))
@@ -2925,46 +3044,89 @@
                                                             {{ ($readOnly ?? false) ? 'disabled' : '' }}
                                                         >
                                                         <div class="vista-selector-list" data-vista-selector-list>
-                                                            @forelse($vistaOptions as $vista)
-                                                                @php
-                                                                    $vistaId = data_get($vista, $field['optionKey'] ?? 'idvista');
-                                                                    $vistaName = data_get($vista, $field['optionLabel'] ?? 'nombre');
-                                                                    $vistaDetail = data_get($vista, 'detalle', '');
-                                                                    $vistaState = data_get($vista, 'estado', null);
-                                                                    $vistaStateLabel = trim((string) $vistaState);
-                                                                    if ($vistaStateLabel !== '' && !in_array(mb_strtolower($vistaStateLabel), ['activo', 'inactivo'], true)) {
-                                                                        $vistaStateLabel = $vistaStateLabel === '1' ? 'Activo' : ($vistaStateLabel === '0' ? 'Inactivo' : ucfirst(mb_strtolower($vistaStateLabel)));
-                                                                    }
-                                                                    $vistaText = mb_strtolower(trim($vistaName . ' ' . $vistaDetail . ' ' . $vistaStateLabel));
-                                                                    $isSelected = in_array((string) $vistaId, $selectedVistaIds, true);
-                                                                @endphp
-                                                                <label class="vista-selector-option {{ $isSelected ? 'is-selected' : '' }}" data-vista-option data-vista-text="{{ $vistaText }}" data-vista-name="{{ e($vistaName) }}" data-vista-detail="{{ e($vistaDetail) }}" data-vista-state="{{ e($vistaStateLabel) }}">
-                                                                    <span class="vista-selector-option-input-wrap" aria-hidden="true">
-                                                                        <input
-                                                                            type="checkbox"
-                                                                            name="vista_permissions[]"
-                                                                            value="{{ $vistaId }}"
-                                                                            @if($isSelected) checked @endif
-                                                                            {{ ($readOnly ?? false) ? 'disabled' : '' }}
-                                                                            data-vista-checkbox
-                                                                        >
-                                                                        <span class="vista-selector-option-input-box"></span>
-                                                                    </span>
-                                                                    <div class="vista-selector-option-main">
-                                                                        <span class="vista-selector-option-title">{{ $vistaName }}</span>
-                                                                        @if($vistaDetail)
-                                                                            <span class="vista-selector-option-detail">{{ $vistaDetail }}</span>
-                                                                        @endif
-                                                                        @if($vistaStateLabel !== '')
-                                                                            <span class="vista-selector-option-meta">Estado {{ $vistaStateLabel }}</span>
-                                                                        @endif
-                                                                    </div>
-                                                                </label>
-                                                            @empty
+                                                            @if($vistaOptions->isEmpty())
                                                                 <div class="vista-selected-empty">
                                                                     No hay vistas registradas.
                                                                 </div>
-                                                            @endforelse
+                                                            @else
+                                                                @foreach($vistaGroups as $operationType => $groupVistas)
+                                                                    @php
+                                                                        $selectedGroupVistaCount = $groupVistas
+                                                                            ->filter(fn ($vista) => in_array(
+                                                                                (string) data_get($vista, $field['optionKey'] ?? 'idvista'),
+                                                                                $selectedVistaIds,
+                                                                                true
+                                                                            ))
+                                                                            ->count();
+                                                                    @endphp
+                                                                    <div class="vista-selector-group" data-vista-group data-vista-open="false">
+                                                                        <div class="vista-selector-group-header">
+                                                                            <span class="vista-selector-group-title">{{ $operationType }}</span>
+                                                                            <div class="vista-selector-group-controls">
+                                                                                <span class="vista-selector-group-count">{{ $groupVistas->count() }} {{ $groupVistas->count() === 1 ? 'vista' : 'vistas' }}</span>
+                                                                                <label class="vista-selector-group-select-all" title="Seleccionar todas las vistas de {{ $operationType }}">
+                                                                                    <input
+                                                                                        type="checkbox"
+                                                                                        class="permission-action-checkbox"
+                                                                                        aria-label="Seleccionar todas las vistas de {{ $operationType }}"
+                                                                                        data-vista-group-select-all
+                                                                                        @if($selectedGroupVistaCount === $groupVistas->count()) checked @endif
+                                                                                        {{ ($readOnly ?? false) ? 'disabled' : '' }}
+                                                                                    >
+                                                                                    <span class="permission-action-checkbox-box" aria-hidden="true"></span>
+                                                                                </label>
+                                                                                <button
+                                                                                    type="button"
+                                                                                    class="vista-selector-group-toggle"
+                                                                                    aria-label="Mostrar u ocultar vistas de {{ $operationType }}"
+                                                                                    aria-expanded="false"
+                                                                                    data-vista-group-toggle
+                                                                                >
+                                                                                    <span class="vista-selector-group-chevron" aria-hidden="true"></span>
+                                                                                </button>
+                                                                            </div>
+                                                                        </div>
+                                                                        <div class="vista-selector-group-options" data-vista-group-options>
+                                                                            @foreach($groupVistas as $vista)
+                                                                                @php
+                                                                                    $vistaId = data_get($vista, $field['optionKey'] ?? 'idvista');
+                                                                                    $vistaName = data_get($vista, $field['optionLabel'] ?? 'nombre');
+                                                                                    $vistaDetail = data_get($vista, 'detalle', '');
+                                                                                    $vistaState = data_get($vista, 'estado', null);
+                                                                                    $vistaStateLabel = trim((string) $vistaState);
+                                                                                    if ($vistaStateLabel !== '' && !in_array(mb_strtolower($vistaStateLabel), ['activo', 'inactivo'], true)) {
+                                                                                        $vistaStateLabel = $vistaStateLabel === '1' ? 'Activo' : ($vistaStateLabel === '0' ? 'Inactivo' : ucfirst(mb_strtolower($vistaStateLabel)));
+                                                                                    }
+                                                                                    $vistaText = mb_strtolower(trim($vistaName . ' ' . $vistaDetail . ' ' . $vistaStateLabel . ' ' . $operationType));
+                                                                                    $isSelected = in_array((string) $vistaId, $selectedVistaIds, true);
+                                                                                @endphp
+                                                                                <label class="vista-selector-option {{ $isSelected ? 'is-selected' : '' }}" data-vista-option data-vista-text="{{ $vistaText }}" data-vista-name="{{ e($vistaName) }}" data-vista-detail="{{ e($vistaDetail) }}" data-vista-state="{{ e($vistaStateLabel) }}">
+                                                                                    <span class="vista-selector-option-input-wrap" aria-hidden="true">
+                                                                                        <input
+                                                                                            type="checkbox"
+                                                                                            name="vista_permissions[]"
+                                                                                            value="{{ $vistaId }}"
+                                                                                            @if($isSelected) checked @endif
+                                                                                            {{ ($readOnly ?? false) ? 'disabled' : '' }}
+                                                                                            data-vista-checkbox
+                                                                                        >
+                                                                                        <span class="vista-selector-option-input-box"></span>
+                                                                                    </span>
+                                                                                    <div class="vista-selector-option-main">
+                                                                                        <span class="vista-selector-option-title">{{ $vistaName }}</span>
+                                                                                        @if($vistaDetail)
+                                                                                            <span class="vista-selector-option-detail">{{ $vistaDetail }}</span>
+                                                                                        @endif
+                                                                                        @if($vistaStateLabel !== '')
+                                                                                            <span class="vista-selector-option-meta">Estado {{ $vistaStateLabel }}</span>
+                                                                                        @endif
+                                                                                    </div>
+                                                                                </label>
+                                                                            @endforeach
+                                                                        </div>
+                                                                    </div>
+                                                                @endforeach
+                                                            @endif
                                                         </div>
                                                     </div>
                                                     <div class="vista-selected-panel">
@@ -6782,10 +6944,30 @@
                 const selectedList = fieldset.querySelector('[data-vista-selected-list]');
                 const checks = Array.from(fieldset.querySelectorAll('[data-vista-checkbox]'));
                 const selectAll = fieldset.querySelector('[data-vista-select-all]');
+                const groups = Array.from(fieldset.querySelectorAll('[data-vista-group]'));
+                const groupSelectAlls = Array.from(fieldset.querySelectorAll('[data-vista-group-select-all]'));
                 const roleInputs = Array.from(document.querySelectorAll('input[name="role_ids[]"], input[name="role_ids"]'));
                 if (!selectedList || options.length === 0) {
                     return;
                 }
+
+                const updateSelectionControls = () => {
+                    groups.forEach((group) => {
+                        const groupChecks = Array.from(group.querySelectorAll('[data-vista-checkbox]'));
+                        const selectedCount = groupChecks.filter((checkbox) => checkbox.checked).length;
+                        const groupSelectAll = group.querySelector('[data-vista-group-select-all]');
+                        if (groupSelectAll) {
+                            groupSelectAll.checked = selectedCount === groupChecks.length;
+                            groupSelectAll.indeterminate = selectedCount > 0 && selectedCount < groupChecks.length;
+                        }
+                    });
+
+                    if (selectAll) {
+                        const selectedCount = checks.filter((checkbox) => checkbox.checked).length;
+                        selectAll.checked = selectedCount === checks.length;
+                        selectAll.indeterminate = selectedCount > 0 && selectedCount < checks.length;
+                    }
+                };
 
                 const renderSelected = () => {
                     const selectedOptions = options.filter((option) => {
@@ -6793,6 +6975,7 @@
                         return checkbox?.checked;
                     });
 
+                    updateSelectionControls();
                     selectedList.innerHTML = '';
 
                     if (selectedOptions.length === 0) {
@@ -6828,10 +7011,6 @@
                         selectedList.appendChild(item);
                     });
 
-                    if (selectAll) {
-                        selectAll.checked = selectedOptions.length === options.length;
-                        selectAll.indeterminate = selectedOptions.length > 0 && selectedOptions.length < options.length;
-                    }
                 };
 
                 const applyFilter = () => {
@@ -6840,28 +7019,33 @@
                         const text = String(option.dataset.vistaText || '').toLowerCase();
                         option.classList.toggle('is-hidden', query !== '' && !text.includes(query));
                     });
+                    fieldset.querySelectorAll('[data-vista-group]').forEach((group) => {
+                        const hasVisibleOption = Array.from(group.querySelectorAll('[data-vista-option]'))
+                            .some((option) => !option.classList.contains('is-hidden'));
+                        group.classList.toggle('is-hidden', !hasVisibleOption);
+                        group.dataset.vistaSearchOpen = query !== '' && hasVisibleOption ? 'true' : 'false';
+                        const groupToggle = group.querySelector('[data-vista-group-toggle]');
+                        if (groupToggle) {
+                            groupToggle.setAttribute(
+                                'aria-expanded',
+                                String(group.dataset.vistaOpen === 'true' || group.dataset.vistaSearchOpen === 'true')
+                            );
+                        }
+                    });
                 };
 
                 const sortOptionsBySelection = () => {
                     const selectorList = fieldset.querySelector('[data-vista-selector-list]');
                     if (!selectorList) return;
 
-                    const selected = [];
-                    const unselected = [];
+                    selectorList.querySelectorAll('[data-vista-group]').forEach((group) => {
+                        const groupOptionList = group.querySelector('[data-vista-group-options]');
+                        if (!groupOptionList) return;
 
-                    options.forEach((option) => {
-                        const checkbox = option.querySelector('[data-vista-checkbox]');
-                        if (checkbox?.checked) {
-                            selected.push(option);
-                        } else {
-                            unselected.push(option);
-                        }
-                    });
-
-                    // Reordenar: seleccionados primero, luego no seleccionados
-                    const sorted = [...selected, ...unselected];
-                    sorted.forEach((option) => {
-                        selectorList.appendChild(option);
+                        const groupOptions = Array.from(group.querySelectorAll('[data-vista-option]'));
+                        const selected = groupOptions.filter((option) => option.querySelector('[data-vista-checkbox]')?.checked);
+                        const unselected = groupOptions.filter((option) => !option.querySelector('[data-vista-checkbox]')?.checked);
+                        [...selected, ...unselected].forEach((option) => groupOptionList.appendChild(option));
                     });
                 };
 
@@ -6871,10 +7055,6 @@
                 };
 
                 const clearRoleSelection = () => {
-                    if (!checks.some((checkbox) => checkbox.checked)) {
-                        return;
-                    }
-
                     roleInputs.forEach((roleInput) => {
                         if (roleInput.checked) {
                             roleInput.checked = false;
@@ -6895,8 +7075,41 @@
                     });
                 });
 
+                groupSelectAlls.forEach((groupSelectAll) => {
+                    groupSelectAll.addEventListener('change', () => {
+                        const group = groupSelectAll.closest('[data-vista-group]');
+                        if (!group) return;
+
+                        group.querySelectorAll('[data-vista-checkbox]').forEach((checkbox) => {
+                            checkbox.checked = groupSelectAll.checked;
+                            syncOptionState(checkbox.closest('[data-vista-option]'));
+                        });
+
+                        sortOptionsBySelection();
+                        renderSelected();
+                        clearRoleSelection();
+                    });
+                });
+
+                fieldset.querySelectorAll('[data-vista-group-toggle]').forEach((groupToggle) => {
+                    groupToggle.addEventListener('click', () => {
+                        const group = groupToggle.closest('[data-vista-group]');
+                        if (!group) return;
+
+                        const isOpen = group.dataset.vistaOpen === 'true';
+                        group.dataset.vistaOpen = isOpen ? 'false' : 'true';
+                        groupToggle.setAttribute('aria-expanded', String(!isOpen || group.dataset.vistaSearchOpen === 'true'));
+                    });
+                });
+
                 if (selectAll) {
                     selectAll.addEventListener('change', () => {
+                        checks.forEach((checkbox) => {
+                            checkbox.checked = selectAll.checked;
+                            syncOptionState(checkbox.closest('[data-vista-option]'));
+                        });
+                        sortOptionsBySelection();
+                        renderSelected();
                         clearRoleSelection();
                     });
                 }
@@ -6949,11 +7162,40 @@
                 const selectedList = fieldset.querySelector('[data-vista-selected-list]');
                 const checks = Array.from(fieldset.querySelectorAll('[data-vista-checkbox]'));
                 const selectAll = fieldset.querySelector('[data-vista-select-all]');
+                const groups = Array.from(fieldset.querySelectorAll('[data-vista-group]'));
+                const groupSelectAlls = Array.from(fieldset.querySelectorAll('[data-vista-group-select-all]'));
                 const roleInputs = Array.from(document.querySelectorAll('input[name="role_ids[]"], input[name="role_ids"]'));
 
                 if (!selectedList || options.length === 0) {
                     return;
                 }
+
+                const updateSelectionControls = () => {
+                    groups.forEach((group) => {
+                        const groupChecks = Array.from(group.querySelectorAll('[data-vista-checkbox]'));
+                        const selectedCount = groupChecks.filter((checkbox) => checkbox.checked).length;
+                        const groupSelectAll = group.querySelector('[data-vista-group-select-all]');
+                        if (groupSelectAll) {
+                            groupSelectAll.checked = selectedCount === groupChecks.length;
+                            groupSelectAll.indeterminate = selectedCount > 0 && selectedCount < groupChecks.length;
+                        }
+                    });
+
+                    if (selectAll) {
+                        const selectedCount = checks.filter((checkbox) => checkbox.checked).length;
+                        selectAll.checked = selectedCount === checks.length;
+                        selectAll.indeterminate = selectedCount > 0 && selectedCount < checks.length;
+                    }
+                };
+
+                const clearRoleSelection = () => {
+                    roleInputs.forEach((roleInput) => {
+                        if (roleInput.checked) {
+                            roleInput.checked = false;
+                            roleInput.dispatchEvent(new Event('change', { bubbles: true }));
+                        }
+                    });
+                };
 
                 const getSelectedRoleVistaIds = () => {
                     const selectedRole = roleInputs.find((input) => input.checked);
@@ -6982,12 +7224,6 @@
                         }
                     });
 
-                    if (selectAll) {
-                        const checkedCount = checks.filter((checkbox) => checkbox.checked).length;
-                        selectAll.checked = checkedCount === checks.length;
-                        selectAll.indeterminate = checkedCount > 0 && checkedCount < checks.length;
-                    }
-
                     sortOptionsBySelection();
                     renderSelected();
                 };
@@ -6998,6 +7234,7 @@
                         return checkbox?.checked;
                     });
 
+                    updateSelectionControls();
                     selectedList.innerHTML = '';
 
                     if (selectedOptions.length === 0) {
@@ -7038,10 +7275,6 @@
                         selectedList.appendChild(row);
                     });
 
-                    if (selectAll) {
-                        selectAll.checked = selectedOptions.length === options.length;
-                        selectAll.indeterminate = selectedOptions.length > 0 && selectedOptions.length < options.length;
-                    }
                 };
 
                 const applyFilter = () => {
@@ -7050,28 +7283,33 @@
                         const text = String(option.dataset.vistaText || '').toLowerCase();
                         option.classList.toggle('is-hidden', query !== '' && !text.includes(query));
                     });
+                    fieldset.querySelectorAll('[data-vista-group]').forEach((group) => {
+                        const hasVisibleOption = Array.from(group.querySelectorAll('[data-vista-option]'))
+                            .some((option) => !option.classList.contains('is-hidden'));
+                        group.classList.toggle('is-hidden', !hasVisibleOption);
+                        group.dataset.vistaSearchOpen = query !== '' && hasVisibleOption ? 'true' : 'false';
+                        const groupToggle = group.querySelector('[data-vista-group-toggle]');
+                        if (groupToggle) {
+                            groupToggle.setAttribute(
+                                'aria-expanded',
+                                String(group.dataset.vistaOpen === 'true' || group.dataset.vistaSearchOpen === 'true')
+                            );
+                        }
+                    });
                 };
 
                 const sortOptionsBySelection = () => {
                     const selectorList = fieldset.querySelector('[data-vista-selector-list]');
                     if (!selectorList) return;
 
-                    const selected = [];
-                    const unselected = [];
+                    selectorList.querySelectorAll('[data-vista-group]').forEach((group) => {
+                        const groupOptionList = group.querySelector('[data-vista-group-options]');
+                        if (!groupOptionList) return;
 
-                    options.forEach((option) => {
-                        const checkbox = option.querySelector('[data-vista-checkbox]');
-                        if (checkbox?.checked) {
-                            selected.push(option);
-                        } else {
-                            unselected.push(option);
-                        }
-                    });
-
-                    // Reordenar: seleccionados primero, luego no seleccionados
-                    const sorted = [...selected, ...unselected];
-                    sorted.forEach((option) => {
-                        selectorList.appendChild(option);
+                        const groupOptions = Array.from(group.querySelectorAll('[data-vista-option]'));
+                        const selected = groupOptions.filter((option) => option.querySelector('[data-vista-checkbox]')?.checked);
+                        const unselected = groupOptions.filter((option) => !option.querySelector('[data-vista-checkbox]')?.checked);
+                        [...selected, ...unselected].forEach((option) => groupOptionList.appendChild(option));
                     });
                 };
 
@@ -7083,14 +7321,37 @@
                         }
                         sortOptionsBySelection();
                         renderSelected();
-                        if (checks.some((item) => item.checked)) {
-                            roleInputs.forEach((roleInput) => {
-                                if (roleInput.checked) {
-                                    roleInput.checked = false;
-                                    roleInput.dispatchEvent(new Event('change', { bubbles: true }));
-                                }
-                            });
-                        }
+                        clearRoleSelection();
+                    });
+                });
+
+                groupSelectAlls.forEach((groupSelectAll) => {
+                    groupSelectAll.addEventListener('change', () => {
+                        const group = groupSelectAll.closest('[data-vista-group]');
+                        if (!group) return;
+
+                        group.querySelectorAll('[data-vista-checkbox]').forEach((checkbox) => {
+                            checkbox.checked = groupSelectAll.checked;
+                            const option = checkbox.closest('[data-vista-option]');
+                            if (option) {
+                                option.classList.toggle('is-selected', groupSelectAll.checked);
+                            }
+                        });
+
+                        sortOptionsBySelection();
+                        renderSelected();
+                        clearRoleSelection();
+                    });
+                });
+
+                fieldset.querySelectorAll('[data-vista-group-toggle]').forEach((groupToggle) => {
+                    groupToggle.addEventListener('click', () => {
+                        const group = groupToggle.closest('[data-vista-group]');
+                        if (!group) return;
+
+                        const isOpen = group.dataset.vistaOpen === 'true';
+                        group.dataset.vistaOpen = isOpen ? 'false' : 'true';
+                        groupToggle.setAttribute('aria-expanded', String(!isOpen || group.dataset.vistaSearchOpen === 'true'));
                     });
                 });
 
@@ -7106,14 +7367,7 @@
                         });
                         sortOptionsBySelection();
                         renderSelected();
-                        if (shouldCheck) {
-                            roleInputs.forEach((roleInput) => {
-                                if (roleInput.checked) {
-                                    roleInput.checked = false;
-                                    roleInput.dispatchEvent(new Event('change', { bubbles: true }));
-                                }
-                            });
-                        }
+                        clearRoleSelection();
                     });
                 }
 

@@ -886,7 +886,7 @@ class TicketsService
             $programmedTempData['planes'] = $selectedAssignments;
             $extraData = array_merge(
                 $extraData,
-                $this->programmedAssignmentsForTicket($ticketId, $programmedTempData)
+                $this->programmedAssignmentsForTicket($ticketId, $programmedTempData, $vistaId === 6)
             );
         }
 
@@ -2581,7 +2581,11 @@ class TicketsService
     /**
      * @return array{programmedOperation: array<string, mixed>|null, programmedAssignments: array<int, array<string, mixed>>}
      */
-    public function programmedAssignmentsForTicket(int $ticketId, array $tempData = []): array
+    public function programmedAssignmentsForTicket(
+        int $ticketId,
+        array $tempData = [],
+        bool $separateEquipmentUnits = false
+    ): array
     {
         $temporaryVehiclesByPlate = collect($tempData['vehiculos'] ?? [])
             ->filter(fn ($vehicle): bool => is_array($vehicle))
@@ -2676,7 +2680,7 @@ class TicketsService
             ->where('ticket_idticket', $ticketId)
             ->first(['idoperacion', 'estado']);
 
-        if (! $operation || ! in_array((string) $operation->estado, ['0', '1', '2'], true)) {
+        if (! $operation || ! in_array((string) $operation->estado, ['0', '1', '2', '3'], true)) {
             return [
                 'programmedOperation' => null,
                 'programmedAssignments' => [],
@@ -2724,6 +2728,7 @@ class TicketsService
                     'status' => (string) $operation->estado,
                     'status_label' => match ((string) $operation->estado) {
                         '2' => 'Finalizado',
+                        '3' => 'Excluido',
                         '1' => 'Programado',
                         default => 'En proceso',
                     },
@@ -2772,14 +2777,60 @@ class TicketsService
                 ]);
         }
 
+        $assignmentUnitByDetailId = [];
+        if ($separateEquipmentUnits) {
+            $candidateUnitsByServicePlate = [];
+            foreach ((array) ($tempData['planes'] ?? []) as $equipmentId => $units) {
+                if (!is_array($units)) {
+                    continue;
+                }
+                foreach ($units as $unitIndex => $assignedServices) {
+                    $plate = mb_strtoupper(trim((string) ($tempData['placas'][$equipmentId][$unitIndex] ?? '')));
+                    if ($plate === '') {
+                        continue;
+                    }
+                    $unitKey = (string) $equipmentId . ':' . (string) $unitIndex;
+                    foreach (is_array($assignedServices) ? $assignedServices : [$assignedServices] as $assignedService) {
+                        [$serviceId] = array_pad(explode('_', (string) $assignedService, 2), 2, '');
+                        if ($serviceId === '') {
+                            continue;
+                        }
+                        $candidateUnitsByServicePlate[$serviceId . '|' . $plate][] = $unitKey;
+                    }
+                }
+            }
+
+            foreach ($rows->groupBy(
+                fn (object $row): string => (string) $row->serviceId . '|'
+                    . mb_strtoupper(trim((string) $row->plate))
+            ) as $servicePlateKey => $details) {
+                $candidateUnitKeys = $candidateUnitsByServicePlate[$servicePlateKey] ?? [];
+                $orderedDetails = $details->sortBy('detailId')->values();
+                foreach ($orderedDetails as $index => $detail) {
+                    $assignmentUnitByDetailId[(string) $detail->detailId] = $candidateUnitKeys[$index]
+                        ?? (count(array_unique($candidateUnitKeys)) === 1
+                            ? $candidateUnitKeys[0]
+                            : 'detail:' . $detail->detailId);
+                }
+            }
+        }
+
         $assignments = $rows
-            ->groupBy(fn (object $row): string => mb_strtoupper(trim((string) $row->plate)))
-            ->map(function (Collection $details) use (
+            ->groupBy(function (object $row) use ($separateEquipmentUnits, $assignmentUnitByDetailId): string {
+                if (!$separateEquipmentUnits) {
+                    return mb_strtoupper(trim((string) $row->plate));
+                }
+
+                return $assignmentUnitByDetailId[(string) $row->detailId]
+                    ?? 'detail:' . $row->detailId;
+            })
+            ->map(function (Collection $details, string $unitKey) use (
                 $devicesByDetail,
                 $deviceTypesByIdentifier,
                 $phoneNumbersByServiceAndPlate,
                 $equipmentDevicesByPlate,
-                $temporaryVehiclesByPlate
+                $temporaryVehiclesByPlate,
+                $separateEquipmentUnits
             ): array {
                 $first = $details->first();
                 $plateKey = mb_strtoupper(trim((string) $first->plate));
@@ -2815,6 +2866,7 @@ class TicketsService
                     && trim((string) ($actualEnd ?? '')) !== '';
                 $start = $hasActualSchedule ? $actualStart : $details->min('start');
                 $end = $hasActualSchedule ? $actualEnd : $details->max('end');
+                $allExcluded = $details->every(fn (object $detail): bool => (string) $detail->estado === '3');
                 $allFinalized = $details->every(fn (object $detail): bool => (string) $detail->estado === '2');
                 $allScheduled = $details->every(fn (object $detail): bool => (string) $detail->estado === '0');
                 $isFuture = $start !== null
@@ -2854,7 +2906,9 @@ class TicketsService
                 }
 
                 return [
-                    'completion_key' => $plateKey,
+                    'completion_key' => $separateEquipmentUnits ? $unitKey : $plateKey,
+                    'unit_key' => $separateEquipmentUnits ? $unitKey : null,
+                    'detail_ids' => $details->pluck('detailId')->map(fn ($id): int => (int) $id)->all(),
                     'detail_id' => (int) $first->detailId,
                     'service_id' => (int) $first->serviceId,
                     'service_ids' => $serviceIds,
@@ -2870,9 +2924,11 @@ class TicketsService
                     'location' => (string) ($first->location ?? ''),
                     'coordinates' => (string) ($first->coordinates ?? ''),
                     'observation' => (string) ($details->first(fn (object $detail): bool => trim((string) ($detail->observation ?? '')) !== '')->observation ?? ''),
-                    'status' => $allFinalized
-                        ? 'Finalizado'
-                        : ($allScheduled && $isFuture ? 'Programado' : 'En proceso'),
+                    'status' => $allExcluded
+                        ? 'Excluido'
+                        : ($allFinalized
+                            ? 'Finalizado'
+                            : ($allScheduled && $isFuture ? 'Programado' : 'En proceso')),
                     'technicians' => $details->map(fn (object $detail): array => [
                         'id' => (string) ($detail->technicianId ?? ''),
                         'name' => trim((string) ($detail->technicianName ?? '').' '.(string) ($detail->technicianSurname ?? '')),
@@ -2891,6 +2947,7 @@ class TicketsService
                 'status' => (string) $operation->estado,
                 'status_label' => match ((string) $operation->estado) {
                     '2' => 'Finalizado',
+                    '3' => 'Excluido',
                     '1' => 'Programado',
                     default => 'En proceso',
                 },
@@ -4300,6 +4357,18 @@ class TicketsService
                 $tempData['row_completion_users'] = is_array($tempData['row_completion_users'] ?? null)
                     ? $tempData['row_completion_users']
                     : [];
+                if ($vistaId === 5 && $request->exists('row_completion_pending')) {
+                    $tempData['row_completion_pending'] = is_array($tempData['row_completion_pending'] ?? null)
+                        ? $tempData['row_completion_pending']
+                        : [];
+                    $pendingRows = $request->input("row_completion_pending.{$vistaId}", []);
+                    $tempData['row_completion_pending'][$vistaId] = is_array($pendingRows)
+                        ? array_values(array_unique(array_map(
+                            'strval',
+                            array_filter($pendingRows, 'is_scalar')
+                        )))
+                        : [];
+                }
                 $selectedRows = $request->input("row_completion.{$vistaId}", []);
                 $tempData['row_completion'][$vistaId] = is_array($selectedRows)
                     ? array_values(array_unique(array_map('strval', $selectedRows)))
@@ -4615,15 +4684,15 @@ class TicketsService
             }
             foreach ($values as $unitIndex => $value) {
                 $unitKey = (string) $detailId . ':' . (string) $unitIndex;
+                $isReturnedUnit = ($tempData['returned_equipment_units'][$unitKey]['status'] ?? '') === 'returned';
                 $isLocked = $field === 'component_imeis'
                     ? isset($lockedComponents[$unitKey])
                     : isset($persistedUnitKeys[$unitKey]);
-                if ($isLocked) {
+                if ($isLocked && !$isReturnedUnit) {
                     continue;
                 }
 
                 $previous = $existing[$detailId][$unitIndex] ?? null;
-                $isReturnedUnit = ($tempData['returned_equipment_units'][$unitKey]['status'] ?? '') === 'returned';
                 if ($preserveExisting
                     && !$allowOverwriteExisting
                     && !$isReturnedUnit

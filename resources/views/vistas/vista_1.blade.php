@@ -319,7 +319,7 @@
                                             </th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 300px;">Producto</th>
                                             <th class="whitespace-nowrap px-4 py-3 text-center" style="width: 72px;">Mapa</th>
-                                            <th class="whitespace-nowrap px-4 py-3" style="width: 220px;">Placa / Vehículo (opcional)</th>
+                                            <th class="whitespace-nowrap px-4 py-3" style="width: 220px;">Placa / Vehículo</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 240px;">Operador</th>
                                             <th class="whitespace-nowrap px-4 py-3" style="width: 220px;">Plataforma</th>
                                             @foreach($categoriasAsignacion as $categoriaLabel)
@@ -334,6 +334,7 @@
                                                     $unitKey = (string) $item->iddetalleCotizacion . ':' . $i;
                                                     $isPersistedUnit = isset($persistedUnitLookup[$unitKey]);
                                                     $isConfirmedRow = in_array($unitKey, $rowCompletionSelected ?? [], true);
+                                                    $confirmationStatus = $isPersistedUnit || $isConfirmedRow ? 'confirmed' : 'pending';
                                                     $planesGuardados = old('planes_present')
                                                         ? old("planes.{$item->iddetalleCotizacion}.{$i}", [])
                                                         : ($item->planes_seleccionados[$i] ?? []);
@@ -364,7 +365,7 @@
                                                         'contacto_idcontacto' => $vehicleProgramming['contacto_idcontacto'] ?? '',
                                                     ];
                                                 @endphp
-                                                <tr class="planes-container border-t border-slate-300 {{ $isPersistedUnit ? 'bg-slate-100 opacity-75' : 'bg-white' }}"
+                                                <tr class="planes-container border-t border-slate-300 {{ $isConfirmedRow ? 'confirmation-row-confirmed' : 'bg-white' }} {{ $isPersistedUnit ? 'opacity-75' : '' }}"
                                                     data-input-name="planes[{{ $item->iddetalleCotizacion }}][{{ $i }}][]"
                                                     data-row-id="{{ $item->iddetalleCotizacion }}_{{ $i }}"
                                                     data-detail-id="{{ $item->iddetalleCotizacion }}"
@@ -382,8 +383,12 @@
                                                     </td>
                                                     <td data-label="Producto" class="px-4 py-4 text-slate-900 vertical-align-middle">
                                                         <div class="w-full">
-                                                            <div class="font-medium truncate" title="{{ $item->producto }}">
-                                                                {{ $item->producto }}</div>
+                                                            <div class="flex min-w-0 items-center gap-2">
+                                                                <div class="min-w-0 truncate font-medium" title="{{ $item->producto }}">
+                                                                    {{ $item->producto }}
+                                                                </div>
+                                                                @include('vistas._confirmation_status', ['confirmationStatus' => $confirmationStatus])
+                                                            </div>
                                                         </div>
                                                     </td>
                                                     <td data-label="Mapa" class="px-4 py-4 text-center vertical-align-middle">
@@ -1819,7 +1824,19 @@
                         data-placeholder="Selecciona tipo de vehículo..." required>
                         <option value="">Selecciona tipo de vehículo...</option>
                         @foreach($tipoVehiculos as $tipo)
-                            <option value="{{ $tipo->idtipoVehiculo }}">{{ $tipo->nombre }}</option>
+                            @php
+                                $nombreTipoVehiculo = mb_strtoupper(strtr(trim((string) $tipo->nombre), [
+                                    'Á' => 'A',
+                                    'É' => 'E',
+                                    'Í' => 'I',
+                                    'Ó' => 'O',
+                                    'Ú' => 'U',
+                                ]));
+                            @endphp
+                            <option value="{{ $tipo->idtipoVehiculo }}"
+                                @if($nombreTipoVehiculo === 'CAMION') selected @endif>
+                                {{ $tipo->nombre }}
+                            </option>
                         @endforeach
                     </select>
                 </div>
@@ -2405,6 +2422,7 @@
         const modalElement = document.getElementById('modalNuevaPlaca');
         const modalPlanesElement = document.getElementById('modalPlanes');
         let placaConsultaController = null;
+        let placaSelectForAutoselect = null;
 
         document.addEventListener('DOMContentLoaded', function () {
             [modalElement, modalPlanesElement].forEach(modal => {
@@ -2420,7 +2438,10 @@
             });
         });
 
-        function abrirModalPlaca() {
+        function abrirModalPlaca(placaSelect = null) {
+            placaSelectForAutoselect = placaSelect;
+            const tomInstance = placaSelect?.tomselect || placaSelect?.tomSelect || placaSelect?._tomselect;
+            tomInstance?.close();
             modalElement.classList.remove('hidden');
             modalElement.classList.add('flex');
             document.body.style.overflow = 'hidden';
@@ -2448,6 +2469,7 @@
             modalElement.classList.add('hidden');
             modalElement.classList.remove('flex');
             document.body.style.overflow = '';
+            placaSelectForAutoselect = null;
         }
 
         async function consultarNuevaPlaca() {
@@ -2602,6 +2624,19 @@
                                 }
                             }
                         });
+
+                        if (placaSelectForAutoselect) {
+                            const tomInstance = placaSelectForAutoselect.tomselect
+                                || placaSelectForAutoselect.tomSelect
+                                || placaSelectForAutoselect._tomselect;
+                            if (tomInstance && typeof tomInstance.setValue === 'function') {
+                                tomInstance.setValue(placaValue);
+                                tomInstance.close();
+                            } else {
+                                placaSelectForAutoselect.value = placaValue;
+                                placaSelectForAutoselect.dispatchEvent(new Event('change', { bubbles: true }));
+                            }
+                        }
                     }
 
                     cerrarModalPlaca();
@@ -3030,6 +3065,25 @@
 
                     const instance = new TomSelect(select, settings);
                     if (select.matches(':disabled')) instance.disable();
+                    if (select.classList.contains('placa-select')) {
+                        const searchWrap = instance.dropdown.querySelector('.dropdown-input-wrap');
+                        if (searchWrap) {
+                            searchWrap.classList.add('plate-dropdown-search');
+
+                            const addPlateButton = document.createElement('button');
+                            addPlateButton.type = 'button';
+                            addPlateButton.className = 'plate-dropdown-add';
+                            addPlateButton.textContent = '+';
+                            addPlateButton.title = 'Añadir nueva placa';
+                            addPlateButton.setAttribute('aria-label', 'Añadir nueva placa');
+                            addPlateButton.addEventListener('click', event => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                abrirModalPlaca(select);
+                            });
+                            searchWrap.appendChild(addPlateButton);
+                        }
+                    }
                     if (select.dataset.refreshList) {
                         instance.on('dropdown_open', () => {
                             if (!select._skipAssignmentOptionsRefresh) refreshAssignmentOptions(select);
@@ -3589,6 +3643,12 @@
             padding: 0.5rem;
         }
 
+        .assignment-table-dropdown .plate-dropdown-search {
+            display: flex;
+            align-items: center;
+            gap: 0.375rem;
+        }
+
         .assignment-table-dropdown .dropdown-input {
             display: block;
             width: 100%;
@@ -3597,6 +3657,38 @@
             border-radius: 0.25rem;
             background: #ffffff;
             outline: none;
+        }
+
+        .assignment-table-dropdown .plate-dropdown-search .dropdown-input {
+            flex: 1 1 0%;
+            min-width: 0;
+            width: auto;
+        }
+
+        .assignment-table-dropdown .plate-dropdown-add {
+            display: inline-flex;
+            flex: 0 0 2rem;
+            width: 2rem;
+            height: 2rem;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid #b91c1c;
+            border-radius: 0.25rem;
+            background: #b91c1c;
+            color: #ffffff;
+            font-size: 1.25rem;
+            font-weight: 600;
+            line-height: 1;
+            cursor: pointer;
+        }
+
+        .assignment-table-dropdown .plate-dropdown-add:hover {
+            background: #991b1b;
+        }
+
+        .assignment-table-dropdown .plate-dropdown-add:focus-visible {
+            outline: 2px solid #1d4ed8;
+            outline-offset: 2px;
         }
 
         .assignment-table-dropdown .dropdown-input:focus {

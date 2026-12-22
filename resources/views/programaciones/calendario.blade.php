@@ -135,7 +135,9 @@
                 </div>
                 <div class="programaciones-event-modal__detail is-wide">
                     <dt class="programaciones-event-modal__detail-label">Ubicación</dt>
-                    <dd data-event-detail-location></dd>
+                    <dd class="ml-0" data-event-detail-location></dd>
+                    <a class="programaciones-event-modal__map-link" data-event-detail-map-link
+                        target="_blank" rel="noopener noreferrer" hidden></a>
                 </div>
             </dl>
             <section class="programaciones-event-modal__contact">
@@ -221,6 +223,7 @@
     <script>
         window.programacionesCalendarConfig = {
             operationsUrl: @json(route('modules.programaciones.operaciones.index')),
+            assignmentDetailsUrl: @json(route('modules.programaciones.calendario.assignment-details', ['operationId' => '__OPERATION_ID__'])),
         };
     </script>
     @vite('resources/js/programaciones-calendario.js')

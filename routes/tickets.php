@@ -29,6 +29,10 @@ Route::middleware('erp.module:tickets')->group(function () {
     Route::post('/modulos/tickets/{ticketId}/avanzar', [TicketsController::class, 'advance'])->name('modules.tickets.advance');
     Route::post('/modulos/tickets/{ticketId}/contactos', [TicketsController::class, 'storeVistaContacto'])->name('modules.tickets.contactos.store');
     Route::post('/modulos/tickets/vehiculos/guardar', [TicketsController::class, 'storeVehiculo'])->name('modules.tickets.vehiculos.store');
+    Route::post('/modulos/tickets/{ticketId}/vistas/6/vehiculos-temporales/editar', [TicketsController::class, 'updateTemporaryVehicle'])
+        ->name('modules.tickets.vehiculos.temporales.update');
+    Route::post('/modulos/tickets/{ticketId}/vistas/6/vehiculos/asignar-existente', [TicketsController::class, 'assignExistingVehicle'])
+        ->name('modules.tickets.vehiculos.asignar-existente');
     // Ruta temporal de depuración: enviar notificación al usuario de la sesión
     Route::get('/debug/notify-me', function () {
         $user = request()->session()->get('erp_auth.usuario', 'anonimo');

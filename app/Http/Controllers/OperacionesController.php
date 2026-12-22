@@ -21,7 +21,7 @@ class OperacionesController extends Controller
     public function index(Request $request, OperacionesProgramacionService $programacionService): View
     {
         DB::table(self::TABLE)
-            ->whereIn('estado', ['0', '1', '2'])
+            ->whereIn('estado', ['0', '1', '2', '3'])
             ->whereNotNull('ticket_idticket')
             ->orderBy('ticket_idticket')
             ->pluck('ticket_idticket')
@@ -53,7 +53,7 @@ class OperacionesController extends Controller
         $query->whereRaw("LOWER(TRIM(COALESCE(ticket.estado, ''))) <> ?", ['anulado']);
 
         $statusFilter = trim((string) $request->input('estado', ''));
-        if (in_array($statusFilter, ['0', '1', '2'], true)) {
+        if (in_array($statusFilter, ['0', '1', '2', '3'], true)) {
             $query->where('operacion.estado', $statusFilter);
         }
 
@@ -180,8 +180,16 @@ class OperacionesController extends Controller
             }
 
             $row->coordinador = trim((string) ($row->coordinador ?? '')) ?: '-';
-            $row->fechaHoraInicio = trim((string) ($row->detailFechaHoraInicio ?? '')) ?: '-';
-            $row->fechaHoraFin = trim((string) ($row->detailFechaHoraFin ?? '')) ?: '-';
+            $row->fechaHoraInicio = sprintf(
+                '<span data-operation-schedule-start="%d">%s</span>',
+                (int) $row->idoperacion,
+                e(trim((string) ($row->detailFechaHoraInicio ?? '')) ?: '-')
+            );
+            $row->fechaHoraFin = sprintf(
+                '<span data-operation-schedule-end="%d">%s</span>',
+                (int) $row->idoperacion,
+                e(trim((string) ($row->detailFechaHoraFin ?? '')) ?: '-')
+            );
             $row->referenciaPedidoLabel = $referenceDetails !== []
                 ? implode(' · ', $referenceDetails)
                 : ($reference !== '' ? 'Pedido: '.$reference : '-');
@@ -190,6 +198,7 @@ class OperacionesController extends Controller
                 '0', '' => 'Sin programar',
                 '1' => 'Programado',
                 '2' => 'Finalizado',
+                '3' => 'Excluido',
                 default => (string) $row->estado,
             };
             $row->gestionLabel = '#'.$row->ticket_idticket;
@@ -197,6 +206,7 @@ class OperacionesController extends Controller
                 'sin programar' => ['bg' => '#fef3c7', 'text' => '#b45309'],
                 'programado' => ['bg' => '#dcfce7', 'text' => '#166534'],
                 'finalizado' => ['bg' => '#e0e7ff', 'text' => '#3730a3'],
+                'excluido' => ['bg' => '#e5e7eb', 'text' => '#374151'],
                 default => ['bg' => '#f9fafb', 'text' => '#6b7280'],
             };
             $row->estadoBadge = sprintf(
@@ -206,7 +216,7 @@ class OperacionesController extends Controller
                 $statusColors['text'],
                 e($row->estadoLabel)
             );
-            $row->selectionDisabled = $operationStatus === '2';
+            $row->selectionDisabled = in_array($operationStatus, ['2', '3'], true);
             $operationId = (int) $row->idoperacion;
             $ticketId = (int) $row->ticket_idticket;
             $row->gestionLabel = sprintf(
@@ -219,7 +229,7 @@ class OperacionesController extends Controller
                 '<button type="button" class="programaciones-operation-action" data-operation-attend="%d">Atender</button>',
                 $operationId
             );
-            $actionHtml = $operationStatus === '2'
+            $actionHtml = in_array($operationStatus, ['2', '3'], true)
                 ? sprintf(
                     '<button type="button" class="programaciones-operation-action" data-operation-view="%d">Ver</button>',
                     $operationId
@@ -237,20 +247,22 @@ class OperacionesController extends Controller
         $canEditServiceStatus = collect($authData['roles'] ?? [])
             ->contains(fn ($role): bool => mb_strtolower(trim((string) $role)) === 'admin')
             || $operationPermissions->contains('editar');
+        $canDeleteServiceSchedule = $canEditServiceStatus;
 
         return view('programaciones.operaciones', [
             'title' => 'Programación: Operaciones',
             'singularTitle' => 'Gestión',
             'items' => $items,
             'canEditServiceStatus' => $canEditServiceStatus,
+            'canDeleteServiceSchedule' => $canDeleteServiceSchedule,
             'canAttendOperations' => $canAttendOperations,
             'columns' => [
                 ['key' => 'gestionLabel', 'label' => 'Gestión', 'type' => 'custom'],
                 ['key' => 'operationType', 'label' => 'Operación', 'type' => 'text'],
                 ['key' => 'referenciaPedidoLabel', 'label' => 'Referencia de pedido', 'type' => 'text', 'wrap' => true],
                 ['key' => 'coordinador', 'label' => 'Coordinador', 'type' => 'text'],
-                ['key' => 'fechaHoraInicio', 'label' => 'Fecha Inicio', 'type' => 'text'],
-                ['key' => 'fechaHoraFin', 'label' => 'Fecha Fin', 'type' => 'text'],
+                ['key' => 'fechaHoraInicio', 'label' => 'Fecha Inicio', 'type' => 'custom'],
+                ['key' => 'fechaHoraFin', 'label' => 'Fecha Fin', 'type' => 'custom'],
                 ['key' => 'serviceProgress', 'label' => 'Avance', 'type' => 'custom'],
                 ['key' => 'estadoBadge', 'label' => 'Estado', 'type' => 'custom'],
                 ['key' => 'attendAction', 'label' => 'Acciones', 'type' => 'custom'],
@@ -268,6 +280,7 @@ class OperacionesController extends Controller
                         ['value' => '0', 'label' => 'Sin programar'],
                         ['value' => '1', 'label' => 'Programado'],
                         ['value' => '2', 'label' => 'Finalizado'],
+                        ['value' => '3', 'label' => 'Excluido'],
                     ],
                 ],
                 [
@@ -336,13 +349,25 @@ class OperacionesController extends Controller
             'q' => ['required', 'string', 'min:3', 'max:200'],
         ]);
 
-        return $this->requestGeocoder('search', [
+        $query = trim($validated['q']);
+        $response = $this->requestGeocoder('search', [
             'format' => 'jsonv2',
             'addressdetails' => '1',
             'limit' => '5',
             'countrycodes' => 'pe',
-            'q' => trim($validated['q']),
+            'q' => $query,
         ]);
+
+        if ($response->getStatusCode() !== 200) {
+            return $response;
+        }
+
+        $places = $response->getData(true);
+        if (! is_array($places) || $places !== []) {
+            return $response;
+        }
+
+        return $this->searchLocationFallback($query);
     }
 
     public function reverseLocation(Request $request): JsonResponse
@@ -426,6 +451,25 @@ class OperacionesController extends Controller
         ));
     }
 
+    public function deleteService(
+        Request $request,
+        int $operationId,
+        OperacionesProgramacionService $programacionService
+    ): JsonResponse {
+        $validated = $request->validate([
+            'service_id' => ['required', 'integer', 'min:1'],
+            'assignment_key' => ['nullable', 'string', 'max:64'],
+            'plate' => ['required', 'string', 'max:20'],
+        ]);
+
+        return response()->json($programacionService->deleteServiceAssignment(
+            $operationId,
+            (int) $validated['service_id'],
+            trim((string) $validated['plate']),
+            isset($validated['assignment_key']) ? (string) $validated['assignment_key'] : null
+        ));
+    }
+
     public function reopenFinalized(
         int $operationId,
         OperacionesProgramacionService $programacionService
@@ -464,5 +508,58 @@ class OperacionesController extends Controller
         }
 
         return response()->json($response->json());
+    }
+
+    private function searchLocationFallback(string $query): JsonResponse
+    {
+        $response = Http::acceptJson()
+            ->connectTimeout(3)
+            ->timeout(8)
+            ->get('https://tools.segurtrack.com/STKsearch/getDir.php', [
+                'busqueda' => $query,
+            ]);
+
+        if (! $response->successful()) {
+            return response()->json([
+                'message' => 'El servicio alternativo de búsqueda de ubicaciones no está disponible. Inténtalo nuevamente.',
+            ], 502);
+        }
+
+        $location = $response->json();
+        if (! \is_array($location)) {
+            return response()->json([
+                'message' => 'El servicio alternativo de búsqueda devolvió una respuesta inválida.',
+            ], 502);
+        }
+
+        if (($location['success'] ?? null) === false) {
+            return response()->json([]);
+        }
+        if (($location['success'] ?? null) !== true) {
+            return response()->json([
+                'message' => 'El servicio alternativo de búsqueda devolvió una respuesta inválida.',
+            ], 502);
+        }
+
+        $latitude = $location['latitud'] ?? null;
+        $longitude = $location['longitud'] ?? null;
+        if (! is_numeric($latitude)
+            || ! is_numeric($longitude)
+            || (float) $latitude < -90
+            || (float) $latitude > 90
+            || (float) $longitude < -180
+            || (float) $longitude > 180) {
+            return response()->json([
+                'message' => 'El servicio alternativo devolvió coordenadas inválidas.',
+            ], 502);
+        }
+
+        return response()->json([[
+            'lat' => (string) $latitude,
+            'lon' => (string) $longitude,
+            'display_name' => $query,
+            'source' => 'segurtrack',
+            'needs_reverse' => true,
+        ]]);
     }
 }

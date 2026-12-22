@@ -12,6 +12,8 @@ use Illuminate\Validation\ValidationException;
 
 class OperacionesProgramacionService
 {
+    private const DETAIL_STATUS_EXCLUDED = '3';
+
     /**
      * @return array{scheduled: int, total: int}
      */
@@ -21,6 +23,7 @@ class OperacionesProgramacionService
             $ticket,
             $this->quoteNumbers((string) ($ticket->pedidoReferencia ?? ''))
         );
+        $assignments = $this->withoutVista6ExcludedAssignments($assignments, $ticket);
         $publicAssignments = $this->publicServiceAssignments(
             $assignments,
             $this->registeredServiceRows($operationId)
@@ -63,9 +66,22 @@ class OperacionesProgramacionService
                 $ticket,
                 $this->quoteNumbers((string) ($ticket->pedidoReferencia ?? ''))
             ));
+            $assignments = collect($this->withoutVista6ExcludedAssignments($assignments->all(), $ticket));
             $hasUnassignedSelectedUnits = $this->hasSelectedUnpersistedUnitWithoutPlate($ticket);
             if ($assignments->isEmpty()) {
-                if ($hasUnassignedSelectedUnits && (string) $operation->estado !== '0') {
+                $registered = collect($this->registeredServiceRows((int) $operation->idoperacion));
+                $activeRegistered = $registered->reject(
+                    fn (array $assignment): bool => $assignment['status'] === 'Excluido'
+                );
+                if ($registered->isNotEmpty() && $activeRegistered->isEmpty()) {
+                    $hasFinalizedRows = $registered->contains(
+                        fn (array $assignment): bool => $assignment['status'] === 'Finalizado'
+                    );
+                    $targetStatus = $hasFinalizedRows ? '2' : self::DETAIL_STATUS_EXCLUDED;
+                    DB::table('operacion')
+                        ->where('idoperacion', $operation->idoperacion)
+                        ->update(['estado' => $targetStatus]);
+                } elseif ($hasUnassignedSelectedUnits && (string) $operation->estado !== '0') {
                     DB::table('operacion')
                         ->where('idoperacion', $operation->idoperacion)
                         ->update(['estado' => '0']);
@@ -248,7 +264,10 @@ class OperacionesProgramacionService
             }
         }
         $quoteNumbers = $this->quoteNumbers((string) ($operation->pedidoReferencia ?? ''));
-        $assignments = $this->serviceAssignmentsForTicket($operation, $quoteNumbers);
+        $assignments = $this->withoutVista6ExcludedAssignments(
+            $this->serviceAssignmentsForTicket($operation, $quoteNumbers),
+            $operation
+        );
         $devices = $this->devicesForTicket($operation, $quoteNumbers);
         $registered = $this->registeredServiceRows($operationId);
         $persistedPlates = $this->persistedPlateLookup((string) ($operation->temp_data ?? ''));
@@ -350,7 +369,7 @@ class OperacionesProgramacionService
             ->where('detail.fechaHoraFinProgramada', '>', $startAt->format('Y-m-d H:i:s'))
             ->where(function ($statusQuery): void {
                 $statusQuery->whereNull('detail.estado')
-                    ->orWhere('detail.estado', '!=', '2');
+                    ->orWhereNotIn('detail.estado', ['2', self::DETAIL_STATUS_EXCLUDED]);
             })
             ->whereRaw("LOWER(TRIM(COALESCE(ticket.estado, ''))) NOT IN (?, ?)", ['anulado', 'cancelado']);
 
@@ -389,6 +408,65 @@ class OperacionesProgramacionService
             })
             ->values()
             ->all();
+    }
+
+    /**
+     * Mark Vista 6-excluded service rows so their technicians are no longer reserved.
+     *
+     * @param  array<string, array<string, mixed>>  $exclusions
+     */
+    public function excludeVista6Assignments(int $ticketId, array $exclusions): void
+    {
+        $excludedPlates = TicketVista6Exclusions::plateLookup([
+            'vista6_excluded_assignments' => $exclusions,
+        ]);
+        if ($excludedPlates === []) {
+            return;
+        }
+
+        DB::transaction(function () use ($ticketId, $excludedPlates): void {
+            $operation = DB::table('operacion')
+                ->where('ticket_idticket', $ticketId)
+                ->lockForUpdate()
+                ->first(['idoperacion']);
+            if (!$operation) {
+                return;
+            }
+
+            DB::table('detalleOperacion')
+                ->where('operacion_idoperacion', $operation->idoperacion)
+                ->whereNotNull('detalleCotizacion_iddetalleCotizacion')
+                ->whereNotNull('vehiculo_placa')
+                ->whereIn(DB::raw('UPPER(TRIM(vehiculo_placa))'), array_keys($excludedPlates))
+                ->where(function ($statusQuery): void {
+                    $statusQuery->whereNull('estado')
+                        ->orWhereNotIn('estado', ['2', self::DETAIL_STATUS_EXCLUDED]);
+                })
+                ->update(['estado' => self::DETAIL_STATUS_EXCLUDED]);
+
+            $detailStatuses = DB::table('detalleOperacion')
+                ->where('operacion_idoperacion', $operation->idoperacion)
+                ->whereNotNull('detalleCotizacion_iddetalleCotizacion')
+                ->whereNotNull('vehiculo_placa')
+                ->pluck('estado');
+            if ($detailStatuses->isEmpty()) {
+                return;
+            }
+
+            $allExcluded = $detailStatuses->every(
+                fn ($status): bool => (string) $status === self::DETAIL_STATUS_EXCLUDED
+            );
+            $allResolved = $detailStatuses->every(
+                fn ($status): bool => in_array((string) $status, ['2', self::DETAIL_STATUS_EXCLUDED], true)
+            );
+            $operationStatus = $allExcluded
+                ? self::DETAIL_STATUS_EXCLUDED
+                : ($allResolved ? '2' : '1');
+
+            DB::table('operacion')
+                ->where('idoperacion', $operation->idoperacion)
+                ->update(['estado' => $operationStatus]);
+        });
     }
 
     /**
@@ -446,7 +524,10 @@ class OperacionesProgramacionService
                 ]);
             }
             $quoteNumbers = $this->quoteNumbers((string) ($ticket->pedidoReferencia ?? ''));
-            $assignmentRows = $this->serviceAssignmentsForTicket($ticket, $quoteNumbers);
+            $assignmentRows = $this->withoutVista6ExcludedAssignments(
+                $this->serviceAssignmentsForTicket($ticket, $quoteNumbers),
+                $ticket
+            );
             $assignments = collect($assignmentRows)
                 ->keyBy(fn (array $assignment): string => $this->assignmentIdentity($assignment));
             $registeredAssignments = collect($this->publicServiceAssignments(
@@ -571,10 +652,7 @@ class OperacionesProgramacionService
                     : 'Se registraron los servicios seleccionados.',
                 'completed' => $allRegistered,
                 'operation_status' => $operationStatus,
-                'assignments' => $this->publicServiceAssignments(
-                    $this->serviceAssignmentsForTicket($ticket, $quoteNumbers),
-                    $this->registeredServiceRows($operationId)
-                ),
+                'assignments' => $this->publicServiceAssignments($assignmentRows, $this->registeredServiceRows($operationId)),
                 'registered' => $this->registeredServiceRows($operationId),
             ];
         });
@@ -612,7 +690,10 @@ class OperacionesProgramacionService
             }
 
             $quoteNumbers = $this->quoteNumbers((string) ($ticket->pedidoReferencia ?? ''));
-            $assignmentRows = $this->serviceAssignmentsForTicket($ticket, $quoteNumbers);
+            $assignmentRows = $this->withoutVista6ExcludedAssignments(
+                $this->serviceAssignmentsForTicket($ticket, $quoteNumbers),
+                $ticket
+            );
             $assignments = collect($assignmentRows)
                 ->keyBy(fn (array $assignment): string => $this->assignmentIdentity($assignment));
             $startAt = Carbon::parse($request['fechaHoraInicio']);
@@ -665,7 +746,7 @@ class OperacionesProgramacionService
                     ->where('detalleCotizacion_iddetalleCotizacion', $serviceId)
                     ->where('vehiculo_placa', $plate)
                     ->where('assignment', $assignment['assignment_key']);
-                if ($matchingAssignments->count() === 1) {
+                if ($matchingAssignments->keys()->first() === $key) {
                     $existingDetails->orWhere(function ($legacyQuery) use ($operationId, $serviceId, $plate): void {
                         $legacyQuery->where('operacion_idoperacion', $operationId)
                             ->where('detalleCotizacion_iddetalleCotizacion', $serviceId)
@@ -683,9 +764,11 @@ class OperacionesProgramacionService
                         'services' => 'Solo se pueden reprogramar servicios que ya estén registrados.',
                     ]);
                 }
-                if ($existingDetails->contains(fn (object $detail): bool => (string) $detail->estado === '2')) {
+                if ($existingDetails->contains(
+                    fn (object $detail): bool => ! in_array((string) $detail->estado, ['0', '1'], true)
+                )) {
                     throw ValidationException::withMessages([
-                        'services' => 'No se puede reprogramar un servicio que ya fue finalizado.',
+                        'services' => 'Solo se pueden reprogramar servicios Programados o En proceso.',
                     ]);
                 }
 
@@ -753,10 +836,7 @@ class OperacionesProgramacionService
             return [
                 'message' => 'Se actualizaron los servicios reprogramados.',
                 'completed' => true,
-                'assignments' => $this->publicServiceAssignments(
-                    $this->serviceAssignmentsForTicket($ticket, $quoteNumbers),
-                    $registered
-                ),
+                'assignments' => $this->publicServiceAssignments($assignmentRows, $registered),
                 'registered' => $registered,
             ];
         });
@@ -821,7 +901,9 @@ class OperacionesProgramacionService
         string $plate,
         string $status,
         bool $validateTechnicianAvailability = true,
-        ?string $requestedAssignmentKey = null
+        ?string $requestedAssignmentKey = null,
+        array $requestedDetailIds = [],
+        ?string $requestedUnitKey = null
     ): array {
         return DB::transaction(function () use (
             $operationId,
@@ -829,7 +911,9 @@ class OperacionesProgramacionService
             $plate,
             $status,
             $validateTechnicianAvailability,
-            $requestedAssignmentKey
+            $requestedAssignmentKey,
+            $requestedDetailIds,
+            $requestedUnitKey
         ): array {
             $operation = DB::table('operacion')
                 ->where('idoperacion', $operationId)
@@ -857,8 +941,20 @@ class OperacionesProgramacionService
                     'status' => 'No se puede modificar el estado porque la gestión ya completó la Vista 6.',
                 ]);
             }
+            $persistedUnits = [];
+            if ($requestedUnitKey !== null && trim($requestedUnitKey) !== '') {
+                $decodedTempData = json_decode((string) ($ticket->temp_data ?? ''), true);
+                $persistedUnits = array_fill_keys(
+                    array_map('strval', array_keys((array) ($decodedTempData['persisted_units'] ?? []))),
+                    true
+                );
+            }
+            $isRequestedUnitPersisted = $requestedUnitKey !== null
+                && isset($persistedUnits[trim($requestedUnitKey)]);
             $persistedPlates = $this->persistedPlateLookup((string) ($ticket->temp_data ?? ''));
-            if (isset($persistedPlates[mb_strtoupper(trim($plate))])) {
+            if ($isRequestedUnitPersisted
+                || ($requestedUnitKey === null
+                    && isset($persistedPlates[mb_strtoupper(trim($plate))]))) {
                 throw ValidationException::withMessages([
                     'status' => 'No se puede modificar el estado de un vehículo que ya se guardó en la Vista 6.',
                 ]);
@@ -907,6 +1003,9 @@ class OperacionesProgramacionService
                 ->where('vehiculo_placa', $plate);
             if ($requestedAssignmentKey !== null && trim($requestedAssignmentKey) !== '') {
                 $detailIds->where('assignment', trim($requestedAssignmentKey));
+            }
+            if ($requestedDetailIds !== []) {
+                $detailIds->whereIn('iddetalleOperacion', $requestedDetailIds);
             }
             $detailIds = $detailIds->lockForUpdate()
                 ->get([
@@ -1046,6 +1145,166 @@ class OperacionesProgramacionService
                     'services' => 'No puedes completar la Vista 6: finaliza todos los servicios programados.',
                 ]);
             }
+        });
+    }
+
+    /**
+     * @return array{message: string, operation_status: string, assignments: array<int, array<string, mixed>>, registered: array<int, array<string, mixed>>}
+     */
+    public function deleteServiceAssignment(
+        int $operationId,
+        int $serviceId,
+        string $plate,
+        ?string $requestedAssignmentKey = null
+    ): array {
+        return DB::transaction(function () use ($operationId, $serviceId, $plate, $requestedAssignmentKey): array {
+            $operation = DB::table('operacion')
+                ->where('idoperacion', $operationId)
+                ->lockForUpdate()
+                ->first(['idoperacion', 'ticket_idticket', 'estado']);
+
+            if (! $operation) {
+                abort(404, 'No se encontró la operación solicitada.');
+            }
+            if (! in_array((string) $operation->estado, ['0', '1'], true)) {
+                throw ValidationException::withMessages([
+                    'operation_id' => 'Solo se puede eliminar una programación en estado Programado o En proceso.',
+                ]);
+            }
+
+            $ticket = DB::table('ticket')
+                ->where('idticket', $operation->ticket_idticket)
+                ->lockForUpdate()
+                ->first(['idticket', 'pedidoReferencia', 'temp_data']);
+
+            if (! $ticket) {
+                throw ValidationException::withMessages([
+                    'operation_id' => 'No se encontró el ticket asociado a la operación.',
+                ]);
+            }
+            if ($this->isLatestVistaSixComplete((int) $ticket->idticket)) {
+                throw ValidationException::withMessages([
+                    'operation_id' => 'No se puede eliminar la programación porque el ticket ya completó la Vista 6.',
+                ]);
+            }
+
+            $normalizedPlate = mb_strtoupper(trim($plate));
+            $persistedPlates = $this->persistedPlateLookup((string) ($ticket->temp_data ?? ''));
+            if (isset($persistedPlates[$normalizedPlate])) {
+                throw ValidationException::withMessages([
+                    'plate' => 'No se puede eliminar la programación de un vehículo que ya se guardó en la Vista 6.',
+                ]);
+            }
+
+            $quoteNumbers = $this->quoteNumbers((string) ($ticket->pedidoReferencia ?? ''));
+            $assignments = collect($this->withoutVista6ExcludedAssignments(
+                $this->serviceAssignmentsForTicket($ticket, $quoteNumbers),
+                $ticket
+            ))->keyBy(fn (array $assignment): string => $this->assignmentIdentity($assignment));
+            $matchingAssignments = $assignments->filter(
+                fn (array $assignment): bool => (int) $assignment['service_id'] === $serviceId
+                    && mb_strtoupper(trim((string) $assignment['plate'])) === $normalizedPlate
+            );
+            if ($matchingAssignments->isEmpty()) {
+                throw ValidationException::withMessages([
+                    'service_id' => 'El servicio y la placa no pertenecen a esta gestión.',
+                ]);
+            }
+
+            $requestedAssignmentKey = trim((string) $requestedAssignmentKey);
+            $assignmentIdentity = $requestedAssignmentKey !== ''
+                ? 'assignment|'.$requestedAssignmentKey
+                : $matchingAssignments->keys()->first();
+            if (! $matchingAssignments->has($assignmentIdentity)) {
+                throw ValidationException::withMessages([
+                    'assignment_key' => 'La asignación seleccionada ya no pertenece al servicio y la placa.',
+                ]);
+            }
+
+            $assignment = $matchingAssignments->get($assignmentIdentity);
+            $includeLegacyDetails = $matchingAssignments->keys()->first() === $assignmentIdentity;
+            $detailsQuery = DB::table('detalleOperacion')
+                ->where('operacion_idoperacion', $operationId)
+                ->where('detalleCotizacion_iddetalleCotizacion', $serviceId)
+                ->whereRaw('UPPER(TRIM(vehiculo_placa)) = ?', [$normalizedPlate]);
+            if (trim((string) ($assignment['assignment_key'] ?? '')) !== '') {
+                $detailsQuery->where(function ($query) use ($assignment, $includeLegacyDetails): void {
+                    $query->where('assignment', $assignment['assignment_key']);
+                    if ($includeLegacyDetails) {
+                        $query->orWhereNull('assignment');
+                    }
+                });
+            } else {
+                $detailsQuery->whereNull('assignment');
+            }
+
+            $detailColumns = [
+                'iddetalleOperacion',
+                'estado',
+            ];
+            $details = $detailsQuery
+                ->orderBy('iddetalleOperacion')
+                ->lockForUpdate()
+                ->get($detailColumns);
+            if ($details->isEmpty()) {
+                throw ValidationException::withMessages([
+                    'service_id' => 'No se encontró la programación que deseas eliminar.',
+                ]);
+            }
+            if ($details->contains(
+                fn (object $detail): bool => ! in_array((string) $detail->estado, ['0', '1'], true)
+            )) {
+                throw ValidationException::withMessages([
+                    'service_id' => 'Solo se puede eliminar una programación en estado Programado o En proceso.',
+                ]);
+            }
+
+            $detailIds = $details->pluck('iddetalleOperacion');
+            if (Schema::hasTable('evidencia')
+                && Schema::hasColumn('evidencia', 'detalleOperacion_iddetalleOperacion')) {
+                DB::table('evidencia')
+                    ->whereIn('detalleOperacion_iddetalleOperacion', $detailIds)
+                    ->delete();
+            }
+
+            if (Schema::hasTable('complementoOperacion')) {
+                DB::table('complementoOperacion')
+                    ->whereIn('detalleOperacion_iddetalleOperacion', $detailIds)
+                    ->delete();
+            }
+            DB::table('detalleOperacion')
+                ->whereIn('iddetalleOperacion', $detailIds)
+                ->delete();
+
+            $registered = $this->registeredServiceRows($operationId);
+            $publicAssignments = collect($this->publicServiceAssignments($assignments->all(), $registered));
+            $hasRegisteredAssignments = $publicAssignments->contains(
+                fn (array $item): bool => $item['registered']
+            );
+            $operationStatus = $hasRegisteredAssignments ? '1' : '0';
+            $dateRange = DB::table('detalleOperacion')
+                ->where('operacion_idoperacion', $operationId)
+                ->selectRaw('MIN(COALESCE(fechaHoraInicio, fechaHoraInicioProgramada)) as fechaHoraInicio, MAX(COALESCE(fechaHoraFin, fechaHoraFinProgramada)) as fechaHoraFin')
+                ->first();
+
+            DB::table('operacion')
+                ->where('idoperacion', $operationId)
+                ->update([
+                    'estado' => $operationStatus,
+                    'fechaHoraInicio' => $dateRange->fechaHoraInicio,
+                    'fechaHoraFin' => $dateRange->fechaHoraFin,
+                ]);
+
+            return [
+                'message' => 'Se eliminó la programación y el servicio volvió a quedar pendiente.',
+                'operation_status' => $operationStatus,
+                'schedule' => [
+                    'start' => $dateRange->fechaHoraInicio,
+                    'end' => $dateRange->fechaHoraFin,
+                ],
+                'assignments' => $this->publicServiceAssignments($assignments->all(), $registered),
+                'registered' => $registered,
+            ];
         });
     }
 
@@ -1449,6 +1708,25 @@ class OperacionesProgramacionService
         unset($assignment);
 
         return array_values($result);
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $assignments
+     * @return array<int, array<string, mixed>>
+     */
+    private function withoutVista6ExcludedAssignments(array $assignments, object $ticket): array
+    {
+        $tempData = json_decode((string) ($ticket->temp_data ?? ''), true);
+        $excludedPlates = TicketVista6Exclusions::plateLookup(
+            is_array($tempData) ? $tempData : []
+        );
+
+        return array_values(array_filter(
+            $assignments,
+            fn (array $assignment): bool => !isset(
+                $excludedPlates[mb_strtoupper(trim((string) ($assignment['plate'] ?? '')))]
+            )
+        ));
     }
 
     /**
@@ -1937,14 +2215,20 @@ class OperacionesProgramacionService
                         : ($detail->end !== null ? (string) $detail->end : null))
                     ->filter()
                     ->max();
+                $allExcluded = $scheduleDetails->isNotEmpty()
+                    && $scheduleDetails->every(
+                        fn (object $detail): bool => (string) $detail->estado === self::DETAIL_STATUS_EXCLUDED
+                    );
                 $allFinalized = $scheduleDetails->isNotEmpty()
                     && $scheduleDetails->every(fn (object $detail): bool => (string) $detail->estado === '2');
                 $allScheduled = $scheduleDetails->isNotEmpty()
                     && $scheduleDetails->every(fn (object $detail): bool => (string) $detail->estado === '0');
                 $isFuture = $start !== null
                     && Carbon::parse($start)->toDateString() > Carbon::today()->toDateString();
-                $status = $allFinalized ? 'Finalizado' : ($allScheduled && $isFuture ? 'Programado' : 'En proceso');
-                $statusCode = $allFinalized ? '2' : ($allScheduled && $isFuture ? '0' : '1');
+                $status = $allExcluded
+                    ? 'Excluido'
+                    : ($allFinalized ? 'Finalizado' : ($allScheduled && $isFuture ? 'Programado' : 'En proceso'));
+                $statusCode = $allExcluded ? self::DETAIL_STATUS_EXCLUDED : ($allFinalized ? '2' : ($allScheduled && $isFuture ? '0' : '1'));
 
                 return [
                     'assignment_key' => trim((string) ($first->assignment_key ?? '')) ?: null,

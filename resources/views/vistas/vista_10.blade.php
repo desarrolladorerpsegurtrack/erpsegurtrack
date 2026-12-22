@@ -109,9 +109,20 @@
                     </h2>
                     <p class="mb-3 text-sm text-slate-600">Selecciona los vehículos que avanzan a la siguiente vista. Los demás quedarán pendientes.</p>
                     @php
+                        $persistedNiaPlates = collect(data_get(
+                            $tempData ?? [],
+                            'operation_13.view_10.selected_vehicle_plates',
+                            []
+                        ))
+                            ->filter(fn ($plate) => is_scalar($plate))
+                            ->map(fn ($plate) => mb_strtoupper(trim((string) $plate)))
+                            ->filter()
+                            ->unique()
+                            ->values()
+                            ->all();
                         $selectedNiaPlates = old(
                             'operation_13_selected_plates',
-                            data_get($tempData ?? [], 'operation_13.view_10.selected_vehicle_plates', [])
+                            $persistedNiaPlates
                         );
                         $selectedNiaPlates = is_array($selectedNiaPlates)
                             ? array_values(array_filter(array_map(
@@ -141,7 +152,13 @@
                                 </thead>
                                 <tbody>
                                     @forelse($accessoryInstallationReviewRows ?? [] as $assignment)
-                                        <tr class="border-t border-slate-300 bg-white">
+                                        @php
+                                            $niaPlateKey = mb_strtoupper(trim((string) $assignment['vehicle_plate']));
+                                            $confirmationStatus = in_array($niaPlateKey, $persistedNiaPlates, true)
+                                                ? 'confirmed'
+                                                : 'pending';
+                                        @endphp
+                                        <tr class="border-t border-slate-300 {{ in_array($niaPlateKey, $persistedNiaPlates, true) ? 'confirmation-row-confirmed' : 'bg-white' }}">
                                             <td class="px-2 py-4 text-center">
                                                 <input type="checkbox" data-row-completion-item form="ticket-flow-form"
                                                     name="operation_13_selected_plates[]"
@@ -153,6 +170,7 @@
                                             </td>
                                             <td class="break-words px-4 py-3 font-semibold text-slate-900">
                                                 {{ $assignment['vehicle_plate'] }}
+                                                @include('vistas._confirmation_status', ['confirmationStatus' => $confirmationStatus])
                                             </td>
                                             <td class="break-words px-4 py-3 text-slate-900">
                                                 {{ $assignment['platform'] ?: 'Sin plataforma' }}

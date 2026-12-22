@@ -104,9 +104,20 @@
                         Resumen de Asignaciones
                     </h2>
                     @php
+                        $persistedNiaPlates = collect(data_get(
+                            $tempData ?? [],
+                            'operation_13.view_11.selected_vehicle_plates',
+                            []
+                        ))
+                            ->filter(fn ($plate) => is_scalar($plate))
+                            ->map(fn ($plate) => mb_strtoupper(trim((string) $plate)))
+                            ->filter()
+                            ->unique()
+                            ->values()
+                            ->all();
                         $selectedNiaPlates = old(
                             'operation_13_selected_plates',
-                            data_get($tempData ?? [], 'operation_13.view_11.selected_vehicle_plates', [])
+                            $persistedNiaPlates
                         );
                         $selectedNiaPlates = is_array($selectedNiaPlates)
                             ? array_values(array_filter(array_map(
@@ -146,8 +157,12 @@
                                                 ->contains(fn ($component) => empty($component['downloadUrl']));
                                             $isNiaPartialLocked = !$isNiaFuelCsvPending
                                                 && in_array($niaPlateKey, $selectedNiaPlates, true);
+                                            $confirmationStatus = !$isNiaFuelCsvPending
+                                                && in_array($niaPlateKey, $persistedNiaPlates, true)
+                                                ? 'confirmed'
+                                                : 'pending';
                                         @endphp
-                                        <tr class="border-t border-slate-300 bg-white" data-fuel-row="{{ $niaPlateKey }}"
+                                        <tr class="border-t border-slate-300 {{ !$isNiaFuelCsvPending && in_array($niaPlateKey, $persistedNiaPlates, true) ? 'confirmation-row-confirmed' : 'bg-white' }}" data-fuel-row="{{ $niaPlateKey }}"
                                             data-nia-partial-locked-row="{{ $isNiaPartialLocked ? 'true' : 'false' }}">
                                             <td class="px-2 py-4 text-center">
                                                 @if(($partialMode ?? false) && $isNiaPartialLocked)
@@ -166,7 +181,10 @@
                                                     <div class="mt-2 text-xs font-medium text-danger" data-fuel-pending-label>CSV pendiente</div>
                                                 @endif
                                             </td>
-                                            <td class="break-words px-4 py-3 font-semibold text-slate-900">{{ $assignment['vehicle_plate'] }}</td>
+                                            <td class="break-words px-4 py-3 font-semibold text-slate-900">
+                                                {{ $assignment['vehicle_plate'] }}
+                                                @include('vistas._confirmation_status', ['confirmationStatus' => $confirmationStatus])
+                                            </td>
                                             <td class="break-words px-4 py-3 text-slate-900">{{ $assignment['platform'] ?: 'Sin plataforma' }}</td>
                                             <td class="px-4 py-3 align-top text-slate-900">
                                                 @forelse($assignment['services'] ?? [] as $service)

@@ -1176,7 +1176,8 @@ class TicketsController extends Controller
                     || ($rowState['persistedCompleted'] > 0 && $rowState['missing'] > 0))) {
                 $missingRows = $rowState['missing'];
                 $hasPartialProgress = $missingRows > 0
-                    && TicketFlowProgress::hasCompletedRows($rowState);
+                    && (TicketFlowProgress::hasCompletedRows($rowState)
+                        || ($vistaId === 5 && (int) ($rowState['pending'] ?? 0) > 0));
                 if ($missingRows > 0) {
                     $isComplete = false;
                 }
@@ -1477,7 +1478,7 @@ class TicketsController extends Controller
             ->map(fn ($id): int => (int) $id)
             ->all();
 
-        foreach (['row_completion', 'row_completion_saved', 'row_completion_users'] as $field) {
+        foreach (['row_completion', 'row_completion_saved', 'row_completion_users', 'row_completion_pending'] as $field) {
             foreach ($laterVistaIds as $laterVistaId) {
                 unset($tempData[$field][$laterVistaId], $tempData[$field][(string) $laterVistaId]);
             }
@@ -2638,6 +2639,7 @@ class TicketsController extends Controller
         $fuelCsvFiles = [];
         $fuelCsvPendingPlates = [];
         $fuelAssignmentStatusLookup = [];
+        $fuelAssignmentPlateLookup = [];
         $fuelViewData = [];
         if ($vistaId === 6) {
             $fuelViewData = $this->ticketsService->buildShowExtraData($ticket, 6, $ticketId);
@@ -2645,8 +2647,11 @@ class TicketsController extends Controller
             $fuelCsvFiles = $fuelCsvService->availableFiles($ticketId, $fuelRequirements, $storedTempData);
             $fuelCsvPendingPlates = $fuelCsvService->platesMissingCsv($fuelRequirements, $fuelCsvFiles);
             foreach ($fuelViewData['programmedAssignments'] ?? [] as $assignment) {
-                $fuelAssignmentStatusLookup[(string) ($assignment['completion_key'] ?? '')] =
-                    (string) ($assignment['status'] ?? '');
+                $assignmentKey = (string) ($assignment['completion_key'] ?? '');
+                $fuelAssignmentStatusLookup[$assignmentKey] = (string) ($assignment['status'] ?? '');
+                $fuelAssignmentPlateLookup[$assignmentKey] = mb_strtoupper(
+                    trim((string) ($assignment['plate'] ?? ''))
+                );
             }
         }
         $pendingVista6Exclusions = [];
@@ -2676,6 +2681,9 @@ class TicketsController extends Controller
                 $plate = is_array($assignment)
                     ? mb_strtoupper(trim((string) ($assignment['plate'] ?? '')))
                     : '';
+                $assignmentUnitKey = is_array($assignment)
+                    ? (string) ($assignment['unit_key'] ?? '')
+                    : '';
                 if ($assignmentKey === ''
                     || !isset($activeKeys[$assignmentKey])
                     || !is_array($assignment)
@@ -2686,7 +2694,9 @@ class TicketsController extends Controller
                         'vistaId' => 6,
                     ] + $returnQuery)->with('error', 'Revisa el comentario y la fila seleccionada para excluir.');
                 }
-                if (isset($persistedKeys[$assignmentKey]) || ($plate !== '' && isset($persistedKeys[$plate]))) {
+                if (($assignmentUnitKey !== '' && isset($persistedUnits[$assignmentUnitKey]))
+                    || isset($persistedKeys[$assignmentKey])
+                    || ($assignmentUnitKey === '' && $plate !== '' && isset($persistedKeys[$plate]))) {
                     return redirect()->route('modules.tickets.show.vista', [
                         'ticketId' => $ticketId,
                         'vistaId' => 6,
@@ -2694,18 +2704,24 @@ class TicketsController extends Controller
                 }
 
                 $unitKeys = [];
-                foreach ((array) ($storedTempData['placas'] ?? []) as $equipmentId => $plates) {
-                    if (!is_array($plates)) {
-                        continue;
+                if ($assignmentUnitKey !== '') {
+                    if (!isset($persistedUnits[$assignmentUnitKey])) {
+                        $unitKeys[] = $assignmentUnitKey;
                     }
-                    foreach ($plates as $unitIndex => $unitPlate) {
-                        if (!is_scalar($unitPlate)
-                            || mb_strtoupper(trim((string) $unitPlate)) !== $plate) {
+                } else {
+                    foreach ((array) ($storedTempData['placas'] ?? []) as $equipmentId => $plates) {
+                        if (!is_array($plates)) {
                             continue;
                         }
-                        $unitKey = (string) $equipmentId . ':' . (string) $unitIndex;
-                        if (!isset($persistedUnits[$unitKey])) {
-                            $unitKeys[] = $unitKey;
+                        foreach ($plates as $unitIndex => $unitPlate) {
+                            if (!is_scalar($unitPlate)
+                                || mb_strtoupper(trim((string) $unitPlate)) !== $plate) {
+                                continue;
+                            }
+                            $unitKey = (string) $equipmentId . ':' . (string) $unitIndex;
+                            if (!isset($persistedUnits[$unitKey])) {
+                                $unitKeys[] = $unitKey;
+                            }
                         }
                     }
                 }
@@ -2727,8 +2743,34 @@ class TicketsController extends Controller
         }
         $vista6StatusUpdates = [];
         $vista6FinalizedKeys = array_values((array) ($rowSnapshot['completedKeys'] ?? []));
+        $storedVista6Exclusions = TicketVista6Exclusions::assignments($storedTempData);
+        $currentAssignmentKeysByLegacyKey = [];
+        foreach ($fuelViewData['programmedAssignments'] ?? [] as $assignment) {
+            $currentKey = (string) ($assignment['completion_key'] ?? '');
+            $plate = mb_strtoupper(trim((string) ($assignment['plate'] ?? '')));
+            if ($currentKey === '' || $plate === '') {
+                continue;
+            }
+            $currentAssignmentKeysByLegacyKey[$plate][] = $currentKey;
+            foreach ((array) ($assignment['service_ids'] ?? []) as $serviceId) {
+                $currentAssignmentKeysByLegacyKey[(string) $serviceId . '|' . $plate][] = $currentKey;
+            }
+        }
+        $normalizedStoredVista6ExclusionKeys = [];
+        foreach ($storedVista6Exclusions as $excludedKey => $excludedAssignment) {
+            $excludedKey = (string) $excludedKey;
+            if (in_array($excludedKey, (array) ($rowSnapshot['keys'] ?? []), true)) {
+                $normalizedStoredVista6ExclusionKeys[] = $excludedKey;
+                continue;
+            }
+            $legacyPlate = mb_strtoupper(trim((string) ($excludedAssignment['plate'] ?? $excludedKey)));
+            $normalizedStoredVista6ExclusionKeys = array_merge(
+                $normalizedStoredVista6ExclusionKeys,
+                $currentAssignmentKeysByLegacyKey[$legacyPlate] ?? []
+            );
+        }
         $vista6ExcludedAssignmentKeys = array_values(array_unique(array_merge(
-            array_keys(TicketVista6Exclusions::assignments($storedTempData)),
+            $normalizedStoredVista6ExclusionKeys,
             array_keys($pendingVista6Exclusions)
         )));
         $vista6FinalizedKeys = array_values(array_unique(array_merge(
@@ -2768,8 +2810,7 @@ class TicketsController extends Controller
                 }
 
                 $shouldBeFinalized = $status === '2';
-                [, $assignmentPlate] = array_pad(explode('|', $assignmentKey, 2), 2, '');
-                $normalizedPlate = mb_strtoupper(trim($assignmentPlate));
+                $normalizedPlate = $fuelAssignmentPlateLookup[$assignmentKey] ?? '';
                 if ($shouldBeFinalized && isset($fuelCsvPendingPlates[$normalizedPlate])) {
                     $shouldBeFinalized = false;
                     $submittedStatuses[$assignmentKey] = '1';
@@ -2963,6 +3004,7 @@ class TicketsController extends Controller
         }
 
         $blockedFuelCsvRows = [];
+        $fuelPendingSelectionChanged = false;
         if ($vistaId === 5) {
             $fuelViewData = $this->ticketsService->buildShowExtraData($ticket, 5, $ticketId);
             $fuelRequirements = $fuelCsvService->requirements($fuelViewData);
@@ -2980,14 +3022,31 @@ class TicketsController extends Controller
                     $fuelCsvFiles
                 );
                 $blockedFuelCsvRows = array_values(array_intersect($selectedRows, $missingFuelRows));
-                if ($blockedFuelCsvRows !== []) {
+                if ($request->exists('row_completion_present') || $request->exists('row_completion.5')) {
+                    $storedPendingRows = array_values(array_unique(array_map(
+                        'strval',
+                        array_filter((array) data_get($storedTempData, 'row_completion_pending.5', []), 'is_scalar')
+                    )));
+                    $currentPendingRows = $blockedFuelCsvRows;
+                    sort($storedPendingRows);
+                    sort($currentPendingRows);
+                    $fuelPendingSelectionChanged = $storedPendingRows !== $currentPendingRows;
+
                     $rowCompletion = $request->input('row_completion', []);
-                    $rowCompletion[5] = array_values(array_diff($selectedRows, $blockedFuelRows));
-                    $request->merge(['row_completion' => $rowCompletion]);
-                    $request->session()->flash(
-                        'warning',
-                        'Las filas con combustible permanecen pendientes hasta cargar sus archivos CSV.'
-                    );
+                    $rowCompletion[5] = array_values(array_diff($selectedRows, $blockedFuelCsvRows));
+                    $pendingRowSelections = $request->input('row_completion_pending', []);
+                    $pendingRowSelections = is_array($pendingRowSelections) ? $pendingRowSelections : [];
+                    $pendingRowSelections[5] = $blockedFuelCsvRows;
+                    $request->merge([
+                        'row_completion' => $rowCompletion,
+                        'row_completion_pending' => $pendingRowSelections,
+                    ]);
+                    if ($blockedFuelCsvRows !== []) {
+                        $request->session()->flash(
+                            'warning',
+                            'Las filas con combustible permanecen pendientes hasta cargar sus archivos CSV.'
+                        );
+                    }
                 }
             }
         }
@@ -3212,6 +3271,11 @@ class TicketsController extends Controller
                         ->route('modules.tickets', $returnQuery)
                         ->with('success', 'Avance parcial guardado.');
                 }
+                if ($vistaId === 5 && $blockedFuelCsvRows !== [] && $selectedRows === []) {
+                    return redirect()
+                        ->route('modules.tickets', $returnQuery)
+                        ->with('success', 'Avance parcial guardado. Las filas con combustible siguen pendientes hasta cargar sus archivos CSV.');
+                }
 
                 $updatedTicket = DB::table('ticket')->where('idticket', $ticketId)->first();
                 $updatedProgress = $updatedTicket
@@ -3322,6 +3386,7 @@ class TicketsController extends Controller
         }
         if ($isPartialSave
             && !($vistaId === 5 && $request->hasFile('combustible_csv'))
+            && !($vistaId === 5 && ($blockedFuelCsvRows !== [] || $fuelPendingSelectionChanged))
             && !$this->hasPartialSaveChanges(
             $request,
             $storedTempData,
@@ -4431,6 +4496,19 @@ class TicketsController extends Controller
                         $currentUser,
                         $partialEditableFields
                     );
+                    if ($vistaId === 6
+                        && !$isEditSave
+                        && !$isPartialSave
+                        && !$isStatusOnlyVista6Save
+                        && in_array($action, ['complete', 'confirm', 'next', 'save', 'finish'], true)) {
+                        $data = $this->applyConfirmedVista6VehicleChanges(
+                            $request,
+                            $ticketId,
+                            $ticket,
+                            $data,
+                            $viewData
+                        );
+                    }
                     if ($vistaId === 6 && $pendingVista6Exclusions !== []) {
                         $data['vista6_excluded_assignments'] = array_replace(
                             TicketVista6Exclusions::assignments($data),
@@ -4444,6 +4522,12 @@ class TicketsController extends Controller
                         DB::table('ticket')->where('idticket', $ticketId)->update([
                             'temp_data' => json_encode($data, JSON_UNESCAPED_UNICODE),
                         ]);
+                    }
+                    if ($vistaId === 6 && !$isEditSave && !$isPartialSave) {
+                        $programacionService->excludeVista6Assignments(
+                            $ticketId,
+                            TicketVista6Exclusions::assignments($data)
+                        );
                     }
                     if ($vistaId === 1) {
                         $data['contacto_general_id'] = $selectedContactoId;
@@ -5067,7 +5151,11 @@ class TicketsController extends Controller
                     'intval',
                     (array) ($assignment['service_ids'] ?? [$assignment['service_id'] ?? 0])
                 )));
-                if ($plate === '' || $serviceIds === []) {
+                $detailIds = array_values(array_filter(array_map(
+                    'intval',
+                    (array) ($assignment['detail_ids'] ?? [])
+                )));
+                if ($plate === '' || $serviceIds === [] || $detailIds === []) {
                     throw ValidationException::withMessages([
                         'status' => 'La selección de estado de los servicios no es válida.',
                     ]);
@@ -5079,7 +5167,12 @@ class TicketsController extends Controller
                         $serviceId,
                         $plate,
                         $status,
-                        $status !== '1'
+                        $status !== '1',
+                        null,
+                        $detailIds,
+                        preg_match('/^\d+:\d+$/', (string) ($assignment['unit_key'] ?? '')) === 1
+                            ? (string) $assignment['unit_key']
+                            : null
                     );
                 }
                 continue;
@@ -6154,6 +6247,7 @@ class TicketsController extends Controller
         $programmedKeys = [];
         $pendingProgrammedKeys = [];
         $completeProgrammedKeys = [];
+        $legacyProgrammedKeyMap = [];
         $excludedProgrammedKeys = array_fill_keys(
             array_keys(TicketVista6Exclusions::assignments($tempData)),
             true
@@ -6176,15 +6270,32 @@ class TicketsController extends Controller
                 $programmedKeys[] = $key;
                 $programmedAssignmentsByKey[$key] = $assignment;
                 $plateKey = mb_strtoupper(trim((string) ($assignment['plate'] ?? '')));
+                if ($plateKey !== '') {
+                    $legacyProgrammedKeyMap[$plateKey][] = $key;
+                    foreach ((array) ($assignment['service_ids'] ?? []) as $serviceId) {
+                        $legacyProgrammedKeyMap[(string) $serviceId . '|' . $plateKey][] = $key;
+                    }
+                }
                 if ((string) ($assignment['status'] ?? '') === 'Finalizado'
                     && !isset($fuelCsvPendingPlates[$plateKey])) {
                     $completeProgrammedKeys[] = $key;
                 }
             }
-            $persistedProgrammedKeys = array_fill_keys(
+            $legacyPersistedProgrammedKeys = array_fill_keys(
                 $this->persistedProgrammedAssignmentKeys($tempData),
                 true
             );
+            $persistedProgrammedKeys = [];
+            foreach ($programmedAssignmentsByKey as $key => $assignment) {
+                $unitKey = (string) ($assignment['unit_key'] ?? '');
+                $plateKey = mb_strtoupper(trim((string) ($assignment['plate'] ?? '')));
+                $isPersisted = $unitKey !== ''
+                    ? isset($persistedUnitKeys[$unitKey])
+                    : isset($legacyPersistedProgrammedKeys[$key]) || isset($legacyPersistedProgrammedKeys[$plateKey]);
+                if ($isPersisted) {
+                    $persistedProgrammedKeys[$key] = true;
+                }
+            }
             $pendingProgrammedKeys = array_values(array_filter(
                 $programmedKeys,
                 fn (string $key): bool => !isset($persistedProgrammedKeys[$key])
@@ -6257,12 +6368,26 @@ class TicketsController extends Controller
             if ($vistaId === 6) {
                 $rawSelected = array_merge(
                     $rawSelected,
-                    array_values(array_intersect($expected, array_keys($excludedProgrammedKeys)))
+                    array_keys($excludedProgrammedKeys)
                 );
             }
             $rawSelected = array_values(array_unique(array_filter(
                 array_map('strval', array_filter($rawSelected, 'is_scalar'))
             )));
+            if ($vistaId === 6) {
+                $normalizedSelected = [];
+                foreach ($rawSelected as $key) {
+                    if (isset($programmedAssignmentsByKey[$key])) {
+                        $normalizedSelected[] = $key;
+                    } else {
+                        $normalizedSelected = array_merge(
+                            $normalizedSelected,
+                            $legacyProgrammedKeyMap[$key] ?? []
+                        );
+                    }
+                }
+                $rawSelected = array_values(array_unique($normalizedSelected));
+            }
             $persistedCompleted = $vistaId === 6
                 ? count(array_intersect($programmedKeys, array_keys($persistedProgrammedKeys)))
                 : ($isSaved
@@ -6273,6 +6398,15 @@ class TicketsController extends Controller
                 $rawSelected,
                 fn (string $key): bool => isset($expectedLookup[$key])
             )));
+            $pendingRows = [];
+            if ($vistaId === 5) {
+                $pendingRows = $tempData['row_completion_pending'][5] ?? [];
+                $pendingRows = is_array($pendingRows) ? $pendingRows : [];
+                $pendingRows = array_values(array_unique(array_filter(
+                    array_map('strval', array_filter($pendingRows, 'is_scalar')),
+                    fn (string $key): bool => isset($expectedLookup[$key])
+                )));
+            }
             if (in_array($vistaId, [1, 2, 3, 4, 5], true)) {
                 $selectedEquipmentKeysByVista[$vistaId] = $selected;
             }
@@ -6288,6 +6422,7 @@ class TicketsController extends Controller
                 'completed' => $completed,
                 'persistedCompleted' => $persistedCompleted,
                 'missing' => max(0, $total - $completed),
+                'pending' => count($pendingRows),
             ];
         }
 
@@ -6306,20 +6441,8 @@ class TicketsController extends Controller
                 $eligibleProgrammedKeys = [];
                 foreach ($selectedEquipmentKeysByVista[$sourceVistaId] ?? [] as $unitKey) {
                     [$detailId, $unitIndex] = array_pad(explode(':', (string) $unitKey, 2), 2, '');
-                    $plate = mb_strtoupper(trim((string) ($tempData['placas'][$detailId][$unitIndex] ?? '')));
-                    if ($plate === '') {
-                        continue;
-                    }
-                    if (isset($programmedAssignmentsByKey[$plate])) {
-                        $eligibleProgrammedKeys[$plate] = true;
-                    }
-                    $plans = $tempData['planes'][$detailId][$unitIndex] ?? [];
-                    foreach (is_array($plans) ? $plans : [$plans] as $plan) {
-                        [$serviceId] = array_pad(explode('_', (string) $plan, 2), 2, '');
-                        $key = $serviceId . '|' . $plate;
-                        if ($serviceId !== '' && isset($programmedAssignmentsByKey[$key])) {
-                            $eligibleProgrammedKeys[$key] = true;
-                        }
+                    if (isset($programmedAssignmentsByKey[$unitKey])) {
+                        $eligibleProgrammedKeys[$unitKey] = true;
                     }
                 }
 
@@ -6387,7 +6510,8 @@ class TicketsController extends Controller
                 $progress[(int) $rule->idflujoregla] = self::HISTORIAL_RESULT_COMPLETADO;
             } elseif ($snapshot['missing'] > 0 && ($snapshot['saved'] || $snapshot['completed'] > 0)) {
                 $progress[(int) $rule->idflujoregla] = $snapshot['saved']
-                    && TicketFlowProgress::hasCompletedRows($snapshot)
+                    && (TicketFlowProgress::hasCompletedRows($snapshot)
+                        || ($vistaId === 5 && (int) ($snapshot['pending'] ?? 0) > 0))
                     ? 'parcial'
                     : self::HISTORIAL_RESULT_PENDIENTE;
             }
@@ -6864,7 +6988,9 @@ class TicketsController extends Controller
                 : null;
             $vista5Started = in_array($vista5Progress, ['completado', 'finalizado', 'parcial'], true);
             $vista4Started = in_array($vista4Progress, ['completado', 'finalizado', 'parcial'], true);
-            if (!$vista5Started || !$vista4Started) {
+            if (!$vista5Started
+                || !$vista4Started
+                || ($vista5Progress === 'parcial' && $vista4Progress === 'parcial')) {
                 return false;
             }
         }
@@ -7205,6 +7331,645 @@ class TicketsController extends Controller
         return null;
     }
 
+    /**
+     * Apply vehicle choices only for Vista 6 rows the operator is confirming.
+     *
+     * @param array<string, mixed> $tempData
+     * @param array<string, mixed> $viewData
+     * @return array<string, mixed>
+     */
+    private function applyConfirmedVista6VehicleChanges(
+        Request $request,
+        int $ticketId,
+        object $ticket,
+        array $tempData,
+        array &$viewData
+    ): array {
+        $changes = $request->input('vista6_vehicle_changes', []);
+        if (!is_array($changes) || $changes === []) {
+            return $tempData;
+        }
+
+        $assignmentsByUnit = [];
+        foreach ($viewData['programmedAssignments'] ?? [] as $assignment) {
+            $unitKey = (string) ($assignment['unit_key'] ?? '');
+            if ($unitKey !== '') {
+                $assignmentsByUnit[$unitKey] = $assignment;
+            }
+        }
+        $selectedRows = array_map('strval', (array) $request->input('row_completion.6', []));
+        $statuses = $request->input('assignment_status', []);
+        if (!is_array($statuses)) {
+            $statuses = [];
+        }
+        $operationId = (int) data_get($viewData, 'programmedOperation.id', 0);
+        $allowedClientIds = $this->allowedVehicleClientIdsForTicket($ticket);
+        $vehicles = is_array($tempData['vehiculos'] ?? null) ? array_values($tempData['vehiculos']) : [];
+
+        foreach ($changes as $unitKey => $change) {
+            $unitKey = (string) $unitKey;
+            if (!is_array($change)
+                || !preg_match('/^\d+:\d+$/', $unitKey)
+                || !isset($assignmentsByUnit[$unitKey])) {
+                throw ValidationException::withMessages([
+                    'vehicle' => 'La selección de vehículo no corresponde a una unidad válida.',
+                ]);
+            }
+
+            $assignment = $assignmentsByUnit[$unitKey];
+            $completionKey = (string) ($assignment['completion_key'] ?? '');
+            $previousPlate = mb_strtoupper(trim((string) ($change['previous_plate'] ?? '')), 'UTF-8');
+            $plate = mb_strtoupper(trim((string) ($change['plate'] ?? '')), 'UTF-8');
+            $type = (string) ($change['type'] ?? '');
+            if ($completionKey === ''
+                || !in_array($completionKey, $selectedRows, true)
+                || (string) ($statuses[$completionKey] ?? '') !== '2'
+                || $previousPlate === ''
+                || $plate === ''
+                || mb_strlen($plate, 'UTF-8') > 20
+                || mb_strtoupper(trim((string) ($assignment['plate'] ?? '')), 'UTF-8') !== $previousPlate
+                || $plate === $previousPlate && $type !== 'temporary') {
+                throw ValidationException::withMessages([
+                    'vehicle' => 'Confirma la fila como Finalizada antes de guardar el cambio de vehículo.',
+                ]);
+            }
+
+            [$equipmentId, $unitIndex] = explode(':', $unitKey, 2);
+            if (mb_strtoupper(trim((string) ($tempData['placas'][$equipmentId][$unitIndex] ?? '')), 'UTF-8')
+                !== $previousPlate) {
+                throw ValidationException::withMessages([
+                    'vehicle' => 'La unidad cambió desde que abriste Vista 6. Actualiza la página e inténtalo nuevamente.',
+                ]);
+            }
+
+            $detailIds = array_values(array_unique(array_filter(array_map(
+                'intval',
+                (array) ($assignment['detail_ids'] ?? [])
+            ), fn (int $id): bool => $id > 0)));
+            $unitServiceIds = [];
+            foreach ((array) ($tempData['planes'][$equipmentId][$unitIndex] ?? []) as $assignedService) {
+                [$serviceId] = array_pad(explode('_', (string) $assignedService, 2), 2, '');
+                if ($serviceId !== '' && ctype_digit($serviceId)) {
+                    $unitServiceIds[] = (int) $serviceId;
+                }
+            }
+            if ($operationId <= 0 || $detailIds === [] || $unitServiceIds === []) {
+                throw ValidationException::withMessages([
+                    'vehicle' => 'No se pudo identificar la programación de esta unidad.',
+                ]);
+            }
+
+            $details = DB::table('detalleOperacion')
+                ->where('operacion_idoperacion', $operationId)
+                ->whereIn('iddetalleOperacion', $detailIds)
+                ->whereRaw('UPPER(TRIM(vehiculo_placa)) = ?', [$previousPlate])
+                ->get(['iddetalleOperacion', 'detalleCotizacion_iddetalleCotizacion']);
+            if ($details->count() !== count($detailIds)
+                || $details->contains(fn ($detail): bool => !in_array(
+                    (int) $detail->detalleCotizacion_iddetalleCotizacion,
+                    $unitServiceIds,
+                    true
+                ))) {
+                throw ValidationException::withMessages([
+                    'vehicle' => 'La asignación cambió desde que abriste Vista 6. Actualiza la página e inténtalo nuevamente.',
+                ]);
+            }
+
+            if ($type === 'existing') {
+                $vehicle = DB::table('vehiculo')
+                    ->whereRaw('UPPER(TRIM(placa)) = ?', [$plate])
+                    ->whereIn('cliente_idcliente', $allowedClientIds)
+                    ->first();
+                if (!$vehicle) {
+                    throw ValidationException::withMessages([
+                        'vehicle' => 'Solo puedes seleccionar un vehículo existente de esta cotización o de su grupo.',
+                    ]);
+                }
+                $vehicleData = (array) $vehicle;
+            } elseif ($type === 'temporary') {
+                $validated = Validator::make($change, [
+                    'cliente_idcliente' => ['required', 'string', 'max:20', 'exists:cliente,idcliente'],
+                    'tipoUnidad_idtable1' => ['required', 'exists:tipovehiculo,idtipoVehiculo'],
+                    'anio' => ['nullable', 'integer', 'min:1900', 'max:2100'],
+                    'marca' => ['nullable', 'string', 'max:100'],
+                    'modelo' => ['nullable', 'string', 'max:100'],
+                    'color' => ['nullable', 'string', 'max:100'],
+                    'tracto' => ['nullable', 'in:Si,No'],
+                ])->validate();
+                if (!in_array((string) $validated['cliente_idcliente'], $allowedClientIds, true)) {
+                    throw ValidationException::withMessages([
+                        'vehicle' => 'Selecciona el cliente de esta cotización o uno de su grupo.',
+                    ]);
+                }
+                if (!collect($vehicles)->contains(fn ($vehicle): bool => is_array($vehicle)
+                    && mb_strtoupper(trim((string) ($vehicle['placa'] ?? '')), 'UTF-8') === $previousPlate)) {
+                    throw ValidationException::withMessages([
+                        'vehicle' => 'Solo puedes editar una placa temporal de esta gestión.',
+                    ]);
+                }
+                if ($plate !== $previousPlate
+                    && (DB::table('vehiculo')->whereRaw('UPPER(TRIM(placa)) = ?', [$plate])->exists()
+                        || isset(TicketTempDataReservations::reservedPlates($ticketId)[$plate])
+                        || collect($vehicles)->contains(fn ($vehicle): bool => is_array($vehicle)
+                            && mb_strtoupper(trim((string) ($vehicle['placa'] ?? '')), 'UTF-8') === $plate))) {
+                    throw ValidationException::withMessages([
+                        'vehicle' => 'La placa ya está registrada o reservada en otra gestión.',
+                    ]);
+                }
+                $vehicleData = [
+                    'placa' => $plate,
+                    'cliente_idcliente' => (string) $validated['cliente_idcliente'],
+                    'tipoUnidad_idtable1' => $validated['tipoUnidad_idtable1'],
+                    'anio' => $validated['anio'] ?? null,
+                    'marca' => $validated['marca'] ?? null,
+                    'modelo' => $validated['modelo'] ?? null,
+                    'color' => $validated['color'] ?? null,
+                    'tracto' => $validated['tracto'] ?? null,
+                ];
+            } else {
+                throw ValidationException::withMessages([
+                    'vehicle' => 'El tipo de cambio de vehículo no es válido.',
+                ]);
+            }
+
+            DB::table('detalleOperacion')
+                ->where('operacion_idoperacion', $operationId)
+                ->whereIn('iddetalleOperacion', $detailIds)
+                ->update(['vehiculo_placa' => $plate]);
+            $tempData['placas'][$equipmentId][$unitIndex] = $plate;
+
+            $oldPlateStillUsed = collect((array) ($tempData['placas'] ?? []))
+                ->flatten()
+                ->contains(fn ($unitPlate): bool => is_scalar($unitPlate)
+                    && mb_strtoupper(trim((string) $unitPlate), 'UTF-8') === $previousPlate)
+                || DB::table('detalleOperacion')
+                    ->where('operacion_idoperacion', $operationId)
+                    ->whereRaw('UPPER(TRIM(vehiculo_placa)) = ?', [$previousPlate])
+                    ->exists();
+            if ($type === 'temporary') {
+                $vehicleIndex = null;
+                foreach ($vehicles as $index => $temporaryVehicle) {
+                    if (is_array($temporaryVehicle)
+                        && mb_strtoupper(trim((string) ($temporaryVehicle['placa'] ?? '')), 'UTF-8') === $previousPlate) {
+                        $vehicleIndex = $index;
+                        break;
+                    }
+                }
+                if ($vehicleIndex === null) {
+                    throw ValidationException::withMessages([
+                        'vehicle' => 'No se encontró el vehículo temporal que intentas editar.',
+                    ]);
+                }
+                if ($oldPlateStillUsed && $plate !== $previousPlate) {
+                    $vehicles[] = $vehicleData;
+                } else {
+                    $vehicles[$vehicleIndex] = array_replace($vehicles[$vehicleIndex], $vehicleData);
+                }
+            } elseif (!$oldPlateStillUsed) {
+                $vehicles = array_values(array_filter(
+                    $vehicles,
+                    fn ($vehicle): bool => !is_array($vehicle)
+                        || mb_strtoupper(trim((string) ($vehicle['placa'] ?? '')), 'UTF-8') !== $previousPlate
+                ));
+            }
+            $tempData['vehiculos'] = array_values($vehicles);
+
+            foreach ($viewData['programmedAssignments'] as &$viewAssignment) {
+                if ((string) ($viewAssignment['unit_key'] ?? '') === $unitKey) {
+                    $viewAssignment['plate'] = $plate;
+                    $viewAssignment['vehicle_brand'] = (string) ($vehicleData['marca'] ?? '');
+                    $viewAssignment['vehicle_model'] = (string) ($vehicleData['modelo'] ?? '');
+                }
+            }
+            unset($viewAssignment);
+            foreach ($viewData['equipamiento'] ?? [] as $equipment) {
+                if ((string) ($equipment->iddetalleCotizacion ?? '') === $equipmentId
+                    && isset($equipment->placas_seleccionadas[$unitIndex])) {
+                    $equipment->placas_seleccionadas[$unitIndex] = $plate;
+                }
+            }
+        }
+
+        $viewData['tempData'] = $tempData;
+        DB::table('ticket')
+            ->where('idticket', $ticketId)
+            ->update(['temp_data' => json_encode($tempData, JSON_UNESCAPED_UNICODE)]);
+
+        return $tempData;
+    }
+
+    public function updateTemporaryVehicle(Request $request, int $ticketId): JsonResponse
+    {
+        $authData = $request->session()->get('erp_auth', []);
+        $context = $this->ticketsService->resolveAuthContext($authData);
+        if (!$context['isAdmin']
+            && (!$context['canAttendTickets'] || !in_array(6, $context['allowedVistaIds'], true))) {
+            abort(403, 'No tienes permiso para modificar la Vista 6.');
+        }
+
+        $ticket = DB::table('ticket')->where('idticket', $ticketId)->first();
+        if (!$ticket) {
+            return response()->json(['success' => false, 'message' => 'Ticket no encontrado.'], 404);
+        }
+        if (in_array(mb_strtolower(trim((string) ($ticket->estado ?? ''))), ['resuelto', 'cancelado', 'anulado'], true)) {
+            return response()->json(['success' => false, 'message' => 'Esta gestión ya está finalizada.'], 409);
+        }
+
+        $lock = ResourceLock::status('ticket.vista', $this->viewLockId($ticketId, 6));
+        if (!$lock || ($lock['usuario'] ?? '') !== $context['currentUser']) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Debes tener abierta la Vista 6 para editar el vehículo temporal.',
+            ], 409);
+        }
+
+        $validated = $request->validate([
+            'placa_anterior' => ['required', 'string', 'max:20'],
+            'placa' => ['required', 'string', 'max:20'],
+            'cliente_idcliente' => ['required', 'string', 'max:20', 'exists:cliente,idcliente'],
+            'tipoUnidad_idtable1' => ['required', 'exists:tipovehiculo,idtipoVehiculo'],
+            'anio' => ['nullable', 'integer', 'min:1900', 'max:2100'],
+            'marca' => ['nullable', 'string', 'max:100'],
+            'modelo' => ['nullable', 'string', 'max:100'],
+            'color' => ['nullable', 'string', 'max:100'],
+            'tracto' => ['nullable', 'in:Si,No'],
+        ]);
+        $previousPlate = mb_strtoupper(trim($validated['placa_anterior']), 'UTF-8');
+        $plate = mb_strtoupper(trim($validated['placa']), 'UTF-8');
+        if ($plate === '') {
+            return response()->json(['success' => false, 'message' => 'La placa es obligatoria.'], 422);
+        }
+        if (!in_array(
+            (string) $validated['cliente_idcliente'],
+            $this->allowedVehicleClientIdsForTicket($ticket),
+            true
+        )) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Selecciona el cliente de esta cotización o uno de su grupo.',
+            ], 422);
+        }
+        if ($plate !== $previousPlate
+            && isset(TicketTempDataReservations::reservedPlates($ticketId)[$plate])) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Esta placa ya está reservada en otra Gestión en proceso.',
+            ], 422);
+        }
+
+        $vehicle = [
+            'placa' => $plate,
+            'cliente_idcliente' => (string) $validated['cliente_idcliente'],
+            'tipoUnidad_idtable1' => $validated['tipoUnidad_idtable1'],
+            'anio' => $validated['anio'] ?? null,
+            'marca' => $validated['marca'] ?? null,
+            'modelo' => $validated['modelo'] ?? null,
+            'color' => $validated['color'] ?? null,
+            'tracto' => $validated['tracto'] ?? null,
+        ];
+
+        $savedVehicle = DB::transaction(function () use ($ticketId, $previousPlate, $plate, $vehicle): ?array {
+            $lockedTicket = DB::table('ticket')
+                ->where('idticket', $ticketId)
+                ->lockForUpdate()
+                ->first(['estado', 'temp_data']);
+            if (!$lockedTicket) {
+                return null;
+            }
+            if (in_array(mb_strtolower(trim((string) ($lockedTicket->estado ?? ''))), ['resuelto', 'cancelado', 'anulado'], true)) {
+                throw ValidationException::withMessages([
+                    'ticket' => 'Esta gestión ya está finalizada.',
+                ]);
+            }
+
+            if ($plate !== $previousPlate
+                && DB::table('vehiculo')->whereRaw('UPPER(TRIM(placa)) = ?', [$plate])->exists()) {
+                throw ValidationException::withMessages([
+                    'placa' => 'Esta placa ya está registrada en el sistema.',
+                ]);
+            }
+
+            $decodedTempData = json_decode((string) ($lockedTicket->temp_data ?? ''), true);
+            $tempData = is_array($decodedTempData) ? $decodedTempData : [];
+            $vehicles = is_array($tempData['vehiculos'] ?? null) ? $tempData['vehiculos'] : [];
+            $vehicleIndex = null;
+            foreach ($vehicles as $index => $temporaryVehicle) {
+                if (is_array($temporaryVehicle)
+                    && mb_strtoupper(trim((string) ($temporaryVehicle['placa'] ?? '')), 'UTF-8') === $previousPlate) {
+                    $vehicleIndex = $index;
+                    $vehicle = array_replace($temporaryVehicle, $vehicle);
+                    break;
+                }
+            }
+            if ($vehicleIndex === null) {
+                return null;
+            }
+
+            foreach ($vehicles as $index => $temporaryVehicle) {
+                if ($index !== $vehicleIndex
+                    && is_array($temporaryVehicle)
+                    && mb_strtoupper(trim((string) ($temporaryVehicle['placa'] ?? '')), 'UTF-8') === $plate) {
+                    throw ValidationException::withMessages([
+                        'placa' => 'Esta placa ya está registrada en la gestión.',
+                    ]);
+                }
+            }
+
+            foreach ((array) ($tempData['placas'] ?? []) as $equipmentId => $plates) {
+                if (!is_array($plates)) {
+                    continue;
+                }
+                foreach ($plates as $unitIndex => $unitPlate) {
+                    if (!is_scalar($unitPlate)
+                        || mb_strtoupper(trim((string) $unitPlate), 'UTF-8') !== $previousPlate) {
+                        continue;
+                    }
+
+                    $tempData['placas'][$equipmentId][$unitIndex] = $plate;
+                }
+            }
+
+            $vehicles[$vehicleIndex] = $vehicle;
+            $tempData['vehiculos'] = array_values($vehicles);
+            foreach (['row_completion', 'row_completion_pending'] as $field) {
+                $rows = $tempData[$field][6] ?? null;
+                if (!is_array($rows)) {
+                    continue;
+                }
+                $tempData[$field][6] = array_values(array_unique(array_map(
+                    fn ($row): string => is_scalar($row)
+                        && mb_strtoupper(trim((string) $row), 'UTF-8') === $previousPlate
+                        ? $plate
+                        : (is_scalar($row) ? (string) $row : ''),
+                    $rows
+                )));
+            }
+
+            if ($previousPlate !== $plate) {
+                $operationId = DB::table('operacion')
+                    ->where('ticket_idticket', $ticketId)
+                    ->value('idoperacion');
+                if ($operationId) {
+                    DB::table('detalleOperacion')
+                        ->where('operacion_idoperacion', $operationId)
+                        ->whereRaw('UPPER(TRIM(vehiculo_placa)) = ?', [$previousPlate])
+                        ->update(['vehiculo_placa' => $plate]);
+                }
+            }
+
+            DB::table('ticket')
+                ->where('idticket', $ticketId)
+                ->update(['temp_data' => json_encode($tempData, JSON_UNESCAPED_UNICODE)]);
+
+            return $vehicle;
+        });
+
+        if ($savedVehicle === null) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No se encontró el vehículo temporal que intentas editar.',
+            ], 404);
+        }
+
+        return response()->json([
+            'success' => true,
+            'previous_plate' => $previousPlate,
+            'vehiculo' => $savedVehicle,
+        ]);
+    }
+
+    public function assignExistingVehicle(Request $request, int $ticketId): JsonResponse
+    {
+        $authData = $request->session()->get('erp_auth', []);
+        $context = $this->ticketsService->resolveAuthContext($authData);
+        if (!$context['isAdmin']
+            && (!$context['canAttendTickets'] || !in_array(6, $context['allowedVistaIds'], true))) {
+            abort(403, 'No tienes permiso para modificar la Vista 6.');
+        }
+
+        $ticket = DB::table('ticket')->where('idticket', $ticketId)->first();
+        if (!$ticket) {
+            return response()->json(['success' => false, 'message' => 'Ticket no encontrado.'], 404);
+        }
+        if (in_array(mb_strtolower(trim((string) ($ticket->estado ?? ''))), ['resuelto', 'cancelado', 'anulado'], true)) {
+            return response()->json(['success' => false, 'message' => 'Esta gestión ya está finalizada.'], 409);
+        }
+
+        $lock = ResourceLock::status('ticket.vista', $this->viewLockId($ticketId, 6));
+        if (!$lock || ($lock['usuario'] ?? '') !== $context['currentUser']) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Debes tener abierta la Vista 6 para cambiar el vehículo asignado.',
+            ], 409);
+        }
+
+        $validated = $request->validate([
+            'placa_anterior' => ['required', 'string', 'max:20'],
+            'placa' => ['required', 'string', 'max:20'],
+            'unidad' => ['required', 'string', 'max:80'],
+            'detalle_ids' => ['required', 'array', 'min:1'],
+            'detalle_ids.*' => ['required', 'integer', 'distinct'],
+        ]);
+        $previousPlate = mb_strtoupper(trim($validated['placa_anterior']), 'UTF-8');
+        $plate = mb_strtoupper(trim($validated['placa']), 'UTF-8');
+        if ($plate === '' || $plate === $previousPlate) {
+            return response()->json(['success' => false, 'message' => 'Selecciona una placa distinta.'], 422);
+        }
+
+        $allowedClientIds = $this->allowedVehicleClientIdsForTicket($ticket);
+        $existingVehicle = DB::table('vehiculo')
+            ->whereRaw('UPPER(TRIM(placa)) = ?', [$plate])
+            ->whereIn('cliente_idcliente', $allowedClientIds)
+            ->first();
+        if (!$existingVehicle) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Solo puedes seleccionar un vehículo existente de esta cotización o de su grupo.',
+            ], 422);
+        }
+
+        $result = DB::transaction(function () use ($ticketId, $previousPlate, $plate, $validated): ?array {
+            $lockedTicket = DB::table('ticket')
+                ->where('idticket', $ticketId)
+                ->lockForUpdate()
+                ->first(['estado', 'temp_data']);
+            if (!$lockedTicket) {
+                return null;
+            }
+            if (in_array(mb_strtolower(trim((string) ($lockedTicket->estado ?? ''))), ['resuelto', 'cancelado', 'anulado'], true)) {
+                throw ValidationException::withMessages([
+                    'ticket' => 'Esta gestión ya está finalizada.',
+                ]);
+            }
+
+            $operationId = DB::table('operacion')
+                ->where('ticket_idticket', $ticketId)
+                ->value('idoperacion');
+            if (!$operationId) {
+                throw ValidationException::withMessages([
+                    'placa' => 'No hay una programación activa para cambiar el vehículo.',
+                ]);
+            }
+
+            $detailIds = array_map('intval', $validated['detalle_ids']);
+            $details = DB::table('detalleOperacion')
+                ->where('operacion_idoperacion', $operationId)
+                ->whereIn('iddetalleOperacion', $detailIds)
+                ->whereRaw('UPPER(TRIM(vehiculo_placa)) = ?', [$previousPlate])
+                ->get(['iddetalleOperacion', 'detalleCotizacion_iddetalleCotizacion']);
+            if ($details->count() !== count($detailIds)) {
+                throw ValidationException::withMessages([
+                    'placa' => 'La asignación cambió. Actualiza la vista e inténtalo nuevamente.',
+                ]);
+            }
+
+            $decodedTempData = json_decode((string) ($lockedTicket->temp_data ?? ''), true);
+            $tempData = is_array($decodedTempData) ? $decodedTempData : [];
+            $unitParts = explode(':', $validated['unidad'], 2);
+            if (count($unitParts) === 2 && ctype_digit($unitParts[0]) && ctype_digit($unitParts[1])) {
+                [$equipmentId, $unitIndex] = $unitParts;
+                $unitPlate = mb_strtoupper(trim((string) ($tempData['placas'][$equipmentId][$unitIndex] ?? '')), 'UTF-8');
+                if ($unitPlate !== $previousPlate) {
+                    throw ValidationException::withMessages([
+                        'placa' => 'La unidad ya no tiene la placa temporal seleccionada.',
+                    ]);
+                }
+                $unitServiceIds = [];
+                foreach ((array) ($tempData['planes'][$equipmentId][$unitIndex] ?? []) as $assignedService) {
+                    [$serviceId] = array_pad(explode('_', (string) $assignedService, 2), 2, '');
+                    if ($serviceId !== '') {
+                        $unitServiceIds[] = (string) $serviceId;
+                    }
+                }
+                if ($unitServiceIds === []
+                    || $details->contains(fn ($detail): bool => !in_array(
+                        (string) $detail->detalleCotizacion_iddetalleCotizacion,
+                        $unitServiceIds,
+                        true
+                    ))) {
+                    throw ValidationException::withMessages([
+                        'placa' => 'La asignación no corresponde a la unidad seleccionada.',
+                    ]);
+                }
+                $tempData['placas'][$equipmentId][$unitIndex] = $plate;
+            } else {
+                $isTemporaryPlate = collect($tempData['vehiculos'] ?? [])
+                    ->contains(fn ($vehicle): bool => is_array($vehicle)
+                        && mb_strtoupper(trim((string) ($vehicle['placa'] ?? '')), 'UTF-8') === $previousPlate);
+                if ($isTemporaryPlate) {
+                    throw ValidationException::withMessages([
+                        'placa' => 'No se pudo identificar la unidad que usa esta placa temporal.',
+                    ]);
+                }
+            }
+
+            DB::table('detalleOperacion')
+                ->where('operacion_idoperacion', $operationId)
+                ->whereIn('iddetalleOperacion', $detailIds)
+                ->update(['vehiculo_placa' => $plate]);
+
+            $oldPlateStillUsed = DB::table('detalleOperacion')
+                ->where('operacion_idoperacion', $operationId)
+                ->whereRaw('UPPER(TRIM(vehiculo_placa)) = ?', [$previousPlate])
+                ->exists();
+            if (!$oldPlateStillUsed) {
+                foreach (['row_completion', 'row_completion_pending'] as $field) {
+                    $rows = $tempData[$field][6] ?? null;
+                    if (!is_array($rows)) {
+                        continue;
+                    }
+                    $tempData[$field][6] = array_values(array_unique(array_map(
+                        fn ($row): string => is_scalar($row)
+                            && mb_strtoupper(trim((string) $row), 'UTF-8') === $previousPlate
+                            ? $plate
+                            : (is_scalar($row) ? (string) $row : ''),
+                        $rows
+                    )));
+                }
+            }
+
+            $tempPlateStillUsed = false;
+            foreach ((array) ($tempData['placas'] ?? []) as $unitPlates) {
+                foreach (is_array($unitPlates) ? $unitPlates : [] as $unitPlate) {
+                    if (is_scalar($unitPlate)
+                        && mb_strtoupper(trim((string) $unitPlate), 'UTF-8') === $previousPlate) {
+                        $tempPlateStillUsed = true;
+                        break 2;
+                    }
+                }
+            }
+            if (!$oldPlateStillUsed && !$tempPlateStillUsed) {
+                $tempData['vehiculos'] = array_values(array_filter(
+                    (array) ($tempData['vehiculos'] ?? []),
+                    fn ($vehicle): bool => !is_array($vehicle)
+                        || mb_strtoupper(trim((string) ($vehicle['placa'] ?? '')), 'UTF-8') !== $previousPlate
+                ));
+            }
+
+            DB::table('ticket')
+                ->where('idticket', $ticketId)
+                ->update(['temp_data' => json_encode($tempData, JSON_UNESCAPED_UNICODE)]);
+
+            return [
+                'old_plate_still_used' => $oldPlateStillUsed,
+                'vehiculo' => (array) DB::table('vehiculo')
+                    ->whereRaw('UPPER(TRIM(placa)) = ?', [$plate])
+                    ->first(),
+            ];
+        });
+
+        if ($result === null) {
+            return response()->json(['success' => false, 'message' => 'Ticket no encontrado.'], 404);
+        }
+
+        return response()->json([
+            'success' => true,
+            'previous_plate' => $previousPlate,
+            'old_plate_still_used' => $result['old_plate_still_used'],
+            'vehiculo' => $result['vehiculo'],
+        ]);
+    }
+
+    private function allowedVehicleClientIdsForTicket(object $ticket): array
+    {
+        $reference = (string) ($ticket->pedidoReferencia ?? '');
+        $isBatchReference = DB::table('cotizacion')->where('batch_id', $reference)->exists();
+        $ticketClientIds = DB::table('cotizacion')
+            ->when(
+                $isBatchReference,
+                fn ($query) => $query->where('batch_id', $reference),
+                fn ($query) => $query->where('nroCotizacion', $reference)
+            )
+            ->pluck('cliente_idcliente')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+        $groupIds = empty($ticketClientIds)
+            ? []
+            : DB::table('detallegrupocliente')
+                ->whereIn('cliente_idcliente', $ticketClientIds)
+                ->pluck('grupoCliente_idgrupoCliente')
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+        $groupClientIds = empty($groupIds)
+            ? []
+            : DB::table('detallegrupocliente')
+                ->whereIn('grupoCliente_idgrupoCliente', $groupIds)
+                ->pluck('cliente_idcliente')
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+
+        return array_map(
+            'strval',
+            array_unique(array_merge($ticketClientIds, $groupClientIds))
+        );
+    }
+
     public function storeVehiculo(Request $request)
     {
         $request->validate([
@@ -7243,41 +8008,7 @@ class TicketsController extends Controller
             ], 422);
         }
 
-        $reference = (string) ($ticket->pedidoReferencia ?? '');
-        $isBatchReference = DB::table('cotizacion')->where('batch_id', $reference)->exists();
-        $ticketCotizaciones = DB::table('cotizacion')
-            ->when(
-                $isBatchReference,
-                fn($query) => $query->where('batch_id', $reference),
-                fn($query) => $query->where('nroCotizacion', $reference)
-            )
-            ->pluck('cliente_idcliente')
-            ->filter()
-            ->unique()
-            ->values()
-            ->all();
-        $groupIds = empty($ticketCotizaciones)
-            ? []
-            : DB::table('detallegrupocliente')
-                ->whereIn('cliente_idcliente', $ticketCotizaciones)
-                ->pluck('grupoCliente_idgrupoCliente')
-                ->filter()
-                ->unique()
-                ->values()
-                ->all();
-        $groupClientIds = empty($groupIds)
-            ? []
-            : DB::table('detallegrupocliente')
-                ->whereIn('grupoCliente_idgrupoCliente', $groupIds)
-                ->pluck('cliente_idcliente')
-                ->filter()
-                ->unique()
-                ->values()
-                ->all();
-        $allowedClientIds = array_map(
-            'strval',
-            array_unique(array_merge($ticketCotizaciones, $groupClientIds))
-        );
+        $allowedClientIds = $this->allowedVehicleClientIdsForTicket($ticket);
         if (!in_array((string) $clienteId, $allowedClientIds, true)) {
             return response()->json([
                 'success' => false,

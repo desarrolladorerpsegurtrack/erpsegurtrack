@@ -125,6 +125,10 @@ class EnsureErpAction
             $resolvedAction = ErpPermission::normalizeAction(optional($request->route())->getActionMethod());
         }
 
+        if ($routeName === 'modules.programaciones.operaciones.services.destroy') {
+            $resolvedAction = 'editar';
+        }
+
         return [$resolvedPermissionKey, $resolvedAction];
     }
 }

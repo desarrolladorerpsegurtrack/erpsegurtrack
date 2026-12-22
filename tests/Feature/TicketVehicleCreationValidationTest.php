@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\TicketsController;
+use App\Support\ResourceLock;
 use App\Services\TicketsService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
@@ -769,6 +770,416 @@ class TicketVehicleCreationValidationTest extends TestCase
         $this->assertSame(422, $response->getStatusCode());
         $this->assertFalse($response->getData(true)['success']);
         $this->assertStringContainsString('reservada en otra Gestión', $response->getData(true)['message']);
+    }
+
+    public function test_temporary_vehicle_update_changes_ticket_assignments_and_programmed_service_plate(): void
+    {
+        Schema::create('cliente', function (Blueprint $table): void {
+            $table->string('idcliente')->primary();
+        });
+        Schema::create('detallegrupocliente', function (Blueprint $table): void {
+            $table->string('cliente_idcliente');
+            $table->integer('grupoCliente_idgrupoCliente');
+        });
+        Schema::create('cotizacion', function (Blueprint $table): void {
+            $table->string('nroCotizacion')->primary();
+            $table->string('batch_id')->nullable();
+            $table->string('cliente_idcliente');
+        });
+        Schema::create('ticket', function (Blueprint $table): void {
+            $table->integer('idticket')->primary();
+            $table->string('pedidoReferencia');
+            $table->string('estado');
+            $table->text('temp_data')->nullable();
+        });
+        Schema::create('tipovehiculo', function (Blueprint $table): void {
+            $table->integer('idtipoVehiculo')->primary();
+        });
+        Schema::create('vehiculo', function (Blueprint $table): void {
+            $table->string('placa')->primary();
+        });
+        Schema::create('operacion', function (Blueprint $table): void {
+            $table->integer('idoperacion')->primary();
+            $table->integer('ticket_idticket');
+        });
+        Schema::create('detalleOperacion', function (Blueprint $table): void {
+            $table->integer('iddetalleOperacion')->primary();
+            $table->integer('operacion_idoperacion');
+            $table->integer('detalleCotizacion_iddetalleCotizacion');
+            $table->string('vehiculo_placa');
+        });
+        DB::table('cliente')->insert([
+            ['idcliente' => 'CLIENT-1'],
+            ['idcliente' => 'CLIENT-2'],
+        ]);
+        DB::table('detallegrupocliente')->insert([
+            ['cliente_idcliente' => 'CLIENT-1', 'grupoCliente_idgrupoCliente' => 7],
+            ['cliente_idcliente' => 'CLIENT-2', 'grupoCliente_idgrupoCliente' => 7],
+        ]);
+        DB::table('cotizacion')->insert([
+            'nroCotizacion' => 'Q-100',
+            'batch_id' => null,
+            'cliente_idcliente' => 'CLIENT-1',
+        ]);
+        DB::table('ticket')->insert([
+            'idticket' => 10,
+            'pedidoReferencia' => 'Q-100',
+            'estado' => 'En proceso',
+            'temp_data' => json_encode([
+                'vehiculos' => [[
+                    'placa' => 'TEMP-123',
+                    'cliente_idcliente' => 'CLIENT-1',
+                    'tipoUnidad_idtable1' => 1,
+                    'marca' => 'Toyota',
+                    'modelo' => 'Hilux',
+                ]],
+                'placas' => ['100' => ['0' => 'TEMP-123']],
+                'planes' => ['100' => ['0' => ['200_1']]],
+            ]),
+        ]);
+        DB::table('tipovehiculo')->insert(['idtipoVehiculo' => 1]);
+        DB::table('operacion')->insert(['idoperacion' => 50, 'ticket_idticket' => 10]);
+        DB::table('detalleOperacion')->insert([
+            'iddetalleOperacion' => 500,
+            'operacion_idoperacion' => 50,
+            'detalleCotizacion_iddetalleCotizacion' => 200,
+            'vehiculo_placa' => 'TEMP-123',
+        ]);
+        config(['locks.enabled' => true, 'cache.default' => 'array']);
+        ResourceLock::acquire('ticket.vista', '10:6', 'test-user');
+
+        $request = $this->request([
+            'placa_anterior' => 'TEMP-123',
+            'placa' => ' real-456 ',
+            'cliente_idcliente' => 'CLIENT-2',
+            'tipoUnidad_idtable1' => 1,
+            'marca' => 'Toyota',
+            'modelo' => 'Hilux',
+        ]);
+        $request->setLaravelSession(app('session')->driver());
+        $request->session()->put('erp_auth', [
+            'usuario' => 'test-user',
+            'permissions' => ['tickets' => ['ver']],
+            'allowed_vistas' => [6],
+        ]);
+
+        $response = app(TicketsController::class)->updateTemporaryVehicle($request, 10);
+
+        $this->assertTrue($response->getData(true)['success']);
+        $this->assertSame('REAL-456', $response->getData(true)['vehiculo']['placa']);
+        $storedTempData = json_decode((string) DB::table('ticket')->where('idticket', 10)->value('temp_data'), true);
+        $this->assertSame('REAL-456', $storedTempData['vehiculos'][0]['placa']);
+        $this->assertSame('CLIENT-2', $storedTempData['vehiculos'][0]['cliente_idcliente']);
+        $this->assertSame('REAL-456', $storedTempData['placas']['100'][0]);
+        $this->assertSame(
+            'REAL-456',
+            DB::table('detalleOperacion')->where('iddetalleOperacion', 500)->value('vehiculo_placa')
+        );
+    }
+
+    public function test_assigning_existing_vehicle_replaces_only_the_selected_temporary_unit(): void
+    {
+        Schema::create('cliente', function (Blueprint $table): void {
+            $table->string('idcliente')->primary();
+        });
+        Schema::create('detallegrupocliente', function (Blueprint $table): void {
+            $table->string('cliente_idcliente');
+            $table->integer('grupoCliente_idgrupoCliente');
+        });
+        Schema::create('cotizacion', function (Blueprint $table): void {
+            $table->string('nroCotizacion')->primary();
+            $table->string('batch_id')->nullable();
+            $table->string('cliente_idcliente');
+        });
+        Schema::create('ticket', function (Blueprint $table): void {
+            $table->integer('idticket')->primary();
+            $table->string('pedidoReferencia');
+            $table->string('estado');
+            $table->text('temp_data')->nullable();
+        });
+        Schema::create('vehiculo', function (Blueprint $table): void {
+            $table->increments('idvehiculo');
+            $table->string('placa');
+            $table->string('cliente_idcliente');
+            $table->string('marca')->nullable();
+            $table->string('modelo')->nullable();
+        });
+        Schema::create('operacion', function (Blueprint $table): void {
+            $table->integer('idoperacion')->primary();
+            $table->integer('ticket_idticket');
+        });
+        Schema::create('detalleOperacion', function (Blueprint $table): void {
+            $table->integer('iddetalleOperacion')->primary();
+            $table->integer('operacion_idoperacion');
+            $table->integer('detalleCotizacion_iddetalleCotizacion');
+            $table->string('vehiculo_placa');
+        });
+        DB::table('cliente')->insert([
+            ['idcliente' => 'CLIENT-1'],
+            ['idcliente' => 'CLIENT-2'],
+        ]);
+        DB::table('detallegrupocliente')->insert([
+            ['cliente_idcliente' => 'CLIENT-1', 'grupoCliente_idgrupoCliente' => 7],
+            ['cliente_idcliente' => 'CLIENT-2', 'grupoCliente_idgrupoCliente' => 7],
+        ]);
+        DB::table('cotizacion')->insert([
+            'nroCotizacion' => 'Q-100',
+            'batch_id' => null,
+            'cliente_idcliente' => 'CLIENT-1',
+        ]);
+        DB::table('vehiculo')->insert([
+            [
+                'placa' => 'REAL-100',
+                'cliente_idcliente' => 'OUTSIDE-GROUP',
+                'marca' => 'Otro cliente',
+                'modelo' => 'No autorizado',
+            ],
+            [
+                'placa' => 'REAL-100',
+                'cliente_idcliente' => 'CLIENT-2',
+                'marca' => 'Marca existente',
+                'modelo' => 'Modelo existente',
+            ],
+        ]);
+        DB::table('ticket')->insert([
+            'idticket' => 10,
+            'pedidoReferencia' => 'Q-100',
+            'estado' => 'En proceso',
+            'temp_data' => json_encode([
+                'vehiculos' => [['placa' => 'TEMP-100']],
+                'placas' => ['100' => ['0' => 'TEMP-100', '1' => 'TEMP-100']],
+                'planes' => ['100' => ['0' => ['200_1'], '1' => ['200_2']]],
+            ]),
+        ]);
+        DB::table('operacion')->insert(['idoperacion' => 50, 'ticket_idticket' => 10]);
+        DB::table('detalleOperacion')->insert([
+            ['iddetalleOperacion' => 500, 'operacion_idoperacion' => 50, 'detalleCotizacion_iddetalleCotizacion' => 200, 'vehiculo_placa' => 'TEMP-100'],
+            ['iddetalleOperacion' => 501, 'operacion_idoperacion' => 50, 'detalleCotizacion_iddetalleCotizacion' => 200, 'vehiculo_placa' => 'TEMP-100'],
+        ]);
+        config(['locks.enabled' => true, 'cache.default' => 'array']);
+        ResourceLock::acquire('ticket.vista', '10:6', 'test-user');
+
+        $makeRequest = function (string $unit, int $detailId) {
+            $request = $this->request([
+                'placa_anterior' => 'TEMP-100',
+                'placa' => 'REAL-100',
+                'unidad' => $unit,
+                'detalle_ids' => [$detailId],
+            ]);
+            $request->setLaravelSession(app('session')->driver());
+            $request->session()->put('erp_auth', [
+                'usuario' => 'test-user',
+                'permissions' => ['tickets' => ['ver']],
+                'allowed_vistas' => [6],
+            ]);
+
+            return $request;
+        };
+
+        $controller = app(TicketsController::class);
+        $firstResponse = $controller->assignExistingVehicle($makeRequest('100:0', 500), 10);
+        $this->assertTrue($firstResponse->getData(true)['success']);
+        $this->assertSame('REAL-100', DB::table('detalleOperacion')->where('iddetalleOperacion', 500)->value('vehiculo_placa'));
+        $this->assertSame('TEMP-100', DB::table('detalleOperacion')->where('iddetalleOperacion', 501)->value('vehiculo_placa'));
+        $tempData = json_decode((string) DB::table('ticket')->where('idticket', 10)->value('temp_data'), true);
+        $this->assertSame('REAL-100', $tempData['placas']['100'][0]);
+        $this->assertSame('TEMP-100', $tempData['placas']['100'][1]);
+        $this->assertSame('TEMP-100', $tempData['vehiculos'][0]['placa']);
+
+        $secondResponse = $controller->assignExistingVehicle($makeRequest('100:1', 501), 10);
+        $this->assertTrue($secondResponse->getData(true)['success']);
+        $tempData = json_decode((string) DB::table('ticket')->where('idticket', 10)->value('temp_data'), true);
+        $this->assertSame([], $tempData['vehiculos']);
+    }
+
+    public function test_confirmed_vista_six_vehicle_change_updates_only_the_selected_unit(): void
+    {
+        Schema::create('cliente', function (Blueprint $table): void {
+            $table->string('idcliente')->primary();
+        });
+        Schema::create('detallegrupocliente', function (Blueprint $table): void {
+            $table->string('cliente_idcliente');
+            $table->integer('grupoCliente_idgrupoCliente');
+        });
+        Schema::create('cotizacion', function (Blueprint $table): void {
+            $table->string('nroCotizacion')->primary();
+            $table->string('batch_id')->nullable();
+            $table->string('cliente_idcliente');
+        });
+        Schema::create('ticket', function (Blueprint $table): void {
+            $table->integer('idticket')->primary();
+            $table->string('pedidoReferencia');
+            $table->string('estado');
+            $table->text('temp_data')->nullable();
+        });
+        Schema::create('vehiculo', function (Blueprint $table): void {
+            $table->increments('idvehiculo');
+            $table->string('placa');
+            $table->string('cliente_idcliente');
+            $table->string('marca')->nullable();
+            $table->string('modelo')->nullable();
+        });
+        Schema::create('tipovehiculo', function (Blueprint $table): void {
+            $table->integer('idtipoVehiculo')->primary();
+        });
+        Schema::create('operacion', function (Blueprint $table): void {
+            $table->integer('idoperacion')->primary();
+            $table->integer('ticket_idticket');
+        });
+        Schema::create('detalleOperacion', function (Blueprint $table): void {
+            $table->integer('iddetalleOperacion')->primary();
+            $table->integer('operacion_idoperacion');
+            $table->integer('detalleCotizacion_iddetalleCotizacion');
+            $table->string('vehiculo_placa');
+        });
+        DB::table('cotizacion')->insert([
+            'nroCotizacion' => 'Q-100',
+            'batch_id' => null,
+            'cliente_idcliente' => 'CLIENT-1',
+        ]);
+        DB::table('cliente')->insert([
+            ['idcliente' => 'CLIENT-1'],
+            ['idcliente' => 'CLIENT-2'],
+        ]);
+        DB::table('tipovehiculo')->insert(['idtipoVehiculo' => 1]);
+        DB::table('detallegrupocliente')->insert([
+            ['cliente_idcliente' => 'CLIENT-1', 'grupoCliente_idgrupoCliente' => 7],
+            ['cliente_idcliente' => 'CLIENT-2', 'grupoCliente_idgrupoCliente' => 7],
+        ]);
+        DB::table('ticket')->insert([
+            'idticket' => 10,
+            'pedidoReferencia' => 'Q-100',
+            'estado' => 'En proceso',
+            'temp_data' => json_encode([
+                'vehiculos' => [['placa' => 'TEMP-100']],
+                'placas' => ['100' => ['0' => 'TEMP-100', '1' => 'TEMP-100']],
+                'planes' => ['100' => ['0' => ['200_1'], '1' => ['200_2']]],
+            ]),
+        ]);
+        DB::table('vehiculo')->insert([
+            'placa' => 'REAL-100',
+            'cliente_idcliente' => 'CLIENT-2',
+            'marca' => 'Marca',
+            'modelo' => 'Modelo',
+        ]);
+        DB::table('operacion')->insert(['idoperacion' => 50, 'ticket_idticket' => 10]);
+        DB::table('detalleOperacion')->insert([
+            ['iddetalleOperacion' => 500, 'operacion_idoperacion' => 50, 'detalleCotizacion_iddetalleCotizacion' => 200, 'vehiculo_placa' => 'TEMP-100'],
+            ['iddetalleOperacion' => 501, 'operacion_idoperacion' => 50, 'detalleCotizacion_iddetalleCotizacion' => 200, 'vehiculo_placa' => 'TEMP-100'],
+        ]);
+
+        $tempData = json_decode((string) DB::table('ticket')->where('idticket', 10)->value('temp_data'), true);
+        $viewData = [
+            'programmedOperation' => ['id' => 50],
+            'programmedAssignments' => [
+                [
+                    'completion_key' => '100:0',
+                    'unit_key' => '100:0',
+                    'plate' => 'TEMP-100',
+                    'detail_ids' => [500],
+                    'service_ids' => [200],
+                ],
+                [
+                    'completion_key' => '100:1',
+                    'unit_key' => '100:1',
+                    'plate' => 'TEMP-100',
+                    'detail_ids' => [501],
+                    'service_ids' => [200],
+                ],
+            ],
+            'equipamiento' => [],
+        ];
+        $request = Request::create('/', 'POST', [
+            'row_completion' => [6 => ['100:0']],
+            'assignment_status' => ['100:0' => '2'],
+            'vista6_vehicle_changes' => [
+                '100:0' => [
+                    'type' => 'existing',
+                    'previous_plate' => 'TEMP-100',
+                    'plate' => 'REAL-100',
+                ],
+            ],
+        ]);
+        $ticket = (object) [
+            'pedidoReferencia' => 'Q-100',
+            'idticket' => 10,
+        ];
+        $controller = app(TicketsController::class);
+        $method = new \ReflectionMethod(TicketsController::class, 'applyConfirmedVista6VehicleChanges');
+        $method->setAccessible(true);
+
+        $unconfirmedRequest = Request::create('/', 'POST', [
+            'row_completion' => [6 => ['100:0']],
+            'assignment_status' => ['100:0' => '1'],
+            'vista6_vehicle_changes' => [
+                '100:0' => [
+                    'type' => 'existing',
+                    'previous_plate' => 'TEMP-100',
+                    'plate' => 'REAL-100',
+                ],
+            ],
+        ]);
+        try {
+            $method->invokeArgs($controller, [
+                $unconfirmedRequest,
+                10,
+                $ticket,
+                $tempData,
+                &$viewData,
+            ]);
+            $this->fail('An unconfirmed row must not persist a vehicle change.');
+        } catch (\Illuminate\Validation\ValidationException) {
+            $this->assertSame(
+                'TEMP-100',
+                DB::table('detalleOperacion')->where('iddetalleOperacion', 500)->value('vehiculo_placa')
+            );
+        }
+
+        $updatedTempData = $method->invokeArgs($controller, [
+            $request,
+            10,
+            $ticket,
+            $tempData,
+            &$viewData,
+        ]);
+
+        $this->assertSame('REAL-100', DB::table('detalleOperacion')->where('iddetalleOperacion', 500)->value('vehiculo_placa'));
+        $this->assertSame('TEMP-100', DB::table('detalleOperacion')->where('iddetalleOperacion', 501)->value('vehiculo_placa'));
+        $this->assertSame('REAL-100', $updatedTempData['placas']['100'][0]);
+        $this->assertSame('TEMP-100', $updatedTempData['placas']['100'][1]);
+        $this->assertSame('TEMP-100', $updatedTempData['vehiculos'][0]['placa']);
+
+        $temporaryEditRequest = Request::create('/', 'POST', [
+            'row_completion' => [6 => ['100:1']],
+            'assignment_status' => ['100:1' => '2'],
+            'vista6_vehicle_changes' => [
+                '100:1' => [
+                    'type' => 'temporary',
+                    'previous_plate' => 'TEMP-100',
+                    'plate' => 'TEMP-200',
+                    'cliente_idcliente' => 'CLIENT-2',
+                    'tipoUnidad_idtable1' => 1,
+                    'anio' => 2020,
+                    'marca' => 'Ford',
+                    'modelo' => 'Transit',
+                    'color' => 'Blanco',
+                    'tracto' => 'No',
+                ],
+            ],
+        ]);
+        $updatedTempData = $method->invokeArgs($controller, [
+            $temporaryEditRequest,
+            10,
+            $ticket,
+            $updatedTempData,
+            &$viewData,
+        ]);
+
+        $this->assertSame('REAL-100', DB::table('detalleOperacion')->where('iddetalleOperacion', 500)->value('vehiculo_placa'));
+        $this->assertSame('TEMP-200', DB::table('detalleOperacion')->where('iddetalleOperacion', 501)->value('vehiculo_placa'));
+        $this->assertSame('TEMP-200', $updatedTempData['placas']['100'][1]);
+        $this->assertSame('TEMP-200', $updatedTempData['vehiculos'][0]['placa']);
+        $this->assertSame('CLIENT-2', $updatedTempData['vehiculos'][0]['cliente_idcliente']);
     }
 
     public function test_show_preserves_flash_success_when_redirecting_to_ticket_list(): void

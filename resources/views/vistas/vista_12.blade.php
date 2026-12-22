@@ -204,11 +204,15 @@
                                                         ? (string) $oldAssignmentStatus
                                                         : ($isAssignmentFinished ? '2' : '1');
                                                     $isAssignmentFinished = $assignmentStatus === '2';
+                                                    $isAssignmentConfirmed = isset($persistedProgrammedAssignmentLookup[$assignmentKey])
+                                                        || ($isAssignmentFinished && in_array($assignmentKey, $rowCompletionSelected ?? [], true));
+                                                    $confirmationStatus = $isAssignmentConfirmed ? 'confirmed' : 'pending';
+                                                    $isRowAlreadyConfirmed = in_array($assignmentKey, $rowCompletionSelected ?? [], true);
                                                 @endphp
                                                 @continue(isset($activeProgrammedAssignmentKeys)
                                                     && !in_array((string) $assignment['completion_key'], $activeProgrammedAssignmentKeys, true)
                                                     && empty($showCompletedViewHistory))
-                                                <tr class="align-top even:bg-slate-50/70">
+                                                <tr class="align-top even:bg-slate-50/70 {{ $isRowAlreadyConfirmed ? 'confirmation-row-confirmed' : '' }}">
                                                     <td class="px-3 py-3 text-center">
                                                         <input type="checkbox" data-row-completion-item form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $assignment['completion_key'] }}"
                                                             class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
@@ -216,7 +220,10 @@
                                                             @checked(isset($persistedProgrammedAssignmentLookup[$assignmentKey]) || ($isAssignmentFinished && in_array($assignmentKey, $selectedAssignmentKeys, true)))
                                                             @disabled(isset($persistedProgrammedAssignmentLookup[(string) $assignment['completion_key']]) || !$isAssignmentFinished)>
                                                     </td>
-                                                    <td class="break-words px-3 py-3 font-bold text-slate-900">{{ $assignment['plate'] }}</td>
+                                                    <td class="break-words px-3 py-3 font-bold text-slate-900">
+                                                        {{ $assignment['plate'] }}
+                                                        @include('vistas._confirmation_status', ['confirmationStatus' => $confirmationStatus])
+                                                    </td>
                                                     <td class="break-words px-3 py-3 font-medium text-slate-800">{{ $vehicleName !== '' ? $vehicleName : 'Sin datos del vehículo' }}</td>
                                                     <td class="break-words px-3 py-3">
                                                         @forelse($sensorDevices as $device)

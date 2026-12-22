@@ -222,9 +222,12 @@
                                                     $isReturnedUnit = ($returnInfo['status'] ?? '') === 'returned';
                                                     $blockedReason = $blockedEquipmentUnitKeys[$rowCompletionKey] ?? null;
                                                     $isBlockedUnit = $blockedReason !== null;
+                                                    $confirmationStatus = $isReturnedUnit
+                                                        ? 'returned'
+                                                        : ((!$isBlockedUnit && ($isPersistedUnit || $isConfirmedRow)) ? 'confirmed' : 'pending');
                                                 @endphp
                                                 @continue(isset($activeEquipmentUnitKeys) && !in_array($rowCompletionKey, $activeEquipmentUnitKeys, true) && empty($showCompletedViewHistory))
-                                                <tr data-persisted-unit="{{ $isPersistedUnit ? 'true' : 'false' }}" class="border-t border-slate-300 bg-white">
+                                                <tr data-persisted-unit="{{ $isPersistedUnit ? 'true' : 'false' }}" class="border-t border-slate-300 {{ $isConfirmedRow && !$isReturnedUnit && !$isBlockedUnit ? 'confirmation-row-confirmed' : 'bg-white' }}">
                                                     <td class="px-2 py-4 text-center">
                                                         @if(($partialMode ?? false) && $isConfirmedRow && !$isBlockedUnit)
                                                             <input type="hidden" form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $rowCompletionKey }}">
@@ -240,10 +243,10 @@
                                                                 : ($isPersistedUnit || $isBlockedUnit))>
                                                     </td>
                                                     <td class="px-4 py-4 text-slate-900">
-                                                        <div class="font-semibold">{{ $item->producto }}</div>
-                                                        @if($isReturnedUnit)
-                                                            <span class="mt-1 inline-flex rounded-full bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-800">Devuelto</span>
-                                                        @endif
+                                                        <div class="flex min-w-0 items-start gap-2">
+                                                            <span class="min-w-0 break-words font-semibold">{{ $item->producto }}</span>
+                                                            @include('vistas._confirmation_status', ['confirmationStatus' => $confirmationStatus])
+                                                        </div>
                                                         @if($isBlockedUnit)
                                                             <span class="mt-1 inline-flex rounded-full bg-slate-200 px-2 py-1 text-xs font-semibold text-slate-700">{{ $blockedReason }}</span>
                                                         @endif

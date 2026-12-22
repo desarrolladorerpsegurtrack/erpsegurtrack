@@ -10,6 +10,9 @@ let lastGeocodeRequestAt = 0;
 let modal;
 let panelContainer;
 let errorContainer;
+let deleteConfirmation;
+let deleteConfirmationMessage;
+let pendingDeletionButton = null;
 let savedChanges = false;
 
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({
@@ -62,10 +65,24 @@ const createModal = () => {
                 <div class="attendance-error" data-attendance-error role="alert" hidden></div>
                 <div data-attendance-panels></div>
             </div>
+        </div>
+        <div class="attendance-delete-confirmation" data-delete-confirmation hidden>
+            <section class="attendance-delete-confirmation-dialog" role="dialog" aria-modal="true"
+                aria-labelledby="attendance-delete-confirmation-title">
+                <h2 id="attendance-delete-confirmation-title">Confirmar eliminación</h2>
+                <p data-delete-confirmation-message></p>
+                <div class="attendance-delete-confirmation-actions">
+                    <button type="button" class="attendance-button" data-delete-confirm-cancel>Cancelar</button>
+                    <button type="button" class="attendance-button attendance-button--primary"
+                        data-delete-confirm-accept>Eliminar</button>
+                </div>
+            </section>
         </div>`;
     document.body.appendChild(modal);
     panelContainer = modal.querySelector('[data-attendance-panels]');
     errorContainer = modal.querySelector('[data-attendance-error]');
+    deleteConfirmation = modal.querySelector('[data-delete-confirmation]');
+    deleteConfirmationMessage = modal.querySelector('[data-delete-confirmation-message]');
 };
 
 const assignmentKey = (assignment, operationId = assignment.operation_id) => {
@@ -80,6 +97,36 @@ const matchesServiceAssignment = (item, assignmentKeyValue, serviceId, plate) =>
     ? item.assignment_key === assignmentKeyValue
     : Number(item.service_id) === serviceId
         && String(item.plate || '').toLocaleUpperCase() === plate;
+
+const registeredRecordsForOperation = (data) => {
+    const legacyAssignments = new Map();
+    const keyedAssignments = new Set(data.registered
+        .map((record) => record.assignment_key)
+        .filter(Boolean));
+    data.assignments.filter((assignment) =>
+        assignment.registered && !keyedAssignments.has(assignment.assignment_key)
+    ).forEach((assignment) => {
+        const key = `${Number(assignment.service_id)}|${String(assignment.plate || '').toLocaleUpperCase()}`;
+        const candidates = legacyAssignments.get(key) || [];
+        candidates.push(assignment);
+        legacyAssignments.set(key, candidates);
+    });
+
+    return data.registered.map((record) => {
+        const assignment = record.assignment_key
+            ? data.assignments.find((item) => item.assignment_key === record.assignment_key)
+            : legacyAssignments.get(
+                `${Number(record.service_id)}|${String(record.plate || '').toLocaleUpperCase()}`
+            )?.shift();
+
+        return {
+            ...record,
+            operation_id: Number(data.operation.id),
+            ticket_id: Number(data.operation.ticket),
+            assignment: assignment || null,
+        };
+    });
+};
 
 const technicianPicker = (technicians) => `
     <div class="attendance-tech-picker">
@@ -100,7 +147,7 @@ const technicianPicker = (technicians) => `
         </div>
     </div>`;
 
-const serviceDetails = (assignment) => {
+const serviceDetails = (assignment, isVisible = false) => {
     const components = assignment.components || [];
     const contact = assignment.contact || {};
     const sensors = components.filter((device) => device.category === 'sensor');
@@ -112,7 +159,7 @@ const serviceDetails = (assignment) => {
         </div>`).join('');
 
     return `
-        <div class="attendance-service-details" data-service-details hidden>
+        <div class="attendance-service-details" data-service-details ${isVisible ? '' : 'hidden'}>
             <div class="attendance-detail-grid">
                 <div><span>Equipo</span><strong>${escapeHtml(assignment.equipment || '-')}</strong></div>
                 <div><span>IMEI</span><strong>${escapeHtml(assignment.imei || '-')}</strong></div>
@@ -135,6 +182,114 @@ const serviceDetails = (assignment) => {
         </div>`;
 };
 
+const isServiceAssignmentSelectable = (assignment, mode) => {
+    const registered = Boolean(assignment.registered);
+    const excluded = assignment.schedule?.status === 'Excluido';
+    const finalized = assignment.schedule?.status === 'Finalizado';
+
+    return mode !== 'view'
+        && !excluded
+        && !(registered && finalized)
+        && !(mode === 'reprogram' && !registered);
+};
+
+const serviceAssignmentStatus = (assignment) => assignment.schedule?.status
+    || (assignment.registered ? 'Ya registrado' : 'Pendiente');
+
+const serviceAssignmentStatusClass = (status) => ({
+    Finalizado: 'attendance-status--done',
+    Programado: 'attendance-status--scheduled',
+    'En proceso': 'attendance-status--in-progress',
+    Excluido: 'attendance-status--excluded',
+    Pendiente: 'attendance-status--pending',
+    'Ya registrado': 'attendance-status--done',
+}[status] || 'attendance-status--pending');
+
+const serviceAssignmentStatusKey = (status) => ({
+    Finalizado: 'finalized',
+    Programado: 'scheduled',
+    'En proceso': 'in-progress',
+    Excluido: 'excluded',
+    Pendiente: 'pending',
+    'Ya registrado': 'registered',
+}[status] || 'pending');
+
+const serviceGroupKey = (assignment) =>
+    String(assignment.service_name || '').trim().toLocaleLowerCase();
+
+const serviceDetailsKey = (assignment) => {
+    const contact = assignment.contact || {};
+    const components = (assignment.components || [])
+        .filter((device) => ['sensor', 'accesorio'].includes(device.category))
+        .map((device) => [device.category, device.product || '', device.identifier || '']);
+    const suggestedSchedule = assignment.suggested_schedule || {};
+
+    return JSON.stringify([
+        assignment.equipment || '',
+        assignment.imei || '',
+        assignment.phone_number || '',
+        assignment.operator || '',
+        assignment.vehicle_brand || '',
+        assignment.vehicle_model || '',
+        contact.name || '',
+        contact.phone || '',
+        contact.type || '',
+        suggestedSchedule.start || '',
+        suggestedSchedule.end || '',
+        suggestedSchedule.location || '',
+        components,
+    ]);
+};
+
+const renderServiceAssignment = (assignment, mode, index = 0, groupSize = 1, showDetails = true) => {
+    const registered = Boolean(assignment.registered);
+    const grouped = groupSize > 1;
+    const plate = assignment.plate;
+    const ticketId = assignment.ticket_id;
+    const key = assignmentKey(assignment, assignment.operation_id);
+    const technicians = (assignment.technicians || []).map((technician) => technician.name).join(', ');
+    const statusLabel = serviceAssignmentStatus(assignment);
+    const statusClass = serviceAssignmentStatusClass(statusLabel);
+    const statusKey = serviceAssignmentStatusKey(statusLabel);
+
+    return `
+        <div class="attendance-service-entry ${grouped ? 'attendance-service-group-item' : ''}"
+            data-service-status="${statusKey}"
+            data-service-row data-service-key="${escapeHtml(key)}"
+            data-operation-id="${Number(assignment.operation_id)}" data-ticket-id="${Number(ticketId)}"
+            data-service-id="${Number(assignment.service_id)}" data-service-plate="${escapeHtml(plate)}"
+            data-assignment-key="${escapeHtml(assignment.assignment_key || '')}"
+            data-suggested-start="${escapeHtml(assignment.suggested_schedule?.start || '')}"
+            data-suggested-end="${escapeHtml(assignment.suggested_schedule?.end || '')}"
+            data-suggested-location="${escapeHtml(assignment.suggested_schedule?.location || '')}"
+            data-suggested-coordinates="${escapeHtml(assignment.suggested_schedule?.coordinates || '')}"
+            data-service-registered="${registered ? '1' : '0'}">
+            <div class="attendance-service-card ${registered ? 'is-registered' : ''} ${grouped ? 'attendance-service-card--group-child' : ''}">
+                <label class="attendance-service-select">
+                    <input type="checkbox" data-service-select
+                        ${isServiceAssignmentSelectable(assignment, mode) ? '' : 'disabled'}>
+                    <span class="attendance-service-checkmark" aria-hidden="true"></span>
+                </label>
+                <div class="attendance-service-summary">
+                    <strong>${grouped ? `${index + 1}. ${escapeHtml(assignment.service_name)}` : escapeHtml(plate)}</strong>
+                    ${grouped ? '' : `<span class="attendance-heading-badge attendance-heading-badge--id">ID #${Number(ticketId)}</span>`}
+                    <span class="attendance-status ${statusClass}">${statusLabel}</span>
+                    ${grouped ? '' : `<span data-service-name>${escapeHtml(assignment.service_name)}</span>`}
+                    ${registered && grouped ? `<span class="attendance-service-child-technician"><strong>Técnicos:</strong> ${escapeHtml(technicians || 'Sin técnico registrado')}</span>` : ''}
+                </div>
+                ${showDetails ? `<button type="button" class="attendance-service-expand" data-service-expand aria-expanded="false"
+                    aria-label="Ver más información de ${grouped ? `la asignación ${index + 1}` : 'este servicio'}">
+                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"
+                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="m5 7.5 5 5 5-5"></path>
+                    </svg>
+                </button>` : ''}
+            </div>
+            ${showDetails ? serviceDetails(assignment) : ''}
+            ${registered && !grouped ? `<div class="attendance-service-technicians"><strong>Técnicos:</strong><span>${escapeHtml(technicians || 'Sin técnico registrado')}</span></div>` : ''}
+        </div>`;
+};
+
 const renderServiceAssignments = (assignments, mode) => {
     const groups = new Map();
     assignments.forEach((assignment) => {
@@ -145,68 +300,197 @@ const renderServiceAssignments = (assignments, mode) => {
         groups.get(groupKey).services.push(assignment);
     });
 
-    return [...groups.values()].map(({ plate, ticketId, services }) => `
-        <article class="attendance-plate-card">
-            ${services.map((assignment) => {
-                const registered = Boolean(assignment.registered);
-                const finalized = assignment.schedule?.status === 'Finalizado';
-                const key = assignmentKey(assignment, assignment.operation_id);
-                const technicians = (assignment.technicians || []).map((technician) => technician.name).join(', ');
-
-                return `
-                    <div class="attendance-service-entry" data-service-row data-service-key="${escapeHtml(key)}"
-                        data-operation-id="${Number(assignment.operation_id)}" data-ticket-id="${Number(ticketId)}"
-                        data-service-id="${Number(assignment.service_id)}" data-service-plate="${escapeHtml(plate)}"
-                        data-assignment-key="${escapeHtml(assignment.assignment_key || '')}"
-                        data-suggested-start="${escapeHtml(assignment.suggested_schedule?.start || '')}"
-                        data-suggested-end="${escapeHtml(assignment.suggested_schedule?.end || '')}"
-                        data-suggested-location="${escapeHtml(assignment.suggested_schedule?.location || '')}"
-                        data-suggested-coordinates="${escapeHtml(assignment.suggested_schedule?.coordinates || '')}"
-                        data-service-registered="${registered ? '1' : '0'}">
-                        <div class="attendance-service-card ${registered ? 'is-registered' : ''}">
-                            <label class="attendance-service-select">
-                                <input type="checkbox" data-service-select
-                                    ${mode === 'view' || (registered && finalized) || (!registered && mode === 'reprogram') ? 'disabled' : ''}>
-                                <span class="attendance-service-checkmark" aria-hidden="true"></span>
-                            </label>
-                            <div class="attendance-service-summary">
-                                <strong>${escapeHtml(plate)}</strong>
-                                <span class="attendance-heading-badge attendance-heading-badge--id">ID #${Number(ticketId)}</span>
-                                <span class="attendance-status ${registered ? 'attendance-status--done' : 'attendance-status--pending'}">
-                                    ${registered ? 'Ya registrado' : 'Pendiente'}
-                                </span>
-                                <span data-service-name>${escapeHtml(assignment.service_name)}</span>
-                            </div>
-                            <button type="button" class="attendance-service-expand" data-service-expand aria-expanded="false"
-                                aria-label="Ver más información del servicio">
-                                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"
-                                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                    <path d="m5 7.5 5 5 5-5"></path>
-                                </svg>
-                            </button>
-                        </div>
-                        ${serviceDetails(assignment)}
-                        ${registered ? `<div class="attendance-service-technicians"><strong>Técnicos:</strong><span>${escapeHtml(technicians || 'Sin técnico registrado')}</span></div>` : ''}
-                    </div>`;
-            }).join('')}
-        </article>`).join('');
-};
-
-const renderRegisteredTable = (records) => {
-    const rows = records.map((record) => {
-        const statusClass = record.status_code === '2'
-            ? 'attendance-status--done'
-            : (record.status_code === '0' ? 'attendance-status--scheduled' : 'attendance-status--pending');
+    return [...groups.values()].map(({ plate, ticketId, services }) => {
+        const serviceGroups = new Map();
+        services.forEach((assignment) => {
+            const serviceKey = serviceGroupKey(assignment);
+            if (!serviceGroups.has(serviceKey)) {
+                serviceGroups.set(serviceKey, []);
+            }
+            serviceGroups.get(serviceKey).push(assignment);
+        });
 
         return `
-        <tr>
+            <article class="attendance-plate-card">
+                ${[...serviceGroups.values()].map((serviceAssignments) => {
+                    if (serviceAssignments.length === 1) {
+                        return renderServiceAssignment(serviceAssignments[0], mode);
+                    }
+
+                    const selectableCount = serviceAssignments.filter((assignment) =>
+                        isServiceAssignmentSelectable(assignment, mode)
+                    ).length;
+                    const groupLabel = `${serviceAssignments.length} asignaciones`;
+                    const statusCounts = [...serviceAssignments.reduce((counts, assignment) => {
+                        const status = serviceAssignmentStatus(assignment);
+                        counts.set(status, (counts.get(status) || 0) + 1);
+                        return counts;
+                    }, new Map())];
+                    const groupStatusKey = statusCounts.length === 1
+                        ? serviceAssignmentStatusKey(statusCounts[0][0])
+                        : 'mixed';
+                    const technicianSets = serviceAssignments.map((assignment) =>
+                        (assignment.technicians || [])
+                            .map((technician) => String(technician.dni || technician.name || ''))
+                            .sort()
+                            .join('|')
+                    );
+                    const sameTechnicians = technicianSets.every((set) => set === technicianSets[0]);
+                    const registeredAssignment = serviceAssignments.find((assignment) => assignment.registered);
+                    const groupTechnicians = sameTechnicians
+                        ? (registeredAssignment?.technicians || [])
+                            .map((technician) => technician.name)
+                            .join(', ') || 'Sin técnico registrado'
+                        : 'Ver técnicos por asignación';
+                    const sharedDetails = serviceAssignments.every((assignment) =>
+                        serviceDetailsKey(assignment) === serviceDetailsKey(serviceAssignments[0])
+                    );
+                    return `
+                        <section class="attendance-service-group" data-service-group
+                            data-service-status="${groupStatusKey}">
+                            <div class="attendance-service-card attendance-service-group-card"
+                                data-service-status="${groupStatusKey}">
+                                <label class="attendance-service-select">
+                                    <input type="checkbox" data-service-group-select
+                                        aria-label="Seleccionar todas las ${groupLabel} de ${escapeHtml(plate)}"
+                                        ${selectableCount ? '' : 'disabled'}>
+                                    <span class="attendance-service-checkmark" aria-hidden="true"></span>
+                                </label>
+                                <div class="attendance-service-summary">
+                                    <strong>${escapeHtml(plate)}</strong>
+                                    <span class="attendance-heading-badge attendance-heading-badge--id">ID #${Number(ticketId)}</span>
+                                    <span class="attendance-service-group-status">
+                                        ${statusCounts.map(([status, count]) => `
+                                            <span class="attendance-status ${serviceAssignmentStatusClass(status)}">${count} ${escapeHtml(status)}</span>
+                                        `).join('')}
+                                    </span>
+                                    <span class="attendance-service-group-name" title="${escapeHtml(serviceAssignments[0].service_name)}">${escapeHtml(serviceAssignments[0].service_name)}</span>
+                                </div>
+                                <button type="button" class="attendance-service-expand attendance-service-group-expand"
+                                    data-service-group-expand aria-expanded="false"
+                                    aria-label="Mostrar las ${groupLabel}">
+                                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"
+                                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <path d="m5 7.5 5 5 5-5"></path>
+                                    </svg>
+                                </button>
+                            </div>
+                            ${registeredAssignment
+        ? `<div class="attendance-service-technicians"><strong>Técnicos:</strong><span>${escapeHtml(groupTechnicians)}</span></div>`
+        : ''}
+                            <div class="attendance-service-group-items" data-service-group-items hidden>
+                                ${sharedDetails ? serviceDetails(serviceAssignments[0], true) : ''}
+                                ${serviceAssignments.map((assignment, index) =>
+            renderServiceAssignment(
+                assignment,
+                mode,
+                index,
+                serviceAssignments.length,
+                !sharedDetails
+            )
+                                ).join('')}
+                            </div>
+                        </section>`;
+                }).join('')}
+            </article>`;
+    }).join('');
+};
+
+const registeredRecordGroupKey = (record) => {
+    const assignment = record.assignment || {};
+    const technicians = (record.technicians || [])
+        .map((technician) => [String(technician.dni || ''), String(technician.name || '')])
+        .sort((left, right) => left.join('|').localeCompare(right.join('|')));
+
+    return JSON.stringify([
+        Number(record.operation_id),
+        Number(record.ticket_id),
+        String(record.plate || '').toLocaleUpperCase(),
+        Number(record.service_id),
+        String(record.service_name || '').trim().toLocaleLowerCase(),
+        String(record.start || ''),
+        String(record.end || ''),
+        String(record.location || ''),
+        String(record.coordinates || ''),
+        String(record.observation || ''),
+        technicians,
+        assignment.equipment || '',
+        assignment.imei || '',
+        assignment.phone_number || '',
+        assignment.operator || '',
+        assignment.vehicle_brand || '',
+        assignment.vehicle_model || '',
+        assignment.devices || [],
+        assignment.components || [],
+        assignment.contact || {},
+    ]);
+};
+
+const registeredRecordStatusClass = (record) => record.status_code === '3'
+    ? 'attendance-status--excluded'
+    : (record.status_code === '2'
+        ? 'attendance-status--done'
+        : (record.status_code === '0' ? 'attendance-status--scheduled' : 'attendance-status--in-progress'));
+
+const registeredRecordStatusKey = (record) => record.status_code === '3'
+    ? 'excluded'
+    : (record.status_code === '2'
+        ? 'finalized'
+        : (record.status_code === '0' ? 'scheduled' : 'in-progress'));
+
+const renderRegisteredRecordRow = (record, index, group = null) => {
+    const rowMode = group?.mode || 'view';
+    const isGroupChild = Boolean(group?.id);
+    const isEditable = ['0', '1'].includes(String(record.status_code));
+    const canReprogram = rowMode !== 'view' && config.canAttendOperations && isEditable;
+    const canDelete = rowMode !== 'view' && config.canDeleteServiceSchedule && isEditable;
+    const actionsMenuId = `registered-actions-${Number(record.operation_id)}-${index}`;
+    const actions = canReprogram || canDelete
+        ? `<div class="attendance-record-actions" data-registered-actions>
+            <button type="button" class="attendance-record-actions-toggle"
+                aria-label="Acciones de programación" aria-haspopup="true" aria-expanded="false"
+                aria-controls="${actionsMenuId}" data-registered-actions-toggle>
+                <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                    <circle cx="10" cy="4" r="1.5"></circle>
+                    <circle cx="10" cy="10" r="1.5"></circle>
+                    <circle cx="10" cy="16" r="1.5"></circle>
+                </svg>
+            </button>
+            <div class="attendance-record-actions-menu" id="${actionsMenuId}"
+                data-registered-actions-menu hidden>
+                ${canReprogram ? `<button type="button" data-registered-edit
+                    data-operation-id="${Number(record.operation_id || 0)}"
+                    data-service-id="${Number(record.service_id || 0)}"
+                    data-assignment-key="${escapeHtml(record.assignment_key || '')}"
+                    data-plate="${escapeHtml(record.plate)}"
+                    data-service-name="${escapeHtml(record.service_name)}">Editar</button>` : ''}
+                ${canDelete ? `<button type="button" class="is-danger" data-registered-delete
+                    data-operation-id="${Number(record.operation_id || 0)}"
+                    data-service-id="${Number(record.service_id || 0)}"
+                    data-assignment-key="${escapeHtml(record.assignment_key || '')}"
+                    data-plate="${escapeHtml(record.plate)}"
+                    data-service-name="${escapeHtml(record.service_name)}">Eliminar</button>` : ''}
+            </div>
+        </div>`
+        : '<span class="attendance-muted">-</span>';
+    const statusKey = registeredRecordStatusKey(record);
+    const groupAttributes = isGroupChild
+        ? `class="attendance-registered-group-child" data-service-status="${statusKey}" data-registered-group-child="${escapeHtml(group.id)}" hidden`
+        : `data-service-status="${statusKey}"`;
+    const groupLabel = isGroupChild
+        ? `<small class="attendance-registered-group-label">Detalle ${group.index + 1} de ${group.count}</small>`
+        : '';
+
+    return `
+        <tr ${groupAttributes}>
             <td>#${Number(record.ticket_id || 0)}</td>
             <td>${escapeHtml(record.plate)}</td>
-            <td>${escapeHtml(record.service_name)}</td>
+            <td class="attendance-record-actions-cell">${actions}</td>
+            <td>${escapeHtml(record.service_name)}${groupLabel}</td>
             <td>${escapeHtml((record.technicians || []).map((technician) => technician.name).join(', '))}</td>
             <td>${escapeHtml(record.start || '-')}</td>
             <td>${escapeHtml(record.end || '-')}</td>
-            <td><span class="attendance-status ${statusClass}">${escapeHtml(record.status)}</span></td>
+            <td><span class="attendance-status ${registeredRecordStatusClass(record)}">${escapeHtml(record.status)}</span></td>
             <td><button type="button" class="attendance-button attendance-button--copy" data-registered-copy
                 data-operation-id="${Number(record.operation_id || 0)}"
                 data-service-id="${Number(record.service_id || 0)}"
@@ -215,13 +499,92 @@ const renderRegisteredTable = (records) => {
             <td>${escapeHtml(record.location || '-')}</td>
             <td>${escapeHtml(record.observation || '-')}</td>
         </tr>`;
+};
+
+const renderRegisteredGroupRow = (entries, id) => {
+    const record = entries[0].record;
+    const statusCounts = new Map();
+    entries.forEach(({ record: groupedRecord }) => {
+        const statusCode = String(groupedRecord.status_code || '');
+        const state = statusCounts.get(statusCode) || { record: groupedRecord, count: 0 };
+        state.count += 1;
+        statusCounts.set(statusCode, state);
+    });
+
+    return `
+    <tr class="attendance-registered-group-row" data-service-status="mixed">
+        <td>#${Number(record.ticket_id || 0)}</td>
+        <td>${escapeHtml(record.plate)}</td>
+        <td class="attendance-record-actions-cell">
+            <button type="button" class="attendance-registered-group-toggle"
+                data-registered-group-toggle="${escapeHtml(id)}" aria-expanded="false"
+                aria-label="Mostrar ${entries.length} detalles individuales">
+                <span>${entries.length} iguales</span>
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"
+                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m5 7.5 5 5 5-5"></path>
+                </svg>
+            </button>
+        </td>
+        <td>${escapeHtml(record.service_name)}</td>
+        <td>${escapeHtml((record.technicians || []).map((technician) => technician.name).join(', '))}</td>
+        <td>${escapeHtml(record.start || '-')}</td>
+        <td>${escapeHtml(record.end || '-')}</td>
+        <td><div class="attendance-registered-group-status">
+            ${[...statusCounts.values()].map(({ record: statusRecord, count }) => `
+                <span class="attendance-status ${registeredRecordStatusClass(statusRecord)}">${count} ${escapeHtml(statusRecord.status)}</span>
+            `).join('')}
+        </div></td>
+        <td><button type="button" class="attendance-button attendance-button--copy" data-registered-copy
+            data-operation-id="${Number(record.operation_id || 0)}"
+            data-service-id="${Number(record.service_id || 0)}"
+            data-assignment-key="${escapeHtml(record.assignment_key || '')}"
+            data-plate="${escapeHtml(record.plate)}">Copiar</button></td>
+        <td>${escapeHtml(record.location || '-')}</td>
+        <td>${escapeHtml(record.observation || '-')}</td>
+    </tr>`;
+};
+
+const renderRegisteredTable = (records, mode = 'view') => {
+    const groups = new Map();
+    const statusOrder = { 2: 0, 0: 1, 1: 2, 3: 3 };
+    records.map((record, index) => ({ record, index }))
+        .sort((left, right) => {
+            const leftOrder = statusOrder[String(left.record.status_code)] ?? 4;
+            const rightOrder = statusOrder[String(right.record.status_code)] ?? 4;
+            return leftOrder - rightOrder
+                || String(left.record.start || '').localeCompare(String(right.record.start || ''));
+        })
+        .forEach(({ record, index }) => {
+            const key = registeredRecordGroupKey(record);
+            const entries = groups.get(key) || [];
+            entries.push({ record, index });
+            groups.set(key, entries);
+        });
+
+    let groupIndex = 0;
+    const rows = [...groups.values()].map((entries) => {
+        if (entries.length === 1) {
+            return renderRegisteredRecordRow(entries[0].record, entries[0].index, { mode });
+        }
+
+        const groupId = `registered-group-${Number(entries[0].record.operation_id)}-${groupIndex++}`;
+        return [
+            renderRegisteredGroupRow(entries, groupId),
+            ...entries.map(({ record, index }, childIndex) => renderRegisteredRecordRow(record, index, {
+                id: groupId,
+                index: childIndex,
+                count: entries.length,
+                mode,
+            })),
+        ].join('');
     }).join('');
 
     return `
         <div class="attendance-registered-scroll">
             <table class="attendance-table attendance-table--registered">
-                <thead><tr><th>Gestión</th><th>Placa</th><th>Servicio</th><th>Técnicos</th><th>Inicio</th><th>Fin</th><th>Estado</th><th>Copiar</th><th>Lugar</th><th>Comentario</th></tr></thead>
-                <tbody>${rows || '<tr><td colspan="10" class="attendance-empty">Aún no hay servicios registrados.</td></tr>'}</tbody>
+                <thead><tr><th>Gestión</th><th>Placa</th><th>Acciones</th><th>Servicio</th><th>Técnicos</th><th>Inicio</th><th>Fin</th><th>Estado</th><th>Copiar</th><th>Lugar</th><th>Comentario</th></tr></thead>
+                <tbody>${rows || '<tr><td colspan="11" class="attendance-empty">Aún no hay servicios registrados.</td></tr>'}</tbody>
             </table>
         </div>`;
 };
@@ -269,6 +632,7 @@ const copyRegisteredRecord = async (button) => {
         startDateTime: record.start,
         endDateTime: record.end,
         location: record.location,
+        coordinates: record.coordinates,
         observation: record.observation,
     };
     const message = formatWhatsAppMessage(details, { start: record.start, end: record.end });
@@ -304,11 +668,7 @@ const combinedPanel = (operations, mode) => {
         ticket_id: Number(data.operation.ticket),
         contact: assignment.contact || data.operation.contact || {},
     })));
-    const registered = operations.flatMap((data) => data.registered.map((record) => ({
-        ...record,
-        operation_id: Number(data.operation.id),
-        ticket_id: Number(data.operation.ticket),
-    })));
+    const registered = operations.flatMap(registeredRecordsForOperation);
     return `
         <section class="attendance-operation ${mode === 'view' ? 'attendance-operation--readonly' : ''} ${mode === 'reprogram' ? 'attendance-operation--reprogram' : ''}" data-attendance-panel>
             <div class="attendance-operation-summaries">
@@ -383,7 +743,7 @@ const combinedPanel = (operations, mode) => {
                     <span class="attendance-live-label" ${registered.length ? '' : 'hidden'}>● Se actualiza en vivo</span>
                     <span class="attendance-muted" data-registered-count>${registered.length} registro${registered.length === 1 ? '' : 's'}</span>
                 </div>
-                <div data-registered-table>${renderRegisteredTable(registered)}</div>
+                <div data-registered-table>${renderRegisteredTable(registered, mode)}</div>
             </div>
         </section>`;
 };
@@ -519,16 +879,41 @@ const initializeMap = (panel) => {
         }
     };
 
-    const selectPlace = (place) => {
+    const selectPlace = async (place) => {
         window.clearTimeout(searchTimer);
         searchAbortController?.abort();
-        searchToken++;
+        const selectionToken = ++searchToken;
         const address = String(place.display_name || '').slice(0, 200);
         locationInput.value = address;
         setCoordinates(place.lat, place.lon);
         map.setView([Number(place.lat), Number(place.lon)], 16);
         resultsElement.hidden = true;
-        messageElement.textContent = 'Dirección y coordenadas listas para guardar.';
+        if (place.needs_reverse !== true) {
+            messageElement.textContent = 'Dirección y coordenadas listas para guardar.';
+            return;
+        }
+
+        messageElement.textContent = 'Buscando el nombre de la ubicación...';
+        const query = new URLSearchParams({ lat: String(place.lat), lon: String(place.lon) });
+        try {
+            const reversePlace = await requestGeocoder(
+                `${config.locationReverseUrl}?${query.toString()}`,
+                `reverse:${Number(place.lat).toFixed(5)},${Number(place.lon).toFixed(5)}`
+            );
+            if (selectionToken !== searchToken) {
+                return;
+            }
+            if (reversePlace.display_name) {
+                locationInput.value = String(reversePlace.display_name).slice(0, 200);
+                messageElement.textContent = 'Nombre del lugar y coordenadas listos para guardar.';
+            } else {
+                messageElement.textContent = 'Ubicación encontrada; no se pudo obtener el nombre del lugar.';
+            }
+        } catch (error) {
+            if (selectionToken === searchToken) {
+                messageElement.textContent = error.message || 'Ubicación encontrada; no se pudo obtener el nombre del lugar.';
+            }
+        }
     };
 
     const searchAddress = async (selectFirstResult = false) => {
@@ -667,6 +1052,30 @@ const updateTechnicianChips = (picker) => {
 
 const selectedServiceRows = (panel) => [...panel.querySelectorAll('[data-service-row]')]
     .filter((row) => row.querySelector('[data-service-select]').checked);
+
+const updateServiceGroupSelections = (panel) => {
+    panel.querySelectorAll('[data-service-group]').forEach((group) => {
+        const groupCheckbox = group.querySelector('[data-service-group-select]');
+        if (!groupCheckbox) {
+            return;
+        }
+
+        const selectable = [...group.querySelectorAll('[data-service-select]')]
+            .filter((checkbox) => !checkbox.disabled);
+        const selectedCount = selectable.filter((checkbox) => checkbox.checked).length;
+        groupCheckbox.disabled = selectable.length === 0;
+        groupCheckbox.checked = selectable.length > 0 && selectedCount === selectable.length;
+        groupCheckbox.indeterminate = selectedCount > 0 && selectedCount < selectable.length;
+        groupCheckbox.setAttribute('aria-checked', groupCheckbox.indeterminate
+            ? 'mixed'
+            : String(groupCheckbox.checked));
+        group.classList.toggle('has-selected-assignments', selectedCount > 0);
+        groupCheckbox.closest('.attendance-service-group-card')
+            .classList.toggle('is-selected', selectedCount > 0);
+        group.dataset.selectedAssignments = String(selectedCount);
+        group.dataset.selectableAssignments = String(selectable.length);
+    });
+};
 
 const normalizeDateTimeLocal = (value) => String(value || '').replace(' ', 'T').slice(0, 16);
 
@@ -1018,6 +1427,7 @@ const clearUnsavedSelection = (panel, clearForm = false) => {
         checkbox.checked = false;
         checkbox.closest('[data-service-row]').querySelector('.attendance-service-card').classList.remove('is-selected');
     });
+    updateServiceGroupSelections(panel);
     panel.__technicianAssignments = {};
     panel.__selectedTechnicians = [];
     setTechnicianAssignmentTarget(panel);
@@ -1058,6 +1468,108 @@ const applyReprogramDefaults = (panel, row) => {
     setTechnicianAssignmentTarget(panel);
 };
 
+const applyReprogramDefaultsForRows = (panel, rows) => {
+    const assignments = rows.map((row) => {
+        const operationData = panel.__operationsData.get(Number(row.dataset.operationId));
+        return operationData?.assignments.find((item) =>
+            matchesServiceAssignment(
+                item,
+                row.dataset.assignmentKey || '',
+                Number(row.dataset.serviceId),
+                String(row.dataset.servicePlate).toLocaleUpperCase()
+            )
+        );
+    }).filter((assignment) => assignment?.registered && assignment.schedule);
+
+    if (!assignments.length) {
+        return;
+    }
+
+    const firstSchedule = assignments[0].schedule;
+    const sameSchedule = assignments.every((assignment) =>
+        ['start', 'end', 'location', 'coordinates', 'observation']
+            .every((key) => String(assignment.schedule[key] || '') === String(firstSchedule[key] || ''))
+    );
+    if (!sameSchedule) {
+        return;
+    }
+
+    const technicianIds = (assignments[0].technicians || [])
+        .map((technician) => String(technician.dni))
+        .filter(Boolean)
+        .sort();
+    const sameTechnicians = assignments.every((assignment) =>
+        (assignment.technicians || [])
+            .map((technician) => String(technician.dni))
+            .filter(Boolean)
+            .sort()
+            .join('|') === technicianIds.join('|')
+    );
+
+    panel.querySelector('[data-start]').value = String(firstSchedule.start || '').replace(' ', 'T').slice(0, 16);
+    panel.querySelector('[data-end]').value = String(firstSchedule.end || '').replace(' ', 'T').slice(0, 16);
+    panel.querySelector('[data-observation]').value = firstSchedule.observation || '';
+    panel.__setMapLocation?.(firstSchedule.location, firstSchedule.coordinates);
+
+    if (sameTechnicians) {
+        panel.__selectedTechnicians = technicianIds;
+        rows.forEach((row) => {
+            panel.__technicianAssignments[row.dataset.serviceKey] = [...technicianIds];
+        });
+    }
+    setTechnicianAssignmentTarget(panel);
+};
+
+const editRegisteredService = (button) => {
+    const panel = button.closest('[data-attendance-panel]');
+    const operationId = Number(button.dataset.operationId);
+    const row = [...panel.querySelectorAll('[data-service-row]')].find((item) =>
+        Number(item.dataset.operationId) === operationId
+        && matchesServiceAssignment(
+            {
+                assignment_key: item.dataset.assignmentKey || '',
+                service_id: Number(item.dataset.serviceId),
+                plate: item.dataset.servicePlate,
+            },
+            button.dataset.assignmentKey || '',
+            Number(button.dataset.serviceId),
+            String(button.dataset.plate || '').toLocaleUpperCase()
+        )
+    );
+    const checkbox = row?.querySelector('[data-service-select]');
+    if (!checkbox || checkbox.disabled || row.dataset.serviceRegistered !== '1') {
+        showError('No se encontró una programación editable para ese servicio.');
+        return;
+    }
+
+    clearUnsavedSelection(panel, true);
+    panel.__mode = 'reprogram';
+    panel.classList.add('attendance-operation--reprogram');
+    modal.querySelector('[data-attendance-heading]').textContent = 'Reprogramar gestión';
+    panel.querySelector('[data-attendance-register]').textContent = 'Guardar reprogramación';
+    panel.querySelector('.attendance-source-comments')?.setAttribute('hidden', '');
+
+    checkbox.checked = true;
+    row.querySelector('.attendance-service-card').classList.add('is-selected');
+    panel.querySelectorAll('[data-service-row]').forEach((serviceRow) => {
+        if (serviceRow.dataset.serviceRegistered !== '1') {
+            serviceRow.querySelector('[data-service-select]').disabled = true;
+        }
+    });
+    const serviceGroup = row.closest('[data-service-group]');
+    if (serviceGroup) {
+        serviceGroup.querySelector('[data-service-group-items]').hidden = false;
+        serviceGroup.classList.add('is-expanded');
+        serviceGroup.querySelector('[data-service-group-expand]').setAttribute('aria-expanded', 'true');
+        serviceGroup.querySelector('[data-service-group-expand]').classList.add('is-open');
+    }
+    updateServiceGroupSelections(panel);
+    applyReprogramDefaults(panel, row);
+    setTechnicianAssignmentTarget(panel);
+    syncSelectedTechnicians(panel);
+    refreshTechnicianAvailability(panel);
+};
+
 const refreshCombinedPanel = (panel) => {
     const operations = [...panel.__operationsData.values()];
     const assignments = operations.flatMap((data) => data.assignments.map((assignment) => ({
@@ -1066,14 +1578,10 @@ const refreshCombinedPanel = (panel) => {
         ticket_id: Number(data.operation.ticket),
         contact: assignment.contact || data.operation.contact || {},
     })));
-    const registered = operations.flatMap((data) => data.registered.map((record) => ({
-        ...record,
-        operation_id: Number(data.operation.id),
-        ticket_id: Number(data.operation.ticket),
-    })));
+    const registered = operations.flatMap(registeredRecordsForOperation);
 
-    panel.querySelector('[data-service-list]').innerHTML = renderServiceAssignments(assignments);
-    panel.querySelector('[data-registered-table]').innerHTML = renderRegisteredTable(registered);
+    panel.querySelector('[data-service-list]').innerHTML = renderServiceAssignments(assignments, panel.__mode);
+    panel.querySelector('[data-registered-table]').innerHTML = renderRegisteredTable(registered, panel.__mode);
     panel.querySelector('[data-registered-count]').textContent =
         `${registered.length} registro${registered.length === 1 ? '' : 's'}`;
     panel.querySelector('.attendance-live-label').hidden = registered.length === 0;
@@ -1092,11 +1600,12 @@ const refreshCombinedPanel = (panel) => {
         checkbox.checked = selected && !checkbox.disabled;
         row.querySelector('.attendance-service-card').classList.toggle('is-selected', checkbox.checked);
     });
+    updateServiceGroupSelections(panel);
     setTechnicianAssignmentTarget(panel);
     refreshTechnicianAvailability(panel);
 };
 
-const updateOperationListRow = (operationId, status, assignments = []) => {
+const updateOperationListRow = (operationId, status, assignments = [], schedule = null) => {
     const rowCheckbox = [...document.querySelectorAll('.list-row-checkbox')]
         .find((checkbox) => Number(checkbox.value) === operationId);
     const actionMarker = document.querySelector(`[data-operation-actions="${operationId}"]`);
@@ -1107,6 +1616,7 @@ const updateOperationListRow = (operationId, status, assignments = []) => {
         0: { label: 'Sin programar', background: '#fef3c7', color: '#b45309' },
         1: { label: 'Programado', background: '#dcfce7', color: '#166534' },
         2: { label: 'Finalizado', background: '#e0e7ff', color: '#3730a3' },
+        3: { label: 'Excluido', background: '#e5e7eb', color: '#374151' },
     }[String(status)];
 
     if (!row || !statusBadge || !actions || !statusDetails) {
@@ -1122,13 +1632,23 @@ const updateOperationListRow = (operationId, status, assignments = []) => {
         const scheduledCount = assignments.filter((assignment) => assignment.registered).length;
         progress.textContent = `${scheduledCount} de ${assignments.length}`;
     }
-    actions.innerHTML = String(status) === '2'
+    if (schedule) {
+        const start = document.querySelector(`[data-operation-schedule-start="${operationId}"]`);
+        const end = document.querySelector(`[data-operation-schedule-end="${operationId}"]`);
+        if (start) {
+            start.textContent = schedule.start || '-';
+        }
+        if (end) {
+            end.textContent = schedule.end || '-';
+        }
+    }
+    actions.innerHTML = ['2', '3'].includes(String(status))
         ? `<button type="button" class="programaciones-operation-action" data-operation-view="${operationId}">Ver</button>`
         : (config.canAttendOperations
             ? `<button type="button" class="programaciones-operation-action" data-operation-attend="${operationId}">Atender</button>`
             : '');
 
-    rowCheckbox.disabled = String(status) === '2';
+    rowCheckbox.disabled = ['2', '3'].includes(String(status));
     if (rowCheckbox.disabled && rowCheckbox.checked) {
         rowCheckbox.checked = false;
         rowCheckbox.dispatchEvent(new Event('change', { bubbles: true }));
@@ -1196,6 +1716,64 @@ const submitAttendance = async (panel, button) => {
     }
 };
 
+const deleteRegisteredService = async (button) => {
+    const panel = button.closest('[data-attendance-panel]');
+    const operationId = Number(button.dataset.operationId);
+    const plate = button.dataset.plate || '';
+
+    button.disabled = true;
+    try {
+        const url = config.serviceDeleteUrlTemplate.replace('__OPERATION_ID__', encodeURIComponent(operationId));
+        const response = await fetch(url, {
+            method: 'DELETE',
+            credentials: 'same-origin',
+            headers: {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                'X-CSRF-TOKEN': config.csrfToken,
+            },
+            body: JSON.stringify({
+                service_id: Number(button.dataset.serviceId),
+                assignment_key: button.dataset.assignmentKey || '',
+                plate,
+            }),
+        });
+        if (!response.ok) {
+            throw new Error(await responseMessage(response));
+        }
+
+        const result = await response.json();
+        const operationData = panel.__operationsData.get(operationId);
+        operationData.assignments = result.assignments;
+        operationData.registered = result.registered;
+        updateOperationListRow(operationId, result.operation_status, result.assignments, result.schedule);
+        refreshCombinedPanel(panel);
+        savedChanges = false;
+        showSuccess(result.message);
+    } catch (error) {
+        showError(error.message || 'No se pudo eliminar la programación.');
+    } finally {
+        if (button.isConnected) {
+            button.disabled = false;
+        }
+    }
+};
+
+const requestDeleteRegisteredService = (button) => {
+    const serviceName = button.dataset.serviceName || 'este servicio';
+    const plate = button.dataset.plate || '';
+    pendingDeletionButton = button;
+    deleteConfirmationMessage.textContent =
+        `¿Eliminar la programación de ${serviceName} para la placa ${plate}? El servicio quedará pendiente y podrá programarse nuevamente.`;
+    deleteConfirmation.hidden = false;
+    deleteConfirmation.querySelector('[data-delete-confirm-accept]').focus();
+};
+
+const closeDeleteConfirmation = () => {
+    deleteConfirmation.hidden = true;
+    pendingDeletionButton = null;
+};
+
 const initBulkAttendButton = () => {
     const button = document.getElementById('programaciones-attend-selected');
 
@@ -1230,6 +1808,40 @@ const initBulkAttendButton = () => {
             syncSelectedTechnicians(panel);
             setTechnicianAssignmentTarget(panel);
         }
+        if (event.target.matches('[data-service-group-select]')) {
+            const group = event.target.closest('[data-service-group]');
+            const panel = group.closest('[data-attendance-panel]');
+            const childCheckboxes = [...group.querySelectorAll('[data-service-select]')]
+                .filter((childCheckbox) => !childCheckbox.disabled);
+
+            childCheckboxes.forEach((childCheckbox) => {
+                childCheckbox.checked = event.target.checked;
+                childCheckbox.closest('[data-service-row]')
+                    .querySelector('.attendance-service-card')
+                    .classList.toggle('is-selected', event.target.checked);
+                if (!event.target.checked) {
+                    delete panel.__technicianAssignments[childCheckbox.closest('[data-service-row]').dataset.serviceKey];
+                }
+            });
+
+            const selectedRows = selectedServiceRows(panel);
+            if (event.target.checked && panel.__mode === 'attend') {
+                applyReferenceDefaults(panel);
+            } else if (event.target.checked && panel.__mode === 'reprogram') {
+                applyReprogramDefaultsForRows(panel, childCheckboxes
+                    .filter((childCheckbox) => childCheckbox.checked)
+                    .map((childCheckbox) => childCheckbox.closest('[data-service-row]')));
+            } else if (event.target.checked && selectedRows.length === 1) {
+                applyReprogramDefaults(panel, selectedRows[0]);
+            } else if (!selectedRows.length) {
+                panel.__selectedTechnicians = [];
+            }
+            updateServiceGroupSelections(panel);
+            setTechnicianAssignmentTarget(panel);
+            syncSelectedTechnicians(panel);
+            refreshTechnicianAvailability(panel);
+            return;
+        }
         if (event.target.matches('[data-service-select]')) {
             const row = event.target.closest('[data-service-row]');
             const panel = row.closest('[data-attendance-panel]');
@@ -1248,16 +1860,117 @@ const initBulkAttendButton = () => {
                     panel.__selectedTechnicians = [];
                 }
             }
+            updateServiceGroupSelections(panel);
             setTechnicianAssignmentTarget(panel);
             syncSelectedTechnicians(panel);
             refreshTechnicianAvailability(panel);
         }
     });
 
+    const closeRegisteredActionsMenu = (menu) => {
+        const owner = menu.__registeredActionsOwner || menu.closest('[data-registered-actions]');
+        menu.hidden = true;
+        menu.classList.remove('is-floating', 'is-open-up');
+        menu.removeAttribute('style');
+        if (owner && owner.isConnected) {
+            owner.append(menu);
+            const toggle = owner.querySelector('[data-registered-actions-toggle]');
+            if (toggle) {
+                toggle.setAttribute('aria-expanded', 'false');
+            }
+        } else if (menu.parentElement === modal) {
+            menu.remove();
+        }
+        delete menu.__registeredActionsOwner;
+    };
+
     document.addEventListener('click', (event) => {
+        if (!event.target.closest('[data-registered-actions]')) {
+            modal.querySelectorAll('[data-registered-actions-menu]').forEach((menu) => {
+                closeRegisteredActionsMenu(menu);
+            });
+        }
+
         const copyButton = event.target.closest('[data-registered-copy]');
         if (copyButton) {
             copyRegisteredRecord(copyButton);
+            return;
+        }
+
+        if (event.target.closest('[data-delete-confirm-cancel]')) {
+            closeDeleteConfirmation();
+            return;
+        }
+
+        if (event.target.closest('[data-delete-confirm-accept]')) {
+            const button = pendingDeletionButton;
+            closeDeleteConfirmation();
+            if (button) {
+                deleteRegisteredService(button);
+            }
+            return;
+        }
+
+        const registeredGroupToggle = event.target.closest('[data-registered-group-toggle]');
+        if (registeredGroupToggle) {
+            const groupId = registeredGroupToggle.dataset.registeredGroupToggle;
+            const expanded = registeredGroupToggle.getAttribute('aria-expanded') !== 'true';
+            const table = registeredGroupToggle.closest('table');
+            table.querySelectorAll('[data-registered-group-child]').forEach((row) => {
+                if (row.dataset.registeredGroupChild === groupId) {
+                    row.hidden = !expanded;
+                }
+            });
+            registeredGroupToggle.setAttribute('aria-expanded', String(expanded));
+            registeredGroupToggle.classList.toggle('is-open', expanded);
+            return;
+        }
+
+        const actionsToggle = event.target.closest('[data-registered-actions-toggle]');
+        if (actionsToggle) {
+            const menu = document.getElementById(actionsToggle.getAttribute('aria-controls'));
+            const shouldOpen = menu.hidden;
+            modal.querySelectorAll('[data-registered-actions-menu]').forEach((item) => {
+                closeRegisteredActionsMenu(item);
+            });
+            if (shouldOpen) {
+                const actions = actionsToggle.closest('[data-registered-actions]');
+                const toggleBounds = actionsToggle.getBoundingClientRect();
+                menu.__registeredActionsOwner = actions;
+                menu.classList.add('is-floating');
+                modal.append(menu);
+                menu.hidden = false;
+                const menuBounds = menu.getBoundingClientRect();
+                const left = Math.max(8, Math.min(
+                    toggleBounds.right - menuBounds.width,
+                    window.innerWidth - menuBounds.width - 8
+                ));
+                const belowTop = toggleBounds.bottom + 4;
+                const top = belowTop + menuBounds.height <= window.innerHeight - 8
+                    ? belowTop
+                    : Math.max(8, toggleBounds.top - menuBounds.height - 4);
+                menu.style.left = `${left}px`;
+                menu.style.top = `${top}px`;
+                actionsToggle.setAttribute('aria-expanded', 'true');
+            }
+            return;
+        }
+
+        const editRegisteredButton = event.target.closest('[data-registered-edit]');
+        if (editRegisteredButton) {
+            const actions = editRegisteredButton.closest('[data-registered-actions]');
+            actions.querySelector('[data-registered-actions-menu]').hidden = true;
+            actions.querySelector('[data-registered-actions-toggle]').setAttribute('aria-expanded', 'false');
+            editRegisteredService(editRegisteredButton);
+            return;
+        }
+
+        const deleteRegisteredButton = event.target.closest('[data-registered-delete]');
+        if (deleteRegisteredButton) {
+            const actions = deleteRegisteredButton.closest('[data-registered-actions]');
+            actions.querySelector('[data-registered-actions-menu]').hidden = true;
+            actions.querySelector('[data-registered-actions-toggle]').setAttribute('aria-expanded', 'false');
+            requestDeleteRegisteredService(deleteRegisteredButton);
             return;
         }
 
@@ -1295,11 +2008,23 @@ const initBulkAttendButton = () => {
             });
         }
 
+        const groupToggle = event.target.closest('[data-service-group-expand]');
+        if (groupToggle) {
+            const group = groupToggle.closest('[data-service-group]');
+            const items = group.querySelector('[data-service-group-items]');
+            items.hidden = !items.hidden;
+            group.classList.toggle('is-expanded', !items.hidden);
+            groupToggle.setAttribute('aria-expanded', String(!items.hidden));
+            groupToggle.classList.toggle('is-open', !items.hidden);
+            return;
+        }
+
         const detailToggle = event.target.closest('[data-service-expand]');
         if (detailToggle) {
             const entry = detailToggle.closest('[data-service-row]');
             const details = entry.querySelector('[data-service-details]');
             details.hidden = !details.hidden;
+            entry.classList.toggle('is-expanded', !details.hidden);
             detailToggle.setAttribute('aria-expanded', String(!details.hidden));
             detailToggle.classList.toggle('is-open', !details.hidden);
             entry.querySelector('.attendance-service-card').classList.toggle('is-expanded', !details.hidden);

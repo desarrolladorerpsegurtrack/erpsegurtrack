@@ -21,6 +21,13 @@
         $vista6ExcludedAssignments = $vista6ExcludedAssignments
             ?? data_get($tempData ?? [], 'vista6_excluded_assignments', []);
         $vista6ExcludedAssignments = is_array($vista6ExcludedAssignments) ? $vista6ExcludedAssignments : [];
+        $temporaryVehiclesByPlate = collect(data_get($tempData ?? [], 'vehiculos', []))
+            ->filter(fn ($vehicle) => is_array($vehicle))
+            ->keyBy(fn ($vehicle) => mb_strtoupper(trim((string) ($vehicle['placa'] ?? ''))));
+        $persistedUnitLookup = array_fill_keys(
+            array_keys((array) data_get($tempData ?? [], 'persisted_units', [])),
+            true
+        );
     @endphp
     <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h1 class="inline-flex min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-2xl font-semibold text-slate-900">
@@ -39,7 +46,7 @@
         </div>
     @endif
     @if(session('success'))
-        <div class="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status">
+        <div class="mb-4 rounded-lg border border-emerald-200 bg-white px-4 py-3 text-sm text-danger" role="status">
             {{ session('success') }}
         </div>
     @endif
@@ -155,14 +162,14 @@
                                         $hasAccessoryColumn = $hasAccessoryColumn || str_contains($programmedDeviceType, 'accesor');
                                     }
                                 }
-                                $tableMinWidth = 2440 + ($hasSensorColumn ? 220 : 0) + ($hasAccessoryColumn ? 220 : 0);
+                                $tableMinWidth = 2490 + ($hasSensorColumn ? 220 : 0) + ($hasAccessoryColumn ? 220 : 0);
                             @endphp
                             <div class="mb-6 w-full min-w-0 max-w-full overflow-hidden rounded-md border border-slate-300 bg-slate-50 shadow-sm">
                                 <div class="max-h-[28rem] w-full min-w-0 max-w-full overflow-auto overscroll-contain">
                                     <table class="w-full table-fixed text-left text-sm text-slate-600" style="min-width: {{ $tableMinWidth }}px;">
                                         <colgroup>
                                             <col style="width: 64px;">
-                                            <col style="width: 90px;">
+                                            <col style="width: 180px;">
                                             <col style="width: 135px;">
                                             <col style="width: 95px;">
                                             <col style="width: 210px;">
@@ -234,7 +241,16 @@
                                                     $originalAssignmentStatus = ($assignment['status'] ?? '') === 'Finalizado' ? '2' : '1';
                                                     $isAssignmentFinished = $originalAssignmentStatus === '2';
                                                     $assignmentKey = (string) ($assignment['completion_key'] ?? '');
-                                                    $assignmentCommentRecord = $vista6ExcludedAssignments[$assignmentKey] ?? [];
+                                                    $assignmentUnitKey = (string) ($assignment['unit_key'] ?? '');
+                                                    $hasEditableEquipmentUnitKey = preg_match('/^\d+:\d+$/', $assignmentUnitKey) === 1;
+                                                    $isAssignmentPersisted = $assignmentUnitKey !== ''
+                                                        ? isset($persistedUnitLookup[$assignmentUnitKey])
+                                                        : isset($persistedProgrammedAssignmentLookup[$assignmentKey]);
+                                                    $normalizedAssignmentPlate = mb_strtoupper(trim((string) ($assignment['plate'] ?? '')));
+                                                    $temporaryVehicle = $temporaryVehiclesByPlate->get($normalizedAssignmentPlate);
+                                                    $assignmentCommentRecord = $vista6ExcludedAssignments[$assignmentKey]
+                                                        ?? $vista6ExcludedAssignments[$normalizedAssignmentPlate]
+                                                        ?? [];
                                                     $assignmentCommentRecord = is_array($assignmentCommentRecord) ? $assignmentCommentRecord : [];
                                                     $pendingAssignmentComment = $pendingVista6CommentDrafts[$assignmentKey] ?? '';
                                                     $pendingAssignmentComment = is_scalar($pendingAssignmentComment)
@@ -243,14 +259,16 @@
                                                     $assignmentCommentText = $pendingAssignmentComment !== ''
                                                         ? $pendingAssignmentComment
                                                         : trim((string) ($assignmentCommentRecord['comment'] ?? ''));
-                                                    $isAssignmentExcluded = array_key_exists($assignmentKey, $vista6ExcludedAssignments);
+                                                    $isAssignmentExcluded = array_key_exists($assignmentKey, $vista6ExcludedAssignments)
+                                                        || array_key_exists($normalizedAssignmentPlate, $vista6ExcludedAssignments);
                                                     $isAssignmentCommentReady = $isAssignmentExcluded || $pendingAssignmentComment !== '';
                                                     $selectedAssignmentKeys = old('row_completion.6', $rowCompletionSelected ?? []);
                                                     $selectedAssignmentKeys = is_array($selectedAssignmentKeys) ? $selectedAssignmentKeys : [];
                                                     $isAssignmentEditable = !($readerMode ?? false)
                                                         && $assignmentKey !== ''
                                                         && in_array($assignmentKey, $activeProgrammedAssignmentKeys ?? [], true)
-                                                        && !isset($persistedProgrammedAssignmentLookup[$assignmentKey]);
+                                                        && !$isAssignmentPersisted;
+                                                    $isVehicleAssignmentEditable = $isAssignmentEditable && $hasEditableEquipmentUnitKey;
                                                     $oldAssignmentStatus = old(
                                                         'assignment_status.'.$assignmentKey,
                                                         $originalAssignmentStatus
@@ -259,11 +277,23 @@
                                                         ? (string) $oldAssignmentStatus
                                                         : ($isAssignmentFinished ? '2' : '1');
                                                     $isAssignmentFinished = $assignmentStatus === '2';
+                                                    $isAssignmentConfirmed = $isAssignmentPersisted
+                                                        || ($isAssignmentFinished && in_array($assignmentKey, $rowCompletionSelected ?? [], true));
+                                                    $confirmationStatus = $isAssignmentExcluded
+                                                        ? 'excluded'
+                                                        : ($isAssignmentConfirmed ? 'confirmed' : 'pending');
+                                                    $isRowAlreadyConfirmed = in_array($assignmentKey, $rowCompletionSelected ?? [], true)
+                                                        && !$isAssignmentExcluded;
                                                 @endphp
                                                 @continue(isset($activeProgrammedAssignmentKeys)
                                                     && !in_array((string) $assignment['completion_key'], $activeProgrammedAssignmentKeys, true)
                                                     && empty($showCompletedViewHistory))
-                                                <tr class="align-top even:bg-slate-50/70">
+                                                <tr class="align-top even:bg-slate-50/70 {{ $isRowAlreadyConfirmed ? 'confirmation-row-confirmed' : '' }}"
+                                                    data-programmed-assignment
+                                                    data-completion-key="{{ $assignmentKey }}"
+                                                data-plate="{{ $normalizedAssignmentPlate }}"
+                                                data-equipment-unit="{{ $assignment['unit_key'] ?? '' }}"
+                                                data-operation-detail-ids="{{ implode(',', $assignment['detail_ids'] ?? []) }}">
                                                     <td class="px-3 py-3 text-center">
                                                         @if($isAssignmentExcluded)
                                                             <input type="checkbox" data-row-completion-item checked disabled
@@ -274,12 +304,50 @@
                                                             <input type="checkbox" data-row-completion-item form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $assignment['completion_key'] }}"
                                                                 class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
                                                                 aria-label="Marcar servicio de {{ $assignment['plate'] }} como completado"
-                                                                @checked(isset($persistedProgrammedAssignmentLookup[$assignmentKey]) || ($isAssignmentFinished && in_array($assignmentKey, $selectedAssignmentKeys, true)))
-                                                                @disabled(isset($persistedProgrammedAssignmentLookup[(string) $assignment['completion_key']]) || !$isAssignmentFinished)>
+                                                                @checked($isAssignmentPersisted || ($isAssignmentFinished && in_array($assignmentKey, $selectedAssignmentKeys, true)))
+                                                                @disabled($isAssignmentPersisted || !$isAssignmentFinished)>
                                                         @endif
                                                     </td>
-                                                    <td class="break-words px-3 py-3 font-bold text-slate-900">{{ $assignment['plate'] }}</td>
-                                                    <td class="break-words px-3 py-3 font-medium text-slate-800">{{ $vehicleName !== '' ? $vehicleName : 'Sin datos del vehículo' }}</td>
+                                                    <td class="break-words px-3 py-3 font-bold text-slate-900">
+                                                        <div class="flex min-w-0 items-center gap-1">
+                                                            <select
+                                                                class="tom-select tom-select--compact w-full min-w-0 rounded-lg border border-slate-300 px-2 py-2 text-sm"
+                                                                data-assignment-vehicle-select
+                                                                data-previous-plate="{{ $normalizedAssignmentPlate }}"
+                                                                @disabled(!$isVehicleAssignmentEditable)>
+                                                                <option value="{{ $normalizedAssignmentPlate }}" selected
+                                                                    data-brand="{{ $temporaryVehicle['marca'] ?? $assignment['vehicle_brand'] ?? '' }}"
+                                                                    data-model="{{ $temporaryVehicle['modelo'] ?? $assignment['vehicle_model'] ?? '' }}">{{ $assignment['plate'] }}</option>
+                                                                @foreach($vehiculosExistentes ?? [] as $existingVehicle)
+                                                                    @if(mb_strtoupper(trim((string) $existingVehicle->placa)) !== $normalizedAssignmentPlate)
+                                                                        <option value="{{ $existingVehicle->placa }}"
+                                                                            data-brand="{{ $existingVehicle->marca ?? '' }}"
+                                                                            data-model="{{ $existingVehicle->modelo ?? '' }}">{{ $existingVehicle->placa }}</option>
+                                                                    @endif
+                                                                @endforeach
+                                                            </select>
+                                                            @if($temporaryVehicle && $isVehicleAssignmentEditable)
+                                                                <button type="button"
+                                                                    class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-danger bg-danger text-lg font-semibold text-white transition hover:bg-red-700"
+                                                                    data-temp-vehicle-edit
+                                                                    data-plate="{{ $normalizedAssignmentPlate }}"
+                                                                    data-client="{{ $temporaryVehicle['cliente_idcliente'] ?? '' }}"
+                                                                    data-type="{{ $temporaryVehicle['tipoUnidad_idtable1'] ?? '' }}"
+                                                                    data-year="{{ $temporaryVehicle['anio'] ?? '' }}"
+                                                                    data-brand="{{ $temporaryVehicle['marca'] ?? '' }}"
+                                                                    data-model="{{ $temporaryVehicle['modelo'] ?? '' }}"
+                                                                    data-color="{{ $temporaryVehicle['color'] ?? '' }}"
+                                                                    data-tracto="{{ $temporaryVehicle['tracto'] ?? '' }}"
+                                                                    aria-label="Actualizar vehículo temporal {{ $assignment['plate'] }}"
+                                                                    title="Actualizar datos del vehículo temporal">
+                                                                    +
+                                                                </button>
+                                                            @endif
+                                                            @include('vistas._confirmation_status', ['confirmationStatus' => $confirmationStatus])
+                                                        </div>
+                                                        <span class="mt-1 block text-xs text-amber-700" data-assignment-vehicle-error hidden></span>
+                                                    </td>
+                                                    <td class="break-words px-3 py-3 font-medium text-slate-800" data-vehicle-name>{{ $vehicleName !== '' ? $vehicleName : 'Sin datos del vehículo' }}</td>
                                                     <td class="px-3 py-3">
                                                         @if($isAssignmentExcluded)
                                                             <a href="#" role="button"
@@ -430,22 +498,36 @@
                     @if(count($programmedAssignments ?? []) > 0)
                         @php
                             $vista6ExcludedAssignmentLookup = array_fill_keys(array_keys($vista6ExcludedAssignments), true);
+                            foreach ($programmedAssignments as $excludedCandidate) {
+                                $legacyPlateKey = mb_strtoupper(trim((string) ($excludedCandidate['plate'] ?? '')));
+                                if ($legacyPlateKey !== '' && isset($vista6ExcludedAssignmentLookup[$legacyPlateKey])) {
+                                    $vista6ExcludedAssignmentLookup[(string) ($excludedCandidate['completion_key'] ?? '')] = true;
+                                }
+                            }
                             $vehicleImageCards = collect($programmedAssignments)
                                 ->filter(fn ($assignment) => trim((string) ($assignment['plate'] ?? '')) !== '')
                                 ->groupBy(fn ($assignment) => mb_strtoupper(trim((string) $assignment['plate'])))
-                                ->map(function ($vehicleAssignments, $plate) use ($activeProgrammedAssignmentKeys, $persistedProgrammedAssignmentLookup, $vista6ExcludedAssignmentLookup) {
+                                ->map(function ($vehicleAssignments, $plate) use ($activeProgrammedAssignmentKeys, $persistedProgrammedAssignmentLookup, $persistedUnitLookup, $vista6ExcludedAssignmentLookup) {
                                     $firstAssignment = $vehicleAssignments->first();
                                     $imagePath = (string) ($vehicleAssignments
                                         ->pluck('image_path')
                                         ->first(fn ($path) => trim((string) $path) !== '') ?? '');
-                                    $completionKeys = $vehicleAssignments
-                                        ->pluck('completion_key')
-                                        ->map(fn ($key) => (string) $key);
-                                    $isEditable = $completionKeys->contains(fn ($key) =>
-                                        in_array($key, $activeProgrammedAssignmentKeys ?? [], true)
-                                        && !isset($persistedProgrammedAssignmentLookup[$key])
-                                        && !isset($vista6ExcludedAssignmentLookup[$key])
-                                    );
+                                    $isEditable = $vehicleAssignments->contains(function ($assignment) use (
+                                        $activeProgrammedAssignmentKeys,
+                                        $persistedProgrammedAssignmentLookup,
+                                        $persistedUnitLookup,
+                                        $vista6ExcludedAssignmentLookup
+                                    ) {
+                                        $key = (string) ($assignment['completion_key'] ?? '');
+                                        $unitKey = (string) ($assignment['unit_key'] ?? '');
+                                        $isPersisted = $unitKey !== ''
+                                            ? isset($persistedUnitLookup[$unitKey])
+                                            : isset($persistedProgrammedAssignmentLookup[$key]);
+
+                                        return in_array($key, $activeProgrammedAssignmentKeys ?? [], true)
+                                            && !$isPersisted
+                                            && !isset($vista6ExcludedAssignmentLookup[$key]);
+                                    });
 
                                     return [
                                         'plate' => (string) $firstAssignment['plate'],
@@ -479,7 +561,7 @@
                                         data-editable="{{ !($readerMode ?? false) && $vehicleImageCard['editable'] ? 'true' : 'false' }}"
                                         data-initial-finalized-count="{{ $vehicleImageCard['finalized_count'] }}">
                                         <div class="mb-2 flex items-center justify-between gap-2" style="display:flex;width:100%;align-items:center;justify-content:space-between;gap:8px;">
-                                            <h3 class="text-sm font-bold text-slate-900" style="flex:1;min-width:0;margin:0;">Placa: {{ $vehicleImageCard['plate'] }}</h3>
+                                            <h3 class="text-sm font-bold text-slate-900" style="flex:1;min-width:0;margin:0;" data-vehicle-image-plate-title>Placa: {{ $vehicleImageCard['plate'] }}</h3>
                                             @if($vehicleImageUrl === '')
                                                 <button
                                                     type="button"
@@ -581,6 +663,211 @@
                             </div>
                         </div>
                     @endif
+                            <style>
+                                [data-programmed-assignment] .tom-select--compact.ts-wrapper,
+                                [data-programmed-assignment] .tom-select--compact.ts-wrapper .ts-control {
+                                    box-sizing: border-box !important;
+                                    min-height: 38px !important;
+                                    height: 38px !important;
+                                }
+
+                                [data-programmed-assignment] .tom-select--compact.ts-wrapper .ts-control {
+                                    display: flex !important;
+                                    align-items: start !important;
+                                    overflow: hidden !important;
+                                    padding: 0 25px 0 8px !important;
+                                    line-height: 1.25rem !important;
+                                }
+
+                                [data-programmed-assignment] .tom-select--compact.ts-wrapper .ts-control .item {
+                                    display: block !important;
+                                    max-width: 100% !important;
+                                    overflow: hidden !important;
+                                    padding: 0 !important;
+                                    text-overflow: ellipsis !important;
+                                    white-space: nowrap !important;
+                                }
+
+                                .assignment-table-dropdown {
+                                    position: fixed !important;
+                                    z-index: 2147483647 !important;
+                                    margin: 0 !important;
+                                    max-height: none !important;
+                                    overflow-y: visible !important;
+                                    border-radius: 0.35rem;
+                                    background: #fff;
+                                    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+                                }
+
+                                .assignment-table-dropdown .ts-dropdown-content {
+                                    max-height: 145px !important;
+                                    overflow-y: auto !important;
+                                }
+
+                                .assignment-table-dropdown .dropdown-input-wrap {
+                                    padding: 0.5rem;
+                                }
+
+                                .assignment-table-dropdown .plate-dropdown-search {
+                                    display: flex;
+                                    align-items: center;
+                                    gap: 0.375rem;
+                                }
+
+                                .assignment-table-dropdown .dropdown-input {
+                                    display: block;
+                                    width: 100%;
+                                    padding: 0.5rem;
+                                    border: 1px solid #e2e8f0;
+                                    border-radius: 0.25rem;
+                                    background: #fff;
+                                    outline: none;
+                                }
+
+                                .assignment-table-dropdown .dropdown-input:focus {
+                                    border-color: #b91c1c !important;
+                                    box-shadow: 0 0 0 1px #b91c1c !important;
+                                }
+
+                                .assignment-table-dropdown .option.active,
+                                .assignment-table-dropdown .option:hover {
+                                    background-color: #b91c1c !important;
+                                    color: #fff !important;
+                                }
+                            </style>
+                            <style>
+                                [data-temp-vehicle-modal] .tom-select--compact.ts-wrapper,
+                                [data-temp-vehicle-modal] .tom-select--compact.ts-wrapper .ts-control {
+                                    box-sizing: border-box !important;
+                                    min-height: 38px !important;
+                                    height: 38px !important;
+                                }
+
+                                [data-temp-vehicle-modal] .tom-select--compact.ts-wrapper .ts-control {
+                                    display: flex !important;
+                                    align-items: start !important;
+                                    overflow: hidden !important;
+                                    padding: 0 25px 0 0 !important;
+                                    line-height: 1.25rem !important;
+                                }
+
+                                [data-temp-vehicle-modal] .tom-select--compact.ts-wrapper .ts-control .items {
+                                    display: flex !important;
+                                    min-width: 0 !important;
+                                    max-width: 100% !important;
+                                    align-items: center !important;
+                                    overflow: hidden !important;
+                                    white-space: nowrap !important;
+                                }
+
+                                [data-temp-vehicle-modal] .tom-select--compact.ts-wrapper .ts-control .item {
+                                    display: block !important;
+                                    min-width: 0 !important;
+                                    max-width: 100% !important;
+                                    overflow: hidden !important;
+                                    padding: 0 !important;
+                                    text-overflow: ellipsis !important;
+                                    white-space: nowrap !important;
+                                }
+
+                            </style>
+                            <div
+                                style="position:fixed;inset:0;display:none;align-items:center;justify-content:center;padding:16px;z-index:2147483647;background:rgba(15,23,42,.72);"
+                                data-temp-vehicle-modal
+                                role="dialog"
+                                aria-modal="true"
+                                aria-labelledby="temp-vehicle-modal-title">
+                                <section style="width:min(980px,100%);max-height:min(90vh,calc(100vh - 3rem));overflow:auto;border-radius:10px;background:#fff;box-shadow:0 24px 70px rgb(0 0 0 / 76%);">
+                                    <header class="relative flex w-full items-start justify-between gap-4 border-b border-slate-200 bg-gradient-to-r from-slate-50 to-white px-5 py-4">
+                                        <div>
+                                            <h2 id="temp-vehicle-modal-title" class="text-lg font-semibold text-slate-900">Editar Vehículo</h2>
+                                            <p class="mt-1 text-sm text-slate-600">Actualiza la placa temporal y los datos del vehículo para esta gestión.</p>
+                                        </div>
+                                        <button type="button"
+                                            class="ml-auto shrink-0 rounded-md px-2 text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                                            style="position:absolute;top:16px;right:20px;"
+                                            data-temp-vehicle-close aria-label="Cerrar">
+                                            <i data-lucide="x" class="h-5 w-5" aria-hidden="true"></i>
+                                        </button>
+                                    </header>
+                                    <form data-temp-vehicle-form>
+                                        <input type="hidden" name="placa_anterior">
+                                        <div class="grid grid-cols-1 gap-4 bg-white p-7 md:grid-cols-2">
+                                            <div>
+                                                <div class="mb-2 flex flex-wrap items-center gap-2">
+                                                    <label for="temp-vehicle-plate" class="text-sm font-medium text-slate-700">Placa <span class="text-red-600">*</span></label>
+                                                    <span class="text-xs text-slate-500">Identificador único del vehículo.</span>
+                                                    <button type="button"
+                                                        class="inline-flex items-center gap-1 rounded border border-danger px-2 py-1 text-xs font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-70 bg-danger"
+                                                        data-temp-vehicle-consult data-consult-label="Consultar">
+                                                        <i data-lucide="search" class="h-3 w-3" aria-hidden="true"></i>
+                                                        <span data-temp-vehicle-consult-text>Consultar</span>
+                                                    </button>
+                                                </div>
+                                                <input id="temp-vehicle-plate" name="placa" type="text" maxlength="20" required
+                                                    class="w-full rounded-lg border border-slate-300 px-4 py-2.5 text-sm transition duration-200 focus:border-red-600 focus:ring-2 focus:ring-red-500/20"
+                                                    placeholder="Ej: ABC-123">
+                                            </div>
+                                            <div>
+                                                <label for="temp-vehicle-client" class="mb-2 block text-sm font-medium text-slate-700">Cliente <span class="text-red-600">*</span></label>
+                                                <select id="temp-vehicle-client" name="cliente_idcliente" required
+                                                    class="tom-select tom-select--compact w-full rounded-lg border border-slate-300 px-2 py-2 text-sm transition duration-200 focus:border-red-600 focus:ring-2 focus:ring-red-500/20"
+                                                    data-temp-vehicle-client data-placeholder="Selecciona cliente...">
+                                                    <option value="">Selecciona cliente...</option>
+                                                    @foreach($clientes ?? [] as $cliente)
+                                                        <option value="{{ $cliente->idcliente }}">{{ $cliente->cliente_label }}</option>
+                                                    @endforeach
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label for="temp-vehicle-type" class="mb-2 block text-sm font-medium text-slate-700">Tipo de Vehículo <span class="text-red-600">*</span></label>
+                                                <select id="temp-vehicle-type" name="tipoUnidad_idtable1" required
+                                                    class="tom-select tom-select--compact w-full rounded-lg border border-slate-300 px-2 py-2 text-sm transition duration-200 focus:border-red-600 focus:ring-2 focus:ring-red-500/20"
+                                                    data-placeholder="Selecciona tipo de vehículo...">
+                                                    <option value="">Selecciona tipo de vehículo...</option>
+                                                    @foreach($tipoVehiculos ?? [] as $tipo)
+                                                        <option value="{{ $tipo->idtipoVehiculo }}">{{ $tipo->nombre }}</option>
+                                                    @endforeach
+                                                </select>
+                                            </div>
+                                            <label class="block text-xs font-medium text-slate-600">
+                                                Año
+                                                <input name="anio" type="number" min="1900" max="2100"
+                                                    class="form-control mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900">
+                                            </label>
+                                            <label class="block text-xs font-medium text-slate-600">
+                                                Color
+                                                <input name="color" type="text" maxlength="100"
+                                                    class="form-control mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900">
+                                            </label>
+                                            <label class="block text-xs font-medium text-slate-600">
+                                                Marca
+                                                <input name="marca" type="text" maxlength="100"
+                                                    class="form-control mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900">
+                                            </label>
+                                            <label class="block text-xs font-medium text-slate-600">
+                                                Modelo
+                                                <input name="modelo" type="text" maxlength="100"
+                                                    class="form-control mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900">
+                                            </label>
+                                            <label class="block text-xs font-medium text-slate-600">
+                                                Tracto
+                                                <select name="tracto"
+                                                    class="form-control mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900">
+                                                    <option value="">Selecciona tracto...</option>
+                                                    <option value="Si">Si</option>
+                                                    <option value="No">No</option>
+                                                </select>
+                                            </label>
+                                        </div>
+                                        <p class="mx-5 mb-0 rounded-md bg-red-50 px-3 py-2 text-sm text-danger" data-temp-vehicle-error role="alert" hidden></p>
+                                        <footer class="mt-4 flex justify-end gap-3 border-t border-slate-200 bg-slate-50 px-5 py-4">
+                                            <button type="button" class="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700" data-temp-vehicle-close>Cancelar</button>
+                                            <button type="submit" class="rounded-md bg-danger px-4 py-2 text-sm font-semibold text-white" data-temp-vehicle-save>Guardar</button>
+                                        </footer>
+                                    </form>
+                                </section>
+                            </div>
                     <div
                         style="position:fixed;inset:0;display:none;align-items:center;justify-content:center;padding:16px;z-index:2147483646;background:rgba(15,23,42,.72);"
                         data-assignment-comment-modal
@@ -633,6 +920,7 @@
                         <input type="hidden" name="current_vista_id" value="{{ $vista->idvista ?? '' }}">
                         <input type="hidden" id="erp-lock-resource" value="{{ $lockResource ?? 'ticket.vista' }}">
                         <input type="hidden" id="erp-lock-id" value="{{ $lockId ?? ($ticket->idticket ?? '') }}">
+                        <div data-vista6-vehicle-changes></div>
 
                         <div class="mt-2">
                             <label for="comentario" class="mb-2 inline-block text-sm font-semibold text-slate-700">Comentario / Observaciones *</label>
@@ -976,11 +1264,14 @@
                 Array.from(document.querySelectorAll('[data-row-completion-item]'))
                     .filter((checkbox) => checkbox.form === form && checkbox.checked && !checkbox.disabled)
                     .map((checkbox) => {
-                        const assignmentKey = String(checkbox.value || '');
-                        const separatorIndex = assignmentKey.indexOf('|');
-                        return separatorIndex === -1
-                            ? ''
-                            : assignmentKey.slice(separatorIndex + 1).trim().toUpperCase();
+                        const row = checkbox.closest('[data-programmed-assignment]');
+                        let change;
+                        try {
+                            change = JSON.parse(row?.dataset.pendingVehicleChange || 'null');
+                        } catch {
+                            change = null;
+                        }
+                        return String(change?.plate || row?.dataset.plate || '').trim().toUpperCase();
                     })
                     .filter(Boolean)
             );
@@ -1038,7 +1329,315 @@
                     renderPendingImage(card);
                 }
             };
-
+            const temporaryVehicleModal = document.querySelector('[data-temp-vehicle-modal]');
+            const temporaryVehicleForm = temporaryVehicleModal?.querySelector('[data-temp-vehicle-form]');
+            const temporaryVehicleError = temporaryVehicleModal?.querySelector('[data-temp-vehicle-error]');
+            let temporaryVehicleTrigger = null;
+            let temporaryVehicleRow = null;
+            const assignmentVehicleSelects = Array.from(document.querySelectorAll('[data-assignment-vehicle-select]'));
+            const closeTemporaryVehicleModal = () => {
+                if (!temporaryVehicleModal) return;
+                temporaryVehicleModal.style.display = 'none';
+                document.body.style.overflow = previousBodyOverflow;
+                if (temporaryVehicleTrigger?.isConnected) temporaryVehicleTrigger.focus();
+            };
+            const setTemporaryVehicleField = (name, value) => {
+                const field = temporaryVehicleForm?.elements.namedItem(name);
+                if (!field) return;
+                const normalizedValue = value ? String(value) : '';
+                const tomSelect = field.tomselect || field.tomSelect || field._tomselect;
+                if (tomSelect && typeof tomSelect.setValue === 'function') {
+                    tomSelect.setValue(normalizedValue);
+                } else {
+                    field.value = normalizedValue;
+                }
+            };
+            if (temporaryVehicleModal && temporaryVehicleForm) {
+                document.body.appendChild(temporaryVehicleModal);
+                assignmentVehicleSelects.forEach((select) => {
+                    if (typeof window.TomSelect !== 'function') return;
+                    const existingInstance = select.tomselect || select.tomSelect || select._tomselect;
+                    if (existingInstance) existingInstance.destroy();
+                    const instance = new window.TomSelect(select, {
+                        allowEmptyOption: true,
+                        maxItems: 1,
+                        hidePlaceholder: true,
+                        plugins: ['dropdown_input'],
+                        create: false,
+                        closeAfterSelect: true,
+                        dropdownParent: 'body'
+                    });
+                    if (select.matches(':disabled')) instance.disable();
+                    instance.dropdown.classList.add('assignment-table-dropdown');
+                    instance.dropdown.querySelector('.dropdown-input-wrap')?.classList.add('plate-dropdown-search');
+                    const positionDropdown = () => {
+                        const rect = instance.control.getBoundingClientRect();
+                        const dropdownHeight = instance.dropdown.getBoundingClientRect().height;
+                        const spaceBelow = window.innerHeight - rect.bottom;
+                        const spaceAbove = rect.top;
+                        const openAbove = dropdownHeight > spaceBelow && spaceAbove > spaceBelow;
+                        const top = openAbove ? rect.top - dropdownHeight : rect.bottom;
+                        instance.dropdown.style.setProperty('position', 'fixed', 'important');
+                        instance.dropdown.style.top = `${Math.max(top, 0)}px`;
+                        instance.dropdown.style.left = `${rect.left}px`;
+                        instance.dropdown.style.width = `${rect.width}px`;
+                        instance.dropdown.style.setProperty('z-index', '2147483647', 'important');
+                    };
+                    instance.positionDropdown = positionDropdown;
+                    instance.on('dropdown_open', positionDropdown);
+                    const closeDropdown = (event) => {
+                        if (event.type === 'scroll'
+                            && event.target instanceof Node
+                            && instance.dropdown.contains(event.target)) return;
+                        instance.close();
+                    };
+                    window.addEventListener('scroll', closeDropdown, true);
+                    window.addEventListener('resize', closeDropdown);
+                    select.addEventListener('change', () => {
+                        const row = select.closest('[data-programmed-assignment]');
+                        const previousPlate = String(select.dataset.previousPlate || '').toUpperCase();
+                        const plate = String(select.value || '').toUpperCase();
+                        if (!row || !plate) return;
+                        let temporaryDraft;
+                        try {
+                            temporaryDraft = JSON.parse(row.dataset.pendingTemporaryVehicle || 'null');
+                        } catch {
+                            temporaryDraft = null;
+                        }
+                        if (temporaryDraft?.plate === plate) {
+                            row.dataset.pendingVehicleChange = JSON.stringify(temporaryDraft);
+                        } else if (plate === previousPlate) {
+                            delete row.dataset.pendingVehicleChange;
+                        } else {
+                            row.dataset.pendingVehicleChange = JSON.stringify({
+                                type: 'existing',
+                                previous_plate: previousPlate,
+                                plate
+                            });
+                        }
+                        const option = Array.from(select.options).find((item) => item.value.toUpperCase() === plate);
+                        const editButton = row.querySelector('[data-temp-vehicle-edit]');
+                        if (editButton) {
+                            editButton.classList.toggle(
+                                'hidden',
+                                plate !== previousPlate && temporaryDraft?.plate !== plate
+                            );
+                        }
+                        const vehicleName = row.querySelector('[data-vehicle-name]');
+                        if (vehicleName) {
+                            const brand = temporaryDraft?.plate === plate
+                                ? temporaryDraft.vehicle?.marca
+                                : option?.dataset.brand;
+                            const model = temporaryDraft?.plate === plate
+                                ? temporaryDraft.vehicle?.modelo
+                                : option?.dataset.model;
+                            vehicleName.textContent = [brand, model]
+                                .filter(Boolean).join(' ').trim() || 'Sin datos del vehículo';
+                        }
+                        const error = row.querySelector('[data-assignment-vehicle-error]');
+                        if (error) {
+                            const hasPendingChange = Boolean(row.dataset.pendingVehicleChange);
+                            error.textContent = hasPendingChange
+                                ? 'Cambio pendiente; se guardará al confirmar esta fila.'
+                                : '';
+                            error.hidden = !hasPendingChange;
+                        }
+                        imageCards.forEach(syncVehicleImageCard);
+                    });
+                });
+                [
+                    temporaryVehicleForm.elements.namedItem('cliente_idcliente'),
+                    temporaryVehicleForm.elements.namedItem('tipoUnidad_idtable1')
+                ].forEach((select) => {
+                    if (!select || typeof window.TomSelect !== 'function') return;
+                    const existingInstance = select.tomselect || select.tomSelect || select._tomselect;
+                    if (existingInstance) existingInstance.destroy();
+                    new window.TomSelect(select, {
+                        allowEmptyOption: true,
+                        maxItems: 1,
+                        placeholder: select.dataset.placeholder || '',
+                        plugins: ['dropdown_input'],
+                        create: false,
+                        dropdownParent: 'body'
+                    });
+                });
+                document.addEventListener('click', async (event) => {
+                    if (!(event.target instanceof Element)) return;
+                    const editButton = event.target.closest('[data-temp-vehicle-edit]');
+                    if (editButton) {
+                        temporaryVehicleTrigger = editButton;
+                        temporaryVehicleRow = editButton.closest('[data-programmed-assignment]');
+                        if (!temporaryVehicleRow) return;
+                        let temporaryDraft;
+                        try {
+                            temporaryDraft = JSON.parse(temporaryVehicleRow.dataset.pendingTemporaryVehicle || 'null');
+                        } catch {
+                            temporaryDraft = null;
+                        }
+                        const originalPlate = temporaryVehicleRow.querySelector('[data-assignment-vehicle-select]')
+                            ?.dataset.previousPlate || editButton.dataset.plate;
+                        const vehicle = temporaryDraft?.vehicle || editButton.dataset;
+                        setTemporaryVehicleField('placa_anterior', originalPlate);
+                        setTemporaryVehicleField('placa', temporaryDraft?.plate || originalPlate);
+                        setTemporaryVehicleField('cliente_idcliente', vehicle.cliente_idcliente || vehicle.client);
+                        setTemporaryVehicleField('tipoUnidad_idtable1', vehicle.tipoUnidad_idtable1 || vehicle.type);
+                        setTemporaryVehicleField('anio', vehicle.anio || vehicle.year);
+                        setTemporaryVehicleField('marca', vehicle.marca || vehicle.brand);
+                        setTemporaryVehicleField('modelo', vehicle.modelo || vehicle.model);
+                        setTemporaryVehicleField('color', vehicle.color);
+                        setTemporaryVehicleField('tracto', vehicle.tracto);
+                        temporaryVehicleError.hidden = true;
+                        temporaryVehicleError.textContent = '';
+                        previousBodyOverflow = document.body.style.overflow;
+                        document.body.style.overflow = 'hidden';
+                        temporaryVehicleModal.style.display = 'flex';
+                        temporaryVehicleForm.elements.namedItem('placa')?.focus();
+                        return;
+                    }
+                    if (event.target.closest('[data-temp-vehicle-close]')) {
+                        closeTemporaryVehicleModal();
+                        return;
+                    }
+                    if (event.target.closest('[data-temp-vehicle-consult]')) {
+                        const plate = temporaryVehicleForm.elements.namedItem('placa').value.trim();
+                        if (!plate) {
+                            temporaryVehicleForm.elements.namedItem('placa').reportValidity();
+                            return;
+                        }
+                        const consultButton = event.target.closest('[data-temp-vehicle-consult]');
+                        const consultText = consultButton.querySelector('[data-temp-vehicle-consult-text]');
+                        consultButton.disabled = true;
+                        if (consultText) consultText.textContent = 'Consultando...';
+                        try {
+                            const response = await fetch(`{{ route('api.consultar.placa') }}?placa=${encodeURIComponent(plate)}`, {
+                                headers: { 'Accept': 'application/json' }
+                            });
+                            const result = await response.json();
+                            if (!response.ok || result?.status !== 'success' || !result?.data) {
+                                throw new Error(result?.message || 'No se pudo obtener información de la placa.');
+                            }
+                            ['tipoUnidad_idtable1', 'anio', 'marca', 'modelo', 'color'].forEach((field) => {
+                                setTemporaryVehicleField(field, result.data[field] ?? result.data[field.toLowerCase()]);
+                            });
+                        } catch (error) {
+                            temporaryVehicleError.textContent = error.message || 'No se pudo consultar la placa.';
+                            temporaryVehicleError.hidden = false;
+                        } finally {
+                            consultButton.disabled = false;
+                            if (consultText) {
+                                consultText.textContent = consultButton.dataset.consultLabel || 'Consultar';
+                            }
+                        }
+                        return;
+                    }
+                });
+                temporaryVehicleForm.addEventListener('submit', async (event) => {
+                    event.preventDefault();
+                    if (!temporaryVehicleForm.reportValidity() || !temporaryVehicleRow) return;
+                    const saveButton = temporaryVehicleModal.querySelector('[data-temp-vehicle-save]');
+                    const formData = new FormData(temporaryVehicleForm);
+                    const payload = Object.fromEntries(formData.entries());
+                    saveButton.disabled = true;
+                    temporaryVehicleError.hidden = true;
+                    temporaryVehicleError.textContent = '';
+                    try {
+                        const previousPlate = String(payload.placa_anterior || '').toUpperCase();
+                        const vehicle = {
+                            placa: String(payload.placa || '').trim().toUpperCase(),
+                            cliente_idcliente: payload.cliente_idcliente || '',
+                            tipoUnidad_idtable1: payload.tipoUnidad_idtable1 || '',
+                            anio: payload.anio || '',
+                            marca: payload.marca || '',
+                            modelo: payload.modelo || '',
+                            color: payload.color || '',
+                            tracto: payload.tracto || ''
+                        };
+                        const newPlate = vehicle.placa;
+                        const plateSelect = temporaryVehicleRow.querySelector('[data-assignment-vehicle-select]');
+                        if (plateSelect) {
+                            const selectControl = plateSelect.tomselect;
+                            if (selectControl && !selectControl.options[newPlate]) {
+                                selectControl.addOption({ value: newPlate, text: newPlate });
+                            } else if (!selectControl && !Array.from(plateSelect.options).some((option) => option.value === newPlate)) {
+                                plateSelect.add(new Option(newPlate, newPlate));
+                            }
+                            if (selectControl) selectControl.setValue(newPlate, true);
+                            else plateSelect.value = newPlate;
+                        }
+                        const stagedTemporaryVehicle = {
+                            type: 'temporary',
+                            previous_plate: previousPlate,
+                            plate: newPlate,
+                            vehicle
+                        };
+                        temporaryVehicleRow.dataset.pendingTemporaryVehicle = JSON.stringify(stagedTemporaryVehicle);
+                        temporaryVehicleRow.dataset.pendingVehicleChange = JSON.stringify(stagedTemporaryVehicle);
+                        const vehicleName = temporaryVehicleRow.querySelector('[data-vehicle-name]');
+                        if (vehicleName) {
+                            vehicleName.textContent = [vehicle.marca, vehicle.modelo].filter(Boolean).join(' ').trim()
+                                || 'Sin datos del vehículo';
+                        }
+                        const pendingNotice = temporaryVehicleRow.querySelector('[data-assignment-vehicle-error]');
+                        if (pendingNotice) {
+                            pendingNotice.textContent = 'Cambio pendiente; se guardará al confirmar esta fila.';
+                            pendingNotice.hidden = false;
+                        }
+                        const editButton = temporaryVehicleRow.querySelector('[data-temp-vehicle-edit]');
+                        if (editButton) {
+                            editButton.classList.remove('hidden');
+                            editButton.dataset.plate = previousPlate;
+                            editButton.dataset.client = vehicle.cliente_idcliente;
+                            editButton.dataset.type = vehicle.tipoUnidad_idtable1;
+                            editButton.dataset.year = vehicle.anio;
+                            editButton.dataset.brand = vehicle.marca;
+                            editButton.dataset.model = vehicle.modelo;
+                            editButton.dataset.color = vehicle.color;
+                            editButton.dataset.tracto = vehicle.tracto;
+                        }
+                        imageCards.forEach(syncVehicleImageCard);
+                        closeTemporaryVehicleModal();
+                    } catch (error) {
+                        temporaryVehicleError.textContent = error.message || 'No se pudo actualizar el vehículo.';
+                        temporaryVehicleError.hidden = false;
+                    } finally {
+                        saveButton.disabled = false;
+                    }
+                });
+            }
+            form.addEventListener('submit', function (event) {
+                const container = form.querySelector('[data-vista6-vehicle-changes]');
+                if (!container) return;
+                container.replaceChildren();
+                if (event.submitter?.matches('[data-ticket-cancel]')) return;
+                document.querySelectorAll('[data-programmed-assignment]').forEach((row) => {
+                    const completion = row.querySelector('[data-row-completion-item]');
+                    const status = row.querySelector('[data-assignment-status-select]');
+                    if (!completion || completion.disabled || !completion.checked || status?.value !== '2') return;
+                    let change;
+                    try {
+                        change = JSON.parse(row.dataset.pendingVehicleChange || 'null');
+                    } catch {
+                        return;
+                    }
+                    if (!change || !row.dataset.equipmentUnit) return;
+                    const fields = {
+                        type: change.type,
+                        previous_plate: change.previous_plate,
+                        plate: change.plate
+                    };
+                    if (change.type === 'temporary' && change.vehicle) {
+                        Object.assign(fields, change.vehicle);
+                    }
+                    Object.entries(fields).forEach(([field, value]) => {
+                        const input = document.createElement('input');
+                        input.type = 'hidden';
+                        input.name = `vista6_vehicle_changes[${row.dataset.equipmentUnit}][${field}]`;
+                        input.value = value == null ? '' : String(value);
+                        input.dataset.vista6StagedChangeInput = '';
+                        container.appendChild(input);
+                    });
+                });
+            });
             form.addEventListener('submit', function (e) {
                 const actionInput = document.getElementById('form-action-input');
                 const isRejectAction = actionInput && actionInput.value === 'reject';

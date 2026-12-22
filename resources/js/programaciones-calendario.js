@@ -5,7 +5,12 @@ import '../tailwise/js/vendors/calendar/plugins/interaction.js';
 import '../tailwise/js/vendors/calendar/plugins/day-grid.js';
 import '../tailwise/js/vendors/calendar/plugins/time-grid.js';
 import '../tailwise/js/vendors/calendar/plugins/list.js';
-import { copyTextToClipboard, formatWhatsAppMessage, normalizedComponentText } from './programaciones-copy.js';
+import {
+    copyTextToClipboard,
+    formatWhatsAppMessage,
+    googleMapsSearchUrl,
+    normalizedComponentText,
+} from './programaciones-copy.js';
 
 const calendarElement = document.querySelector('[data-programaciones-calendar]');
 
@@ -63,6 +68,7 @@ if (calendarElement) {
     const eventModalReprogramLink = requireModalElement('[data-event-detail-reprogram]');
     const eventModalComponents = requireModalElement('[data-event-detail-components]');
     const eventModalCloseButton = requireModalElement('.programaciones-event-modal__close');
+    const eventModalMapLink = requireModalElement('[data-event-detail-map-link]');
     const eventModalTechnicians = requireModalElement('[data-event-detail-technicians]');
     const eventModalDetails = {
         plate: requireModalElement('[data-event-detail-plate]'),
@@ -82,6 +88,7 @@ if (calendarElement) {
     };
     let eventModalTrigger = null;
     let eventModalCopyContent = '';
+    let eventModalRequestId = 0;
 
     const asDate = (value) => value instanceof Date ? value : new Date(value);
     const formatDateAndTime = (value) => {
@@ -110,6 +117,17 @@ if (calendarElement) {
 
     const setDetailText = (element, value, fallback = '-') => {
         element.textContent = value || fallback;
+    };
+
+    const setMapLink = (coordinates) => {
+        const url = googleMapsSearchUrl(coordinates);
+        eventModalMapLink.hidden = !url;
+        eventModalMapLink.textContent = url;
+        if (url) {
+            eventModalMapLink.href = url;
+        } else {
+            eventModalMapLink.removeAttribute('href');
+        }
     };
 
     const appendComponentSection = (title, components, { identifierPrefix = '', emphasizeIdentifier = false } = {}) => {
@@ -142,8 +160,80 @@ if (calendarElement) {
         eventModalComponents.append(section);
     };
 
+    const renderComponents = (details) => {
+        eventModalComponents.replaceChildren();
+        const components = Array.isArray(details.components) ? details.components : [];
+        appendComponentSection(
+            'Sensores',
+            components.filter((component) => normalizedComponentText(component).includes('sensor')),
+            { identifierPrefix: 'IMEI: ', emphasizeIdentifier: true },
+        );
+        appendComponentSection('Accesorios', components.filter((component) => normalizedComponentText(component).includes('accesor')));
+    };
+
+    const refreshEventDetails = async (details, requestId) => {
+        if (!details.operationId || !details.serviceId || !details.plate) {
+            return;
+        }
+
+        const endpoint = config.assignmentDetailsUrl.replace(
+            '__OPERATION_ID__',
+            encodeURIComponent(String(details.operationId)),
+        );
+        const url = new URL(endpoint, window.location.origin);
+        url.searchParams.set('serviceId', String(details.serviceId));
+        if (details.detailId) {
+            url.searchParams.set('detailId', String(details.detailId));
+        }
+        url.searchParams.set('plate', String(details.plate));
+        url.searchParams.set('assignmentKey', String(details.assignmentKey || ''));
+
+        try {
+            const response = await fetch(url.toString(), {
+                headers: { Accept: 'application/json' },
+                credentials: 'same-origin',
+            });
+            const payload = await response.json();
+            if (requestId !== eventModalRequestId || eventModal.hidden) {
+                return;
+            }
+            if (response.status === 404) {
+                return;
+            }
+            if (!response.ok) {
+                throw new Error(payload.message || `Error HTTP ${response.status}`);
+            }
+            if (!payload.assignment || typeof payload.assignment !== 'object') {
+                throw new Error('La respuesta no contiene el detalle actualizado de la asignación.');
+            }
+
+            const latestCoordinates = payload.assignment.coordinates || details.coordinates || '';
+            Object.assign(details, payload.assignment, { coordinates: latestCoordinates });
+            setDetailText(eventModalDetails.equipment, details.equipment);
+            setDetailText(eventModalDetails.imei, details.imei);
+            setDetailText(eventModalDetails.phoneNumber, details.phoneNumber);
+            setDetailText(eventModalDetails.operator, details.operator);
+            setDetailText(eventModalDetails.vehicle, [details.vehicleBrand, details.vehicleModel].filter(Boolean).join(' · '));
+            setDetailText(eventModalDetails.location, details.location);
+            setMapLink(details.coordinates);
+            setDetailText(eventModalDetails.contactName, details.contactName, 'Sin datos');
+            setDetailText(eventModalDetails.contactPhone, details.contactPhone, 'Sin datos');
+            setDetailText(eventModalDetails.contactType, details.contactType, 'Sin datos');
+            renderComponents(details);
+            eventModalCopyContent = formatWhatsAppMessage(details, { title: details.service });
+        } catch (error) {
+            if (requestId !== eventModalRequestId || eventModal.hidden) {
+                return;
+            }
+
+            console.error('Error al actualizar el detalle de la programación:', error);
+        }
+    };
+
     const openEventDetails = (event, trigger) => {
         const details = event.extendedProps || {};
+        eventModalRequestId += 1;
+        const requestId = eventModalRequestId;
         eventModalCopyContent = formatWhatsAppMessage(details, event);
         setDetailText(eventModalCompany, details.company, 'Sin datos');
         eventModalTicket.textContent = `Gestión #${details.ticket || '-'}`;
@@ -153,7 +243,6 @@ if (calendarElement) {
             reprogramUrl.searchParams.set('reprogram', String(details.operationId));
             eventModalReprogramLink.href = reprogramUrl.toString();
         }
-        eventModalComponents.replaceChildren();
 
         setDetailText(eventModalDetails.plate, details.plate);
         setDetailText(eventModalDetails.vehicle, [details.vehicleBrand, details.vehicleModel].filter(Boolean).join(' · '));
@@ -165,6 +254,7 @@ if (calendarElement) {
         setDetailText(eventModalDetails.phoneNumber, details.phoneNumber);
         setDetailText(eventModalDetails.operator, details.operator);
         setDetailText(eventModalDetails.location, details.location);
+        setMapLink(details.coordinates);
         setDetailText(eventModalDetails.contactName, details.contactName, 'Sin datos');
         setDetailText(eventModalDetails.contactPhone, details.contactPhone, 'Sin datos');
         setDetailText(eventModalDetails.contactType, details.contactType, 'Sin datos');
@@ -181,19 +271,14 @@ if (calendarElement) {
             eventModalTechnicians.textContent = 'Sin datos';
         }
 
-        const components = Array.isArray(details.components) ? details.components : [];
-        appendComponentSection(
-            'Sensores',
-            components.filter((component) => normalizedComponentText(component).includes('sensor')),
-            { identifierPrefix: 'IMEI: ', emphasizeIdentifier: true },
-        );
-        appendComponentSection('Accesorios', components.filter((component) => normalizedComponentText(component).includes('accesor')));
+        renderComponents(details);
 
         eventModalTrigger = trigger;
         eventModal.hidden = false;
         document.documentElement.classList.add('programaciones-event-modal-open');
         document.body.classList.add('programaciones-event-modal-open');
         eventModalCloseButton.focus();
+        refreshEventDetails(details, requestId);
     };
 
     const closeEventDetails = () => {
@@ -202,6 +287,7 @@ if (calendarElement) {
         }
 
         eventModal.hidden = true;
+        eventModalRequestId += 1;
         document.documentElement.classList.remove('programaciones-event-modal-open');
         document.body.classList.remove('programaciones-event-modal-open');
         if (eventModalTrigger?.isConnected) {

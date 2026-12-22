@@ -21,14 +21,7 @@ class UsuarioService
     }
     public function getVistasCatalog(): Collection
     {
-        return DB::table('vista')
-            ->select('idvista', 'nombre', 'detalle', 'estado')
-            ->orderBy('nombre')
-            ->get()
-            ->map(function ($vista) {
-                $vista->view_name = 'vistas.vista_' . $vista->idvista;
-                return $vista;
-            });
+        return $this->rolesService->getVistasCatalog();
     }
 
     public function getUserList(Request $request, int $perPage): LengthAwarePaginator

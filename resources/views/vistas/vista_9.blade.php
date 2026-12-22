@@ -107,9 +107,19 @@
                             @endif
                             @php
                                 $dispatchRows = collect($accessoryInstallationDispatchRows ?? []);
+                                $persistedDispatchPlates = collect(data_get(
+                                    $tempData ?? [],
+                                    'operation_13.view_9.selected_vehicle_plates',
+                                    []
+                                ))
+                                    ->filter(fn ($plate) => is_scalar($plate))
+                                    ->map(fn ($plate) => mb_strtoupper(trim((string) $plate)))
+                                    ->filter()
+                                    ->unique()
+                                    ->all();
                                 $selectedDispatchPlates = collect(old(
                                     'operation_13_selected_plates',
-                                    data_get($tempData ?? [], 'operation_13.view_9.selected_vehicle_plates', [])
+                                    $persistedDispatchPlates
                                 ))
                                     ->filter(fn ($plate) => is_scalar($plate))
                                     ->map(fn ($plate) => mb_strtoupper(trim((string) $plate)))
@@ -148,8 +158,11 @@
                                                     @php
                                                         $dispatchPlateKey = mb_strtoupper(trim((string) $dispatchRow['vehicle_plate']));
                                                         $isNiaPartialLocked = in_array($dispatchPlateKey, $selectedDispatchPlates, true);
+                                                        $confirmationStatus = in_array($dispatchPlateKey, $persistedDispatchPlates, true)
+                                                            ? 'confirmed'
+                                                            : 'pending';
                                                     @endphp
-                                                    <tr class="border-t border-slate-200 bg-white" data-dispatch-row
+                                                    <tr class="border-t border-slate-200 {{ in_array($dispatchPlateKey, $persistedDispatchPlates, true) ? 'confirmation-row-confirmed' : 'bg-white' }}" data-dispatch-row
                                                         data-nia-partial-locked-row="{{ $isNiaPartialLocked ? 'true' : 'false' }}">
                                                         <td class="px-4 py-4 text-center">
                                                             @if(($partialMode ?? false) && $isNiaPartialLocked)
@@ -163,7 +176,10 @@
                                                                 class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"
                                                                 aria-label="Marcar {{ $dispatchRow['vehicle_plate'] }} para despachar">
                                                         </td>
-                                                        <td class="break-words px-4 py-4 font-semibold text-slate-900">{{ $dispatchRow['vehicle_plate'] }}</td>
+                                                        <td class="break-words px-4 py-4 font-semibold text-slate-900">
+                                                            {{ $dispatchRow['vehicle_plate'] }}
+                                                            @include('vistas._confirmation_status', ['confirmationStatus' => $confirmationStatus])
+                                                        </td>
                                                         <td class="break-words px-4 py-4 text-slate-900">{{ $dispatchRow['platform'] !== '' ? $dispatchRow['platform'] : 'Sin plataforma' }}</td>
                                                         @for($sensorIndex = 0; $sensorIndex < $sensorSlots; $sensorIndex++)
                                                             @php $sensor = $dispatchRow['sensors'][$sensorIndex] ?? null; @endphp
@@ -322,6 +338,10 @@
                                                     $isPersistedUnit = isset($persistedUnitLookup[$unitKey]);
                                                     $returnInfo = $returnedEquipmentUnits[$unitKey] ?? [];
                                                     $isReturnedUnit = ($returnInfo['status'] ?? '') === 'returned';
+                                                    $isConfirmedRow = in_array($unitKey, $rowCompletionSelected ?? [], true);
+                                                    $confirmationStatus = $isReturnedUnit
+                                                        ? 'returned'
+                                                        : (($isPersistedUnit || $isConfirmedRow) ? 'confirmed' : 'pending');
                                                     $equipmentKey = (string) $item->iddetalleCotizacion . '_' . $i;
                                                     $productsForRow = collect($productAssignments)
                                                         ->filter(fn($component) => $component['equipmentDetailId'] . '_' . $component['equipmentIndex'] === $equipmentKey)
@@ -385,7 +405,7 @@
                                                 @continue(isset($activeEquipmentUnitKeys) && !in_array($unitKey, $activeEquipmentUnitKeys, true) && empty($showCompletedViewHistory))
                                                 <tr data-returned-row="{{ $isReturnedUnit ? 'true' : 'false' }}"
                                                     data-persisted-unit="{{ $isPersistedUnit ? 'true' : 'false' }}"
-                                                    class="border-t border-slate-300 {{ $isPersistedUnit ? 'bg-slate-100 opacity-75' : 'bg-white' }}">
+                                                    class="border-t border-slate-300 {{ $isConfirmedRow && !$isReturnedUnit ? 'confirmation-row-confirmed' : 'bg-white' }} {{ $isConfirmedRow && !$isReturnedUnit && $isPersistedUnit ? 'opacity-75' : '' }}">
                                                     <td class="px-2 py-4 text-center">
                                                         @if(($partialMode ?? false) && in_array($unitKey, $rowCompletionSelected ?? [], true))
                                                             <input type="hidden" name="row_completion[{{ $vista->idvista }}][]" value="{{ $unitKey }}">
@@ -397,10 +417,10 @@
                                                             @disabled($isPersistedUnit || (($partialMode ?? false) && in_array($unitKey, $rowCompletionSelected ?? [], true)))>
                                                     </td>
                                                     <td class="break-words px-4 py-4 text-slate-900">
-                                                        <div>{{ $item->producto }}</div>
-                                                        @if($isReturnedUnit)
-                                                            <span class="mt-1 inline-flex rounded-full bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-800">Devuelto</span>
-                                                        @endif
+                                                        <div class="flex min-w-0 items-start gap-2">
+                                                            <span class="min-w-0 break-words">{{ $item->producto }}</span>
+                                                            @include('vistas._confirmation_status', ['confirmationStatus' => $confirmationStatus])
+                                                        </div>
                                                     </td>
                                                     <td class="px-4 py-3 text-slate-900">
                                                         @php

@@ -320,6 +320,17 @@
     color: #15803d !important;
 }
 
+[data-programaciones-calendar] .fc-daygrid .fc-event.programaciones-event--excluded {
+    background-color: #f3f4f6 !important;
+    border: 1px solid #6b7280 !important;
+}
+
+[data-programaciones-calendar] .fc-daygrid .fc-event.programaciones-event--excluded .fc-event-main,
+[data-programaciones-calendar] .fc-daygrid .fc-event.programaciones-event--excluded .fc-event-title,
+[data-programaciones-calendar] .fc-daygrid .fc-event.programaciones-event--excluded .fc-event-time {
+    color: #4b5563 !important;
+}
+
 [data-programaciones-calendar] .fc-daygrid-event.programaciones-event--in-progress .fc-daygrid-event-dot {
     border-color: #d97706 !important;
 }
@@ -330,6 +341,10 @@
 
 [data-programaciones-calendar] .fc-daygrid-event.programaciones-event--finalized .fc-daygrid-event-dot {
     border-color: #16a34a !important;
+}
+
+[data-programaciones-calendar] .fc-daygrid-event.programaciones-event--excluded .fc-daygrid-event-dot {
+    border-color: #6b7280 !important;
 }
 
 [data-programaciones-calendar] .fc-timegrid .fc-event.programaciones-event--in-progress {
@@ -368,6 +383,18 @@
     color: #15803d !important;
 }
 
+[data-programaciones-calendar] .fc-timegrid .fc-event.programaciones-event--excluded {
+    background-color: #f3f4f6 !important;
+    border: 1px solid #6b7280 !important;
+    border-left-width: 3px !important;
+}
+
+[data-programaciones-calendar] .fc-timegrid .fc-event.programaciones-event--excluded .fc-event-main,
+[data-programaciones-calendar] .fc-timegrid .fc-event.programaciones-event--excluded .fc-event-title,
+[data-programaciones-calendar] .fc-timegrid .fc-event.programaciones-event--excluded .fc-event-time {
+    color: #4b5563 !important;
+}
+
 [data-programaciones-calendar] .fc-list-event.programaciones-event--in-progress .fc-list-event-dot {
     border-color: #d97706 !important;
 }
@@ -378,6 +405,10 @@
 
 [data-programaciones-calendar] .fc-list-event.programaciones-event--finalized .fc-list-event-dot {
     border-color: #16a34a !important;
+}
+
+[data-programaciones-calendar] .fc-list-event.programaciones-event--excluded .fc-list-event-dot {
+    border-color: #6b7280 !important;
 }
 
 /* =========================================================
@@ -481,6 +512,10 @@
     border-color: #16a34a !important;
 }
 
+.fc-popover-body .programaciones-event--excluded .programaciones-popover-event-dot {
+    border-color: #6b7280 !important;
+}
+
 .fc-popover-body .fc-event.programaciones-event--scheduled {
     background-color: #eaf3fd !important;
     border: 1px solid #3f90e6 !important;
@@ -512,6 +547,17 @@
 .fc-popover-body .fc-event.programaciones-event--finalized .fc-event-title,
 .fc-popover-body .fc-event.programaciones-event--finalized .fc-event-time {
     color: #15803d !important;
+}
+
+.fc-popover-body .fc-event.programaciones-event--excluded {
+    background-color: #f3f4f6 !important;
+    border: 1px solid #6b7280 !important;
+}
+
+.fc-popover-body .fc-event.programaciones-event--excluded .fc-event-main,
+.fc-popover-body .fc-event.programaciones-event--excluded .fc-event-title,
+.fc-popover-body .fc-event.programaciones-event--excluded .fc-event-time {
+    color: #4b5563 !important;
 }
 
 .programaciones-upcoming-event {
@@ -729,6 +775,18 @@ body.programaciones-event-modal-open {
     font-size: 0.78rem;
     overflow-wrap: anywhere;
     white-space: pre-wrap;
+}
+
+.programaciones-event-modal__map-link {
+    display: block;
+    margin-top: 0.25rem;
+    color: #2563eb;
+    overflow-wrap: anywhere;
+    text-decoration: underline;
+}
+
+.programaciones-event-modal__map-link[hidden] {
+    display: none;
 }
 
 .programaciones-event-modal__technicians {

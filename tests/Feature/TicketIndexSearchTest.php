@@ -517,6 +517,82 @@ class TicketIndexSearchTest extends TestCase
         $this->assertSame('ultimo-usuario', $displayInfo['etapa_realizada_usuario']);
     }
 
+    public function test_flow_status_reports_csv_pending_vista_five_as_partial_and_names_user(): void
+    {
+        Schema::table('ticket', function (Blueprint $table): void {
+            $table->text('temp_data')->nullable();
+        });
+        $operationId = DB::table('tipooperacion')->insertGetId(['nomenclatura' => 'NI']);
+        $flowId = DB::table('flujo')->insertGetId([
+            'tipoOperacion_idtipoOperacion' => $operationId,
+        ]);
+        foreach (range(1, 6) as $vistaId) {
+            DB::table('vista')->insert([
+                'idvista' => $vistaId,
+                'nombre' => 'Vista ' . $vistaId,
+            ]);
+            $ruleId = DB::table('flujoregla')->insertGetId([
+                'flujo_idflujo' => $flowId,
+                'vista_idvista' => $vistaId,
+                'orden' => $vistaId,
+            ]);
+            if ($vistaId === 5) {
+                $vistaFiveRuleId = $ruleId;
+            }
+        }
+        $ticketId = DB::table('ticket')->insertGetId([
+            'pedidoReferencia' => 'COT-CSV',
+            'tipoOperacion_idtipoOperacion' => $operationId,
+            'estado' => 'En proceso',
+            'temp_data' => json_encode([
+                'row_completion' => [5 => []],
+                'row_completion_saved' => [5 => true],
+                'row_completion_users' => [5 => 'vista5-user'],
+                'row_completion_pending' => [5 => ['100:0']],
+            ]),
+        ]);
+        DB::table('historialflujo')->insert([
+            'ticket_idticket' => $ticketId,
+            'vista_idvista' => 5,
+            'flujoregla_idflujoregla' => $vistaFiveRuleId,
+            'detalle' => 'Avance parcial: 0 de 1 filas completadas',
+            'resultado' => 'pendiente',
+            'usuario_usuario' => 'vista5-user',
+        ]);
+        DB::table('usuario')->insert(['usuario' => 'vista5-user']);
+
+        $viewData = [
+            'equipamiento' => [
+                (object) [
+                    'iddetalleCotizacion' => 100,
+                    'cantidad' => 1,
+                    'placas_seleccionadas' => ['ABC-123'],
+                ],
+            ],
+            'programmedAssignments' => [],
+            'componentAssignments' => ['sensors' => [], 'accessories' => []],
+            'tempData' => [],
+        ];
+        $ticketsService = \Mockery::mock(TicketsService::class)->makePartial();
+        $ticketsService->shouldReceive('buildShowExtraData')->andReturn($viewData);
+        $ticketsService->shouldReceive('completeEquipmentUnitKeys')->andReturn(['100:0']);
+        $this->app->instance(TicketsService::class, $ticketsService);
+
+        $request = Request::create('/modulos/tickets/' . $ticketId . '/flujo-estado', 'GET');
+        $session = app('session')->driver();
+        $session->put('erp_auth', ['usuario' => 'admin', 'roles' => ['admin']]);
+        $request->setLaravelSession($session);
+
+        $vistas = app(TicketsController::class)->flowStatus($request, $ticketId)->getData(true)['vistas'];
+        $vistaFive = collect($vistas)->firstWhere('orden', 5);
+
+        $this->assertSame('Parcial', $vistaFive['estado']);
+        $this->assertFalse($vistaFive['resuelta']);
+        $this->assertTrue($vistaFive['pendiente']);
+        $this->assertSame('vista5-user', $vistaFive['usuario']);
+        $this->assertSame(1, $vistaFive['faltan']);
+    }
+
     public function test_later_regress_detection_uses_current_progress(): void
     {
         $controller = app(TicketsController::class);
@@ -1319,6 +1395,144 @@ class TicketIndexSearchTest extends TestCase
         $this->assertSame('parcial', $progress[10]);
     }
 
+    public function test_vista_five_with_only_csv_pending_rows_is_partial(): void
+    {
+        $rule = (object) ['idflujoregla' => 10, 'vista_idvista' => 5];
+        $method = new \ReflectionMethod(TicketsController::class, 'applyRowCompletionProgress');
+        $method->setAccessible(true);
+
+        $progress = $method->invoke(
+            app(TicketsController::class),
+            [10 => 'pendiente'],
+            collect([$rule]),
+            [5 => [
+                'saved' => true,
+                'total' => 1,
+                'completed' => 0,
+                'missing' => 1,
+                'pending' => 1,
+            ]]
+        );
+
+        $this->assertSame('parcial', $progress[10]);
+    }
+
+    public function test_view_five_csv_only_confirmation_saves_partial_and_returns_to_ticket_list(): void
+    {
+        Schema::table('ticket', function (Blueprint $table): void {
+            $table->text('temp_data')->nullable();
+        });
+        config(['locks.enabled' => false]);
+
+        $operationId = DB::table('tipooperacion')->insertGetId(['nomenclatura' => 'NI']);
+        $ticketId = DB::table('ticket')->insertGetId([
+            'pedidoReferencia' => 'COT-CSV',
+            'tipoOperacion_idtipoOperacion' => $operationId,
+            'estado' => 'En proceso',
+        ]);
+        $flowId = DB::table('flujo')->insertGetId([
+            'tipoOperacion_idtipoOperacion' => $operationId,
+        ]);
+        foreach ([5, 6] as $vistaId) {
+            DB::table('vista')->insert([
+                'idvista' => $vistaId,
+                'nombre' => 'Vista ' . $vistaId,
+            ]);
+            DB::table('flujoregla')->insert([
+                'flujo_idflujo' => $flowId,
+                'vista_idvista' => $vistaId,
+                'orden' => $vistaId,
+            ]);
+        }
+
+        $viewData = [
+            'equipamiento' => [
+                (object) [
+                    'iddetalleCotizacion' => 100,
+                    'cantidad' => 1,
+                    'placas_seleccionadas' => ['ABC-123'],
+                ],
+            ],
+            'componentAssignments' => [
+                'products' => [],
+                'sensors' => [[
+                    'tipo_nombre' => 'Combustible',
+                    'detailId' => '200',
+                    'unitIndex' => 0,
+                    'equipmentDetailId' => '100',
+                    'equipmentIndex' => 0,
+                    'key' => '200_0',
+                    'producto' => 'Sensor de combustible',
+                ]],
+                'accessories' => [],
+            ],
+            'tempData' => [],
+        ];
+        $ticketsService = \Mockery::mock(TicketsService::class)->makePartial();
+        $ticketsService->shouldReceive('buildShowExtraData')->andReturn($viewData);
+        $ticketsService->shouldReceive('completeEquipmentUnitKeys')->andReturn(['100:0']);
+        $this->app->instance(TicketsService::class, $ticketsService);
+
+        $request = Request::create('/modulos/tickets/' . $ticketId . '/avanzar', 'POST', [
+            'action' => 'complete',
+            'current_vista_id' => 5,
+            'row_completion_present' => '1',
+            'row_completion' => [5 => ['100:0']],
+            'comentario' => 'Pendiente el archivo CSV.',
+        ]);
+        $session = app('session')->driver();
+        $session->put('erp_auth', [
+            'usuario' => 'test-user',
+            'roles' => ['admin'],
+            'allowed_vistas' => [5, 6],
+        ]);
+        $request->setLaravelSession($session);
+        $this->app->instance('request', $request);
+
+        $programacionService = \Mockery::mock(\App\Services\OperacionesProgramacionService::class);
+        $programacionService->shouldReceive('refreshPendingAssignmentStatus')->once()->with($ticketId);
+
+        $response = app(TicketsController::class)->advance(
+            $request,
+            $ticketId,
+            $programacionService
+        );
+
+        $this->assertSame(route('modules.tickets'), $response->getTargetUrl());
+        $this->assertSame(
+            'Avance parcial guardado. Las filas con combustible siguen pendientes hasta cargar sus archivos CSV.',
+            $response->getSession()->get('success')
+        );
+        $this->assertSame(
+            'Las filas con combustible permanecen pendientes hasta cargar sus archivos CSV.',
+            $response->getSession()->get('warning')
+        );
+        $tempData = json_decode((string) DB::table('ticket')->where('idticket', $ticketId)->value('temp_data'), true);
+        $this->assertSame([], $tempData['row_completion'][5]);
+        $this->assertSame(['100:0'], $tempData['row_completion_pending'][5]);
+        $this->assertTrue($tempData['row_completion_saved'][5]);
+    }
+
+    public function test_uploaded_fuel_csv_does_not_count_as_a_missing_file(): void
+    {
+        $fuelCsvService = app(\App\Services\TicketFuelCsvService::class);
+        $requirements = [[
+            'key' => '200_0',
+            'equipmentUnitKey' => '100:0',
+        ]];
+        $files = $fuelCsvService->availableFiles(1, $requirements, [
+            'combustible_csv' => [
+                '200_0' => [
+                    'path' => 'fc/fuel-table.csv',
+                    'name' => 'fuel-table.csv',
+                ],
+            ],
+        ]);
+
+        $this->assertSame([], $fuelCsvService->missingEquipmentUnitKeys($requirements, $files));
+    }
+
+
     public function test_unconfirmed_later_view_uses_default_completed_rows_to_detect_partial_progress(): void
     {
         $rule = (object) ['idflujoregla' => 10, 'vista_idvista' => 3];
@@ -1408,6 +1622,9 @@ class TicketIndexSearchTest extends TestCase
 
         $progress[50] = 'parcial';
         $this->assertFalse($method->invoke($controller, $rules[2], $rules, $progress, $ticket, 1));
+
+        $progress[40] = 'completado';
+        $this->assertTrue($method->invoke($controller, $rules[2], $rules, $progress, $ticket, 1));
 
         $progress[50] = 'completado';
         $progress[40] = 'pendiente';
@@ -2271,8 +2488,9 @@ class TicketIndexSearchTest extends TestCase
                 2 => ['100:0', '100:1', '100:2', '100:3'],
                 3 => ['100:0', '100:1', '100:2', '100:3'],
                 4 => ['100:0', '100:1', '100:2', '100:3'],
-                5 => ['100:0', '100:1', '100:2', '100:3'],
+                5 => ['100:3'],
             ],
+            'row_completion_pending' => [5 => ['100:4']],
             'row_completion_saved' => [1 => true, 2 => true, 3 => true, 4 => true, 5 => true],
         ];
         $controller = app(TicketsController::class);
@@ -2296,6 +2514,7 @@ class TicketIndexSearchTest extends TestCase
         $this->assertSame(['100:3', '100:4'], $snapshots[3]['keys']);
         $this->assertSame(['100:3', '100:4'], $snapshots[4]['keys']);
         $this->assertSame(['100:3', '100:4'], $snapshots[5]['keys']);
+        $this->assertSame(1, $snapshots[5]['pending']);
 
         $applyProgressMethod = new \ReflectionMethod(TicketsController::class, 'applyRowCompletionProgress');
         $applyProgressMethod->setAccessible(true);

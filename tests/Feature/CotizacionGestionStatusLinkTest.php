@@ -10,6 +10,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 class CotizacionGestionStatusLinkTest extends TestCase
@@ -419,7 +420,7 @@ class CotizacionGestionStatusLinkTest extends TestCase
         $this->assertSame('CT-007', $rows->first()->nroCotizacion);
     }
 
-    public function test_approval_saves_the_optional_reference_document(): void
+    public function test_approval_saves_multiple_optional_reference_documents(): void
     {
         config(['locks.enabled' => false]);
         Storage::fake('public');
@@ -430,18 +431,59 @@ class CotizacionGestionStatusLinkTest extends TestCase
         $session->flush();
         $session->put('erp_auth.usuario', 'test-user');
         $request = Request::create('/modulos/ventas/cotizaciones/CT-009/aprobar', 'POST', ['origen' => 'cxc']);
-        $request->files->set('archivoReferencia', UploadedFile::fake()->image('referencia.png'));
+        $request->files->set('archivoReferencia', [
+            UploadedFile::fake()->image('referencia.png'),
+            UploadedFile::fake()->image('segunda-referencia.png'),
+        ]);
         $request->setLaravelSession($session);
         app()->instance('request', $request);
 
         $response = app(CotizacionController::class)->approve($request, 'CT-009');
 
         $storedPath = app(CotizacionService::class)->quotationReferenceDocumentPath('CT-009', 'IND-009');
+        $storedPaths = Storage::disk('public')->allFiles('comprobante-cot');
         $this->assertSame(CotizacionService::STATE_APROBADO, DB::table('cotizacion')->where('nroCotizacion', 'CT-009')->value('estado'));
         $this->assertNotNull($storedPath);
         $this->assertStringStartsWith('comprobante-cot/', $storedPath);
-        Storage::disk('public')->assertExists($storedPath);
+        $this->assertCount(2, $storedPaths);
+        foreach ($storedPaths as $path) {
+            Storage::disk('public')->assertExists($path);
+        }
         $this->assertSame(route('modules.ventas.cotizaciones.index'), $response->getTargetUrl());
+    }
+
+    public function test_approval_rejects_more_than_ten_reference_documents(): void
+    {
+        config(['locks.enabled' => false]);
+        $this->createQuote('CT-010', 'IND-010', CotizacionService::STATE_GENERADO);
+
+        $request = Request::create('/modulos/ventas/cotizaciones/CT-010/aprobar', 'POST', ['origen' => 'cxc']);
+        $request->files->set('archivoReferencia', array_map(
+            static fn (int $index): UploadedFile => UploadedFile::fake()->image('referencia-'.$index.'.png'),
+            range(1, 11)
+        ));
+
+        $this->expectException(ValidationException::class);
+        app(CotizacionController::class)->approve($request, 'CT-010');
+    }
+
+    public function test_approval_rejects_reference_documents_over_fifteen_megabytes_total(): void
+    {
+        config(['locks.enabled' => false]);
+        $this->createQuote('CT-011', 'IND-011', CotizacionService::STATE_GENERADO);
+
+        $request = Request::create('/modulos/ventas/cotizaciones/CT-011/aprobar', 'POST', ['origen' => 'cxc']);
+        $request->files->set('archivoReferencia', array_map(
+            static fn (int $index): UploadedFile => UploadedFile::fake()->create(
+                'referencia-'.$index.'.pdf',
+                4096,
+                'application/pdf'
+            ),
+            range(1, 4)
+        ));
+
+        $this->expectException(ValidationException::class);
+        app(CotizacionController::class)->approve($request, 'CT-011');
     }
 
     private function createQuote(

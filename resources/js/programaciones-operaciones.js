@@ -345,8 +345,9 @@ const renderServiceAssignments = (assignments, mode) => {
                     const sharedDetails = serviceAssignments.every((assignment) =>
                         serviceDetailsKey(assignment) === serviceDetailsKey(serviceAssignments[0])
                     );
+                    const allRegistered = serviceAssignments.every((assignment) => assignment.registered);
                     return `
-                        <section class="attendance-service-group" data-service-group
+                        <section class="attendance-service-group ${allRegistered ? 'is-registered' : ''}" data-service-group
                             data-service-status="${groupStatusKey}">
                             <div class="attendance-service-card attendance-service-group-card"
                                 data-service-status="${groupStatusKey}">
@@ -1691,9 +1692,6 @@ const submitAttendance = async (panel, button) => {
                 operationData.assignments = result.assignments;
                 operationData.registered = result.registered;
                 updateOperationListRow(payload.operation_id, result.operation_status, result.assignments);
-                payload.services.forEach((service) => {
-                    delete panel.__technicianAssignments[assignmentKey(service, payload.operation_id)];
-                });
                 savedOperationIds.add(payload.operation_id);
                 savedChanges = true;
             } catch (error) {
@@ -1705,7 +1703,6 @@ const submitAttendance = async (panel, button) => {
         if (errors.length) {
             showError(`${savedOperationIds.size ? `Se guardaron cambios en ${savedOperationIds.size} gestión(es). ` : ''}${errors.join(' ')}`);
         } else {
-            clearUnsavedSelection(panel);
             showSuccess(`Se guardaron correctamente los servicios seleccionados en ${savedOperationIds.size} gestión(es).`);
         }
     } catch (error) {

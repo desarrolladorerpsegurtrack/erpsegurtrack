@@ -158,7 +158,7 @@
                                                 ? 'confirmed'
                                                 : 'pending';
                                         @endphp
-                                        <tr class="border-t border-slate-300 {{ in_array($niaPlateKey, $persistedNiaPlates, true) ? 'confirmation-row-confirmed' : 'bg-white' }}">
+                                        <tr class="border-t border-slate-300 {{ !empty($showRowConfirmationStatus) && in_array($niaPlateKey, $persistedNiaPlates, true) ? 'confirmation-row-confirmed' : 'bg-white' }}">
                                             <td class="px-2 py-4 text-center">
                                                 <input type="checkbox" data-row-completion-item form="ticket-flow-form"
                                                     name="operation_13_selected_plates[]"

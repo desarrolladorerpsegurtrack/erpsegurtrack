@@ -320,13 +320,15 @@ class CuentasPorCobrarController extends Controller
                 $row->forma_pago_display = $formaPagoDetalle !== '' ? $formaPagoDetalle : '-';
                 $row->tiene_archivo = !empty($row->archivoPago);
                 $row->archivo_pago_url = $row->tiene_archivo ? asset('storage/' . $row->archivoPago) : null;
-                $referencePath = $this->cotizacionService->quotationReferenceDocumentPath(
+                $referencePaths = $this->cotizacionService->quotationReferenceDocumentPaths(
                     (string) $row->nroCotizacion,
                     $row->batch_id ?? null
                 );
-                $row->archivo_referencia_url = $referencePath
-                    ? asset('storage/' . $referencePath)
-                    : null;
+                $row->archivo_referencia_urls = array_map(
+                    static fn (string $path): string => asset('storage/' . $path),
+                    $referencePaths
+                );
+                $row->archivo_referencia_url = $row->archivo_referencia_urls[0] ?? null;
                 $row->is_integrador = in_array(
                     strtolower(str_replace('í', 'i', trim((string) ($row->flag_integrador ?? '')))),
                     ['si', '1', 'true', 'on', 'yes', 'y'],
@@ -4783,7 +4785,10 @@ class CuentasPorCobrarController extends Controller
     {
         $query->where(function ($stateQuery): void {
             $stateQuery->whereNull('c.estado')
-                ->orWhere('c.estado', '<>', CotizacionService::STATE_ANULADO);
+                ->orWhereNotIn('c.estado', [
+                    CotizacionService::STATE_GENERADO,
+                    CotizacionService::STATE_ANULADO,
+                ]);
         });
 
         $client = trim((string) $request->query('quote_client', ''));

@@ -1114,6 +1114,7 @@ class CxcPaymentBreakdownTest extends TestCase
             $table->string('estado');
         });
         DB::table('cotizacion')->insert([
+            ['nroCotizacion' => 'Q-GENERATED', 'estado' => '0'],
             ['nroCotizacion' => 'Q-EXECUTED', 'estado' => '3'],
             ['nroCotizacion' => 'Q-FINALIZED', 'estado' => '4'],
             ['nroCotizacion' => 'Q-ANNULLED', 'estado' => '5'],

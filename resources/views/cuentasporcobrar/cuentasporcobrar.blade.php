@@ -408,6 +408,8 @@
                                                             @endif data-cotizacion-id="{{ $cotizacion->nroCotizacion ?? '' }}"
                                                             data-cotizacion-number="{{ $cotizacion->nroCotizacion ?? '' }}"
                                                             data-cotizacion-reference-file-url="{{ $cotizacion->archivo_referencia_url ?? '' }}"
+                                                            data-cotizacion-reference-file-urls="{{ json_encode($cotizacion->archivo_referencia_urls ?? []) }}"
+                                                            data-cotizacion-payment-file-url="{{ $cotizacion->payment_receipt_url ?? ($cotizacion->archivo_pago_url ?? '') }}"
                                                             data-cotizacion-client="{{ $cotizacion->cliente_nombre ?? '-' }}"
                                                             data-cotizacion-client-id="{{ $cotizacion->cliente_idcliente ?? '' }}"
                                                             data-cotizacion-amount="{{ $cotizacion->monto_display ?? '-' }}"
@@ -2517,6 +2519,71 @@
             max-width: 100%;
             max-height: 100%;
             object-fit: contain;
+            flex-shrink: 0;
+        }
+
+        #cxc-document-preview-viewport.is-zoomed.is-overflowing-x {
+            justify-content: flex-start;
+        }
+
+        #cxc-document-preview-viewport.is-zoomed.is-overflowing-y {
+            align-items: flex-start;
+        }
+
+        #cxc-document-preview-viewport.is-zoomed #cxc-document-preview-image {
+            max-width: none;
+            max-height: none;
+        }
+
+        #cxc-document-preview-viewport.is-overflowing-x #cxc-document-preview-image,
+        #cxc-document-preview-viewport.is-overflowing-y #cxc-document-preview-image {
+            cursor: grab;
+            touch-action: none;
+            user-select: none;
+        }
+
+        #cxc-document-preview-viewport.is-dragging #cxc-document-preview-image {
+            cursor: grabbing;
+        }
+
+        #cxc-reference-preview-image {
+            max-width: none;
+            max-height: none;
+            object-fit: contain;
+            flex-shrink: 0;
+        }
+
+        #cxc-reference-preview-viewport.is-overflowing-x {
+            justify-content: flex-start;
+        }
+
+        #cxc-reference-preview-viewport.is-overflowing-y {
+            align-items: flex-start;
+        }
+
+        #cxc-reference-preview-viewport.is-overflowing-x #cxc-reference-preview-image,
+        #cxc-reference-preview-viewport.is-overflowing-y #cxc-reference-preview-image {
+            cursor: grab;
+            touch-action: none;
+            user-select: none;
+        }
+
+        #cxc-reference-preview-viewport.is-dragging #cxc-reference-preview-image {
+            cursor: grabbing;
+        }
+
+        #cxc-reference-select-list {
+            display: flex;
+            flex-wrap: nowrap;
+            gap: 8px;
+            overflow-x: auto;
+            overflow-y: hidden;
+            overscroll-behavior-x: contain;
+        }
+
+        #cxc-reference-select-list > [data-reference-url] {
+            flex: 0 0 calc((100% - 40px) / 6);
+            min-width: 0;
         }
 
         #quotation-withholding-proof-modal .erp-upload-box {
@@ -9841,8 +9908,13 @@
             const documentPreviewModal = document.getElementById('cxc-document-preview-modal');
             const documentPreviewFrame = document.getElementById('cxc-document-preview-frame');
             const documentPreviewImage = document.getElementById('cxc-document-preview-image');
+            const documentPreviewViewport = document.getElementById('cxc-document-preview-viewport');
+            const documentPreviewZoomControls = document.getElementById('cxc-document-preview-zoom-controls');
+            const documentPreviewZoomLevel = document.getElementById('cxc-document-preview-zoom-level');
             const documentPreviewTitle = document.getElementById('cxc-document-preview-title');
             let documentPreviewPreviousOverflow = '';
+            let documentPreviewZoom = 1;
+            let documentPreviewDrag = null;
             const quotationReceiptsModal = document.getElementById('quotation-receipts-modal');
             const quotationReceiptsTitle = document.getElementById('quotation-receipts-title');
             const paymentReceiptLink = document.getElementById('quotation-payment-receipt-link');
@@ -10051,6 +10123,126 @@
                 }
             });
 
+            const updateDocumentPreviewZoom = function () {
+                if (!documentPreviewImage || !documentPreviewViewport || !documentPreviewImage.naturalWidth) {
+                    return;
+                }
+
+                const fitScale = Math.min(
+                    documentPreviewViewport.clientWidth / documentPreviewImage.naturalWidth,
+                    documentPreviewViewport.clientHeight / documentPreviewImage.naturalHeight,
+                    1
+                );
+                documentPreviewImage.style.width = `${documentPreviewImage.naturalWidth * fitScale * documentPreviewZoom}px`;
+                documentPreviewImage.style.height = `${documentPreviewImage.naturalHeight * fitScale * documentPreviewZoom}px`;
+                documentPreviewViewport.classList.toggle('is-zoomed', documentPreviewZoom > 1);
+                documentPreviewViewport.classList.toggle(
+                    'is-overflowing-x',
+                    documentPreviewZoom > 1 && documentPreviewImage.clientWidth > documentPreviewViewport.clientWidth
+                );
+                documentPreviewViewport.classList.toggle(
+                    'is-overflowing-y',
+                    documentPreviewZoom > 1 && documentPreviewImage.clientHeight > documentPreviewViewport.clientHeight
+                );
+                if (documentPreviewZoomLevel) {
+                    documentPreviewZoomLevel.textContent = `${Math.round(documentPreviewZoom * 100)}%`;
+                }
+            };
+
+            documentPreviewImage?.addEventListener('load', updateDocumentPreviewZoom);
+
+            documentPreviewViewport?.addEventListener('wheel', function (event) {
+                if (
+                    event.target !== documentPreviewImage
+                    || !documentPreviewImage
+                    || !documentPreviewImage.naturalWidth
+                ) {
+                    return;
+                }
+
+                event.preventDefault();
+                const imageRect = documentPreviewImage.getBoundingClientRect();
+                const viewportRect = documentPreviewViewport.getBoundingClientRect();
+                const anchorX = Math.min(1, Math.max(0, (event.clientX - imageRect.left) / imageRect.width));
+                const anchorY = Math.min(1, Math.max(0, (event.clientY - imageRect.top) / imageRect.height));
+                const pointerX = event.clientX - viewportRect.left;
+                const pointerY = event.clientY - viewportRect.top;
+                documentPreviewZoom = Math.min(
+                    3,
+                    Math.max(0.5, documentPreviewZoom * Math.exp(-event.deltaY * 0.0012))
+                );
+                updateDocumentPreviewZoom();
+
+                if (documentPreviewZoom > 1) {
+                    documentPreviewViewport.scrollLeft = documentPreviewImage.clientWidth * anchorX - pointerX;
+                    documentPreviewViewport.scrollTop = documentPreviewImage.clientHeight * anchorY - pointerY;
+                } else {
+                    documentPreviewViewport.scrollLeft = 0;
+                    documentPreviewViewport.scrollTop = 0;
+                }
+            }, { passive: false });
+
+            documentPreviewViewport?.addEventListener('pointerdown', function (event) {
+                if (
+                    event.target !== documentPreviewImage
+                    || event.button !== 0
+                    || !documentPreviewViewport.classList.contains('is-zoomed')
+                ) {
+                    return;
+                }
+
+                event.preventDefault();
+                documentPreviewDrag = {
+                    pointerId: event.pointerId,
+                    startX: event.clientX,
+                    startY: event.clientY,
+                    scrollLeft: documentPreviewViewport.scrollLeft,
+                    scrollTop: documentPreviewViewport.scrollTop,
+                };
+                documentPreviewViewport.setPointerCapture(event.pointerId);
+                documentPreviewViewport.classList.add('is-dragging');
+            });
+
+            documentPreviewViewport?.addEventListener('pointermove', function (event) {
+                if (!documentPreviewDrag || event.pointerId !== documentPreviewDrag.pointerId) {
+                    return;
+                }
+
+                event.preventDefault();
+                documentPreviewViewport.scrollLeft = documentPreviewDrag.scrollLeft - (event.clientX - documentPreviewDrag.startX);
+                documentPreviewViewport.scrollTop = documentPreviewDrag.scrollTop - (event.clientY - documentPreviewDrag.startY);
+            });
+
+            const finishDocumentPreviewDrag = function (event) {
+                if (!documentPreviewDrag || event.pointerId !== documentPreviewDrag.pointerId) {
+                    return;
+                }
+
+                documentPreviewDrag = null;
+                documentPreviewViewport.classList.remove('is-dragging');
+            };
+
+            documentPreviewViewport?.addEventListener('pointerup', finishDocumentPreviewDrag);
+            documentPreviewViewport?.addEventListener('pointercancel', finishDocumentPreviewDrag);
+            documentPreviewViewport?.addEventListener('lostpointercapture', finishDocumentPreviewDrag);
+
+            documentPreviewZoomControls?.addEventListener('click', function (event) {
+                const zoomButton = event.target.closest('[data-document-preview-zoom]');
+                if (!zoomButton) {
+                    return;
+                }
+
+                const action = zoomButton.dataset.documentPreviewZoom;
+                if (action === 'in') {
+                    documentPreviewZoom = Math.min(3, documentPreviewZoom + 0.25);
+                } else if (action === 'out') {
+                    documentPreviewZoom = Math.max(0.5, documentPreviewZoom - 0.25);
+                } else {
+                    documentPreviewZoom = 1;
+                }
+                updateDocumentPreviewZoom();
+            });
+
             const openDocumentPreview = function (url, title = 'Vista previa del comprobante') {
                 if (!documentPreviewModal || !documentPreviewFrame || !url) {
                     return false;
@@ -10062,13 +10254,28 @@
                 const imageUrl = String(url).split(/[?#]/, 1)[0];
                 const isImage = /\.(?:avif|bmp|gif|jpe?g|png|webp)$/i.test(imageUrl);
                 if (isImage && documentPreviewImage) {
+                    documentPreviewZoom = 1;
+                    documentPreviewImage.style.width = '';
+                    documentPreviewImage.style.height = '';
+                    documentPreviewViewport?.classList.remove('is-zoomed', 'is-overflowing-x', 'is-overflowing-y');
+                    documentPreviewZoomControls?.classList.remove('hidden');
+                    documentPreviewZoomControls?.classList.add('flex');
+                    if (documentPreviewZoomLevel) {
+                        documentPreviewZoomLevel.textContent = '100%';
+                    }
                     documentPreviewImage.src = url;
                     documentPreviewImage.classList.remove('hidden');
                     documentPreviewFrame.classList.add('hidden');
                     documentPreviewFrame.src = 'about:blank';
                 } else {
+                    documentPreviewZoom = 1;
+                    documentPreviewZoomControls?.classList.add('hidden');
+                    documentPreviewZoomControls?.classList.remove('flex');
+                    documentPreviewViewport?.classList.remove('is-zoomed', 'is-overflowing-x', 'is-overflowing-y');
                     if (documentPreviewImage) {
                         documentPreviewImage.src = '';
+                        documentPreviewImage.style.width = '';
+                        documentPreviewImage.style.height = '';
                         documentPreviewImage.classList.add('hidden');
                     }
                     documentPreviewFrame.classList.remove('hidden');
@@ -10076,6 +10283,7 @@
                 }
                 documentPreviewModal.classList.remove('hidden');
                 documentPreviewModal.classList.add('visible');
+                updateDocumentPreviewZoom();
                 document.body.style.overflow = 'hidden';
                 return true;
             };
@@ -10091,8 +10299,14 @@
                 }
                 if (documentPreviewImage) {
                     documentPreviewImage.src = '';
+                    documentPreviewImage.style.width = '';
+                    documentPreviewImage.style.height = '';
                     documentPreviewImage.classList.add('hidden');
                 }
+                documentPreviewZoom = 1;
+                documentPreviewViewport?.classList.remove('is-zoomed', 'is-overflowing-x', 'is-overflowing-y');
+                documentPreviewZoomControls?.classList.add('hidden');
+                documentPreviewZoomControls?.classList.remove('flex');
                 documentPreviewFrame?.classList.remove('hidden');
                 document.body.style.overflow = documentPreviewPreviousOverflow;
             };
@@ -10279,13 +10493,68 @@
             const gestionUploadBox = document.getElementById('erp-gestion-upload-box');
             const gestionFileName = document.getElementById('erp-gestion-file-name');
             const gestionReferenceActions = document.getElementById('erp-gestion-reference-actions');
-            const gestionUseReferenceButton = document.getElementById('erp-gestion-use-reference');
             const gestionPreviewReferenceButton = document.getElementById('erp-gestion-preview-reference');
             const gestionSaveButton = document.getElementById('erp-gestion-save');
             const gestionSavingStatus = document.getElementById('erp-gestion-saving-status');
             const gestionInvoiceModeToggle = document.getElementById('erp-gestion-invoice-mode-toggle');
             const gestionRealizarCobroInput = document.getElementById('erp-gestion-realizar-cobro');
-            let gestionReferenceFileUrl = '';
+            const referenceSelectModal = document.getElementById('cxc-reference-select-modal');
+            const referenceSelectList = document.getElementById('cxc-reference-select-list');
+            const referenceSelectSaveButton = document.getElementById('cxc-reference-select-save');
+            const referenceSelectError = document.getElementById('cxc-reference-select-error');
+            const referenceSelectCount = document.getElementById('cxc-reference-select-count');
+            const referencePreviewControls = document.getElementById('cxc-reference-preview-controls');
+            const referencePreviewViewport = document.getElementById('cxc-reference-preview-viewport');
+            const referencePreviewImage = document.getElementById('cxc-reference-preview-image');
+            const referencePreviewFrame = document.getElementById('cxc-reference-preview-frame');
+            const referencePreviewEmpty = document.getElementById('cxc-reference-preview-empty');
+            const referenceZoomSlider = document.getElementById('cxc-reference-zoom-slider');
+            let gestionReferenceFileUrls = [];
+            let selectedReferenceFileUrl = '';
+            let savedReferenceFileUrl = '';
+            let currentGestionQuotationNumber = '';
+            let gestionPreviewObjectUrl = '';
+            let referencePreviewZoom = 1;
+            let referencePreviewDrag = null;
+
+            const referenceSelectionStorageKey = (quotationNumber) => `cxc-reference-selection:${quotationNumber}`;
+            const loadSavedReferenceFileUrl = function (quotationNumber) {
+                try {
+                    return window.sessionStorage.getItem(referenceSelectionStorageKey(quotationNumber)) || '';
+                } catch (error) {
+                    console.warn('No se pudo recuperar el documento de referencia seleccionado:', error);
+                    return '';
+                }
+            };
+            const rememberReferenceFileUrl = function (url) {
+                savedReferenceFileUrl = url;
+                if (!currentGestionQuotationNumber) return;
+
+                try {
+                    if (url) {
+                        window.sessionStorage.setItem(
+                            referenceSelectionStorageKey(currentGestionQuotationNumber),
+                            url
+                        );
+                    } else {
+                        window.sessionStorage.removeItem(referenceSelectionStorageKey(currentGestionQuotationNumber));
+                    }
+                } catch (error) {
+                    console.warn('No se pudo conservar el documento de referencia seleccionado:', error);
+                }
+            };
+
+            const clearGestionPreview = function () {
+                if (gestionPreviewObjectUrl) {
+                    URL.revokeObjectURL(gestionPreviewObjectUrl);
+                    gestionPreviewObjectUrl = '';
+                }
+                if (gestionPreview) {
+                    gestionPreview.src = '';
+                    gestionPreview.classList.remove('visible');
+                    gestionPreview.style.display = '';
+                }
+            };
 
             const gestionForm = document.getElementById('erp-gestion-form');
             const gestionPaymentFormat = document.getElementById('erp-gestion-payment-format');
@@ -11181,7 +11450,7 @@
                 document.getElementById('erp-gestion-currency-toggle')?.classList.toggle('hidden', invoiceOnly);
                 document.getElementById('erp-gestion-reference-actions')?.classList.toggle(
                     'hidden',
-                    invoiceOnly || !gestionReferenceFileUrl
+                    (invoiceOnly && !withholdingCompletion) || gestionReferenceFileUrls.length === 0
                 );
                 if (withPayment) {
                     document.getElementById('erp-gestion-file-field')?.classList.remove('hidden');
@@ -11250,12 +11519,28 @@
                 }
             });
 
-            const openGestionModal = function (number, approveUrl, clientName, clientId, amountDisplay, paymentFormat, paymentId, currencyId, balance, reference, cxcState, creditTotal, paidInstallments, currencySymbol, nextInstallmentNumber, nextInstallmentPaymentId, nextInstallmentAmount, nextInstallmentDate, serviceType, completeWithholding, cxcId, referenceFileUrl) {
+            const openGestionModal = function (number, approveUrl, clientName, clientId, amountDisplay, paymentFormat, paymentId, currencyId, balance, reference, cxcState, creditTotal, paidInstallments, currencySymbol, nextInstallmentNumber, nextInstallmentPaymentId, nextInstallmentAmount, nextInstallmentDate, serviceType, completeWithholding, cxcId, referenceFileUrls, legacyReferenceFileUrl, paymentFileUrl) {
                 if (!gestionModal) {
                     return;
                 }
-                gestionReferenceFileUrl = referenceFileUrl || '';
-                gestionReferenceActions?.classList.toggle('hidden', !gestionReferenceFileUrl);
+                const quotationNumber = String(number || '');
+                if (currentGestionQuotationNumber !== quotationNumber) {
+                    currentGestionQuotationNumber = quotationNumber;
+                    savedReferenceFileUrl = loadSavedReferenceFileUrl(quotationNumber);
+                }
+                try {
+                    const parsedUrls = JSON.parse(referenceFileUrls || '[]');
+                    gestionReferenceFileUrls = Array.isArray(parsedUrls)
+                        ? parsedUrls.filter((url) => typeof url === 'string' && url.length > 0)
+                        : [];
+                } catch (error) {
+                    console.error('No se pudieron leer los documentos de referencia de la cotización:', error);
+                    gestionReferenceFileUrls = [];
+                }
+                if (gestionReferenceFileUrls.length === 0 && legacyReferenceFileUrl) {
+                    gestionReferenceFileUrls = [legacyReferenceFileUrl];
+                }
+                gestionReferenceActions?.classList.toggle('hidden', gestionReferenceFileUrls.length === 0);
                 if (gestionSaveButton) {
                     gestionSaveButton.disabled = false;
                 }
@@ -11391,8 +11676,20 @@
                 gestionCurrencyButton?.classList.toggle('hidden', gestionIsCreditContinuation);
                 document.getElementById('erp-gestion-reference').value = reference || '';
                 document.getElementById('erp-gestion-file').value = '';
-                document.getElementById('erp-gestion-file-name').textContent = '';
+                clearGestionPreview();
+                const savedPaymentFilePath = String(paymentFileUrl || '').split(/[?#]/, 1)[0];
+                const hasSavedImage = Boolean(paymentFileUrl && /\.(?:jpe?g|png)$/i.test(savedPaymentFilePath));
+                if (gestionFileName) {
+                    gestionFileName.textContent = paymentFileUrl && !hasSavedImage
+                        ? 'Comprobante de pago guardado'
+                        : '';
+                    gestionFileName.classList.toggle('hidden', !paymentFileUrl || hasSavedImage);
+                }
                 gestionFileClear?.classList.add('hidden');
+                if (gestionPreview && hasSavedImage) {
+                    gestionPreview.src = paymentFileUrl;
+                    gestionPreview.classList.add('visible');
+                }
                 const defaultBankOption = document.querySelector('#erp-gestion-bank option[data-default="true"]');
                 document.getElementById('erp-gestion-bank').value = defaultBankOption?.value || '';
                 document.getElementById('erp-gestion-installment-count').value = '';
@@ -11504,11 +11801,7 @@
                 if (gestionUploadBox) {
                     gestionUploadBox.classList.remove('is-invalid');
                 }
-                if (gestionPreview) {
-                    gestionPreview.src = '';
-                    gestionPreview.style.display = 'none';
-                    gestionPreview.classList.remove('visible');
-                }
+                clearGestionPreview();
                 const descInput = document.getElementById('erp-gestion-description');
                 if (descInput) descInput.value = '';
 
@@ -11550,7 +11843,9 @@
                         gestionButton.dataset.cotizacionService || '',
                         gestionButton.dataset.cotizacionCompleteWithholding === '1',
                         gestionButton.dataset.cotizacionCxcId || '',
-                        gestionButton.dataset.cotizacionReferenceFileUrl || ''
+                        gestionButton.dataset.cotizacionReferenceFileUrls || '[]',
+                        gestionButton.dataset.cotizacionReferenceFileUrl || '',
+                        gestionButton.dataset.cotizacionPaymentFileUrl || ''
                     );
                     return;
                 }
@@ -11588,9 +11883,9 @@
                 updateGestionBalanceSummary();
             });
 
-            const handleGestionFile = function (file) {
+            const handleGestionFile = function (file, sourceReferenceUrl = '') {
                 if (!file || !gestionFileInput || !gestionPreview) {
-                    return;
+                    return false;
                 }
 
                 const allowedTypes = ['image/jpeg', 'image/png', 'application/pdf'];
@@ -11601,60 +11896,304 @@
                     if (gestionSaveButton) {
                         gestionSaveButton.disabled = false;
                     }
-                    gestionPreview.classList.remove('visible');
-                    gestionPreview.src = '';
+                    clearGestionPreview();
                     if (gestionFileName) {
                         gestionFileName.textContent = 'Selecciona un JPG, PNG o PDF de máximo 5 MB.';
+                        gestionFileName.classList.remove('hidden');
                     }
                     gestionFileClear?.classList.add('hidden');
                     if (gestionUploadBox) {
                         gestionUploadBox.classList.add('is-invalid');
                     }
-                    return;
+                    rememberReferenceFileUrl('');
+                    return false;
                 }
 
+                clearGestionPreview();
                 const transfer = new DataTransfer();
                 transfer.items.add(file);
                 gestionFileInput.files = transfer.files;
+                rememberReferenceFileUrl(sourceReferenceUrl);
                 if (gestionSaveButton) {
                     gestionSaveButton.disabled = false;
                 }
                 if (gestionUploadBox) {
                     gestionUploadBox.classList.remove('is-invalid');
                 }
+                const isImage = file.type.startsWith('image/');
                 if (gestionFileName) {
-                    gestionFileName.textContent = file.name;
+                    gestionFileName.textContent = isImage ? '' : file.name;
+                    gestionFileName.classList.toggle('hidden', isImage);
                 }
                 gestionFileClear?.classList.remove('hidden');
-                gestionPreview.classList.remove('visible');
-                gestionPreview.src = '';
-
-                if (file.type.startsWith('image/')) {
-                    const reader = new FileReader();
-                    reader.onload = function (event) {
-                        gestionPreview.src = event.target.result;
-                        gestionPreview.classList.add('visible');
-                    };
-                    reader.readAsDataURL(file);
+                if (isImage) {
+                    gestionPreviewObjectUrl = URL.createObjectURL(file);
+                    gestionPreview.src = gestionPreviewObjectUrl;
+                    gestionPreview.classList.add('visible');
                 }
+                return true;
             };
 
-            gestionUseReferenceButton?.addEventListener('click', async function () {
-                if (!gestionReferenceFileUrl || !gestionFileInput) {
+            const closeReferenceSelectModal = function () {
+                referenceSelectModal?.classList.add('hidden');
+                referenceSelectModal?.classList.remove('visible');
+            };
+
+            const updateReferencePreviewZoom = function () {
+                if (!referencePreviewImage?.naturalWidth || !referencePreviewViewport) return;
+
+                const availableWidth = Math.max(1, referencePreviewViewport.clientWidth - 24);
+                const availableHeight = Math.max(1, referencePreviewViewport.clientHeight - 24);
+                const fitScale = Math.min(
+                    availableWidth / referencePreviewImage.naturalWidth,
+                    availableHeight / referencePreviewImage.naturalHeight,
+                    1
+                );
+                referencePreviewImage.style.width = `${referencePreviewImage.naturalWidth * fitScale * referencePreviewZoom}px`;
+                referencePreviewImage.style.height = `${referencePreviewImage.naturalHeight * fitScale * referencePreviewZoom}px`;
+                referencePreviewViewport.classList.toggle('is-overflowing-x', referencePreviewImage.clientWidth > referencePreviewViewport.clientWidth);
+                referencePreviewViewport.classList.toggle('is-overflowing-y', referencePreviewImage.clientHeight > referencePreviewViewport.clientHeight);
+            };
+
+            referencePreviewImage?.addEventListener('load', updateReferencePreviewZoom);
+
+            referencePreviewViewport?.addEventListener('wheel', function (event) {
+                if (event.target !== referencePreviewImage || !referencePreviewImage.naturalWidth) {
                     return;
                 }
 
-                const originalLabel = gestionUseReferenceButton.textContent;
-                gestionUseReferenceButton.disabled = true;
-                gestionUseReferenceButton.textContent = 'Cargando...';
+                event.preventDefault();
+                const imageRect = referencePreviewImage.getBoundingClientRect();
+                const anchorX = Math.min(1, Math.max(0, (event.clientX - imageRect.left) / imageRect.width));
+                const anchorY = Math.min(1, Math.max(0, (event.clientY - imageRect.top) / imageRect.height));
+                referencePreviewZoom = Math.min(
+                    3,
+                    Math.max(0.5, referencePreviewZoom * Math.exp(-event.deltaY * 0.0012))
+                );
+                referenceZoomSlider.value = String(Math.round(referencePreviewZoom * 100));
+                updateReferencePreviewZoom();
+
+                const updatedImageRect = referencePreviewImage.getBoundingClientRect();
+                referencePreviewViewport.scrollLeft += updatedImageRect.left + anchorX * updatedImageRect.width - event.clientX;
+                referencePreviewViewport.scrollTop += updatedImageRect.top + anchorY * updatedImageRect.height - event.clientY;
+            }, { passive: false });
+
+            referencePreviewViewport?.addEventListener('pointerdown', function (event) {
+                if (
+                    event.target !== referencePreviewImage
+                    || event.button !== 0
+                    || !(
+                        referencePreviewViewport.classList.contains('is-overflowing-x')
+                        || referencePreviewViewport.classList.contains('is-overflowing-y')
+                    )
+                ) {
+                    return;
+                }
+
+                event.preventDefault();
+                referencePreviewDrag = {
+                    pointerId: event.pointerId,
+                    startX: event.clientX,
+                    startY: event.clientY,
+                    scrollLeft: referencePreviewViewport.scrollLeft,
+                    scrollTop: referencePreviewViewport.scrollTop,
+                };
+                referencePreviewViewport.setPointerCapture(event.pointerId);
+                referencePreviewViewport.classList.add('is-dragging');
+            });
+
+            referencePreviewViewport?.addEventListener('pointermove', function (event) {
+                if (!referencePreviewDrag || event.pointerId !== referencePreviewDrag.pointerId) {
+                    return;
+                }
+
+                event.preventDefault();
+                referencePreviewViewport.scrollLeft = referencePreviewDrag.scrollLeft - (event.clientX - referencePreviewDrag.startX);
+                referencePreviewViewport.scrollTop = referencePreviewDrag.scrollTop - (event.clientY - referencePreviewDrag.startY);
+            });
+
+            const finishReferencePreviewDrag = function (event) {
+                if (!referencePreviewDrag || event.pointerId !== referencePreviewDrag.pointerId) {
+                    return;
+                }
+
+                referencePreviewDrag = null;
+                referencePreviewViewport.classList.remove('is-dragging');
+            };
+
+            referencePreviewViewport?.addEventListener('pointerup', finishReferencePreviewDrag);
+            referencePreviewViewport?.addEventListener('pointercancel', finishReferencePreviewDrag);
+            referencePreviewViewport?.addEventListener('lostpointercapture', finishReferencePreviewDrag);
+
+            const selectReferenceDocument = function (fileUrl, fileName, selectedOption) {
+                selectedReferenceFileUrl = fileUrl;
+                referencePreviewZoom = 1;
+                referenceZoomSlider.value = '100';
+                referencePreviewViewport.scrollTop = 0;
+                referencePreviewViewport.scrollLeft = 0;
+                referencePreviewViewport.classList.remove('is-overflowing-x', 'is-overflowing-y', 'is-dragging');
+                referencePreviewDrag = null;
+                referencePreviewImage.classList.add('hidden');
+                referencePreviewFrame.classList.add('hidden');
+                referencePreviewEmpty.classList.add('hidden');
+                referencePreviewImage.src = '';
+                referencePreviewImage.style.width = '';
+                referencePreviewImage.style.height = '';
+                referencePreviewFrame.src = 'about:blank';
+
+                const url = new URL(fileUrl, window.location.href);
+                const extension = fileName.slice(fileName.lastIndexOf('.')).toLowerCase();
+                const isImage = ['.jpg', '.jpeg', '.png'].includes(extension);
+                referencePreviewControls.classList.toggle('hidden', !isImage);
+
+                if (isImage) {
+                    referencePreviewImage.src = url.href;
+                    referencePreviewImage.classList.remove('hidden');
+                } else if (extension === '.pdf') {
+                    referencePreviewFrame.src = url.href;
+                    referencePreviewFrame.classList.remove('hidden');
+                } else {
+                    referencePreviewEmpty.textContent = 'No se puede mostrar la vista previa de este formato.';
+                    referencePreviewEmpty.classList.remove('hidden');
+                }
+
+                referenceSelectList.querySelectorAll('[data-reference-url]').forEach((item) => {
+                    const isSelected = item === selectedOption;
+                    item.setAttribute('aria-selected', String(isSelected));
+                    item.style.borderWidth = isSelected ? '2px' : '1px';
+                    item.style.borderColor = isSelected ? '#b41b29' : '';
+                    item.style.backgroundColor = isSelected ? '#fff1f2' : '';
+                    item.style.boxShadow = isSelected ? '0 0 0 2px rgba(180, 27, 41, 0.14)' : '';
+                    item.querySelector('[data-selection-mark]')?.classList.toggle('hidden', !isSelected);
+                });
+                referenceSelectSaveButton.disabled = !selectedReferenceFileUrl;
+                referenceSelectError.classList.add('hidden');
+            };
+
+            const openReferenceSelectModal = function () {
+                if (!referenceSelectModal || !referenceSelectList) return;
+                selectedReferenceFileUrl = savedReferenceFileUrl;
+                referenceSelectSaveButton.disabled = true;
+                referenceSelectError.textContent = '';
+                referenceSelectError.classList.add('hidden');
+                referenceSelectError.classList.add('text-red-700');
+                referenceSelectList.replaceChildren();
+                referencePreviewEmpty.textContent = 'Selecciona un documento para visualizarlo.';
+                referencePreviewEmpty.classList.remove('hidden');
+                referencePreviewImage.src = '';
+                referencePreviewImage.classList.add('hidden');
+                referencePreviewFrame.classList.add('hidden');
+                referencePreviewFrame.src = 'about:blank';
+                referencePreviewControls.classList.remove('hidden');
+                referencePreviewViewport.classList.remove('is-overflowing-x', 'is-overflowing-y', 'is-dragging');
+                referencePreviewDrag = null;
+                referencePreviewViewport.scrollTop = 0;
+                referencePreviewViewport.scrollLeft = 0;
+
+                gestionReferenceFileUrls.forEach((fileUrl, index) => {
+                    const url = new URL(fileUrl, window.location.href);
+                    const fileName = decodeURIComponent(url.pathname.split('/').pop() || `documento-referencia-${index + 1}`);
+                    const extension = fileName.slice(fileName.lastIndexOf('.')).toLowerCase();
+                    const isImage = ['.jpg', '.jpeg', '.png'].includes(extension);
+                    const option = document.createElement('button');
+                    option.type = 'button';
+                    option.className = 'relative flex min-w-0 flex-col items-center gap-1 rounded border border-slate-600 bg-white p-1 text-center hover:border-slate-400 focus:outline-none focus:ring-2 focus:ring-red-500';
+                    option.dataset.referenceUrl = fileUrl;
+                    option.dataset.fileName = fileName;
+                    option.setAttribute('role', 'option');
+                    option.setAttribute('aria-selected', 'false');
+                    option.setAttribute('aria-label', `Documento ${index + 1}`);
+                    const selectedMark = document.createElement('span');
+                    selectedMark.className = 'hidden absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-red-700 text-[10px] font-bold text-white';
+                    selectedMark.dataset.selectionMark = '';
+                    selectedMark.setAttribute('aria-hidden', 'true');
+                    selectedMark.textContent = '✓';
+                    option.appendChild(selectedMark);
+
+                    if (isImage) {
+                        const thumbnail = document.createElement('img');
+                        thumbnail.src = url.href;
+                        thumbnail.alt = '';
+                        thumbnail.className = 'h-12 w-full min-w-0 rounded object-contain';
+                        thumbnail.loading = 'lazy';
+                        option.appendChild(thumbnail);
+                    } else {
+                        const fileType = document.createElement('span');
+                        fileType.className = 'flex h-12 w-full items-center justify-center rounded bg-slate-100 text-xs font-bold text-slate-600';
+                        fileType.textContent = extension === '.pdf' ? 'PDF' : 'DOC';
+                        option.appendChild(fileType);
+                    }
+
+                    referenceSelectList.appendChild(option);
+                });
+
+                referenceSelectCount.textContent = String(gestionReferenceFileUrls.length);
+                referenceSelectModal.querySelectorAll('[data-reference-count-label]').forEach((label) => {
+                    label.textContent = `${gestionReferenceFileUrls.length} archivos disponibles`;
+                });
+                if (gestionReferenceFileUrls.length === 0) {
+                    referenceSelectError.textContent = 'No hay documentos de referencia disponibles.';
+                    referenceSelectError.classList.remove('hidden');
+                }
+                referenceSelectModal.classList.remove('hidden');
+                referenceSelectModal.classList.add('visible');
+
+                const availableOptions = Array.from(referenceSelectList.querySelectorAll('[data-reference-url]'));
+                const savedOption = availableOptions.find((option) => option.dataset.referenceUrl === savedReferenceFileUrl);
+                const initialOption = savedOption || availableOptions[0];
+                if (initialOption) {
+                    selectReferenceDocument(
+                        initialOption.dataset.referenceUrl || '',
+                        initialOption.dataset.fileName || '',
+                        initialOption
+                    );
+                }
+            };
+
+            gestionPreviewReferenceButton?.addEventListener('click', openReferenceSelectModal);
+
+            referenceSelectList?.addEventListener('click', function (event) {
+                const option = event.target.closest('[data-reference-url]');
+                if (!option) return;
+                selectReferenceDocument(option.dataset.referenceUrl || '', option.dataset.fileName || '', option);
+            });
+
+            referencePreviewControls?.addEventListener('click', function (event) {
+                const zoomButton = event.target.closest('[data-reference-zoom]');
+                if (!zoomButton) return;
+                referencePreviewZoom = zoomButton.dataset.referenceZoom === 'in'
+                    ? Math.min(3, referencePreviewZoom + 0.25)
+                    : Math.max(0.5, referencePreviewZoom - 0.25);
+                referenceZoomSlider.value = String(Math.round(referencePreviewZoom * 100));
+                updateReferencePreviewZoom();
+            });
+
+            referenceZoomSlider?.addEventListener('input', function () {
+                referencePreviewZoom = Number(referenceZoomSlider.value) / 100;
+                updateReferencePreviewZoom();
+            });
+
+            referenceSelectModal?.querySelectorAll('[data-close-reference-select]').forEach((button) => {
+                button.addEventListener('click', closeReferenceSelectModal);
+            });
+            referenceSelectSaveButton?.addEventListener('click', async function () {
+                if (!selectedReferenceFileUrl || !gestionFileInput) return;
+
+                referenceSelectSaveButton.disabled = true;
+                referenceSelectSaveButton.textContent = 'Cargando...';
+                referenceSelectError.classList.add('hidden');
                 try {
-                    const response = await fetch(gestionReferenceFileUrl, { credentials: 'same-origin' });
+                    const referenceUrl = new URL(selectedReferenceFileUrl, window.location.href);
+                    if (referenceUrl.origin !== window.location.origin) {
+                        throw new Error('El documento seleccionado no pertenece a este sistema.');
+                    }
+                    const response = await fetch(referenceUrl.href, { credentials: 'same-origin' });
                     if (!response.ok) {
                         throw new Error('No se pudo descargar el documento de referencia.');
                     }
 
                     const blob = await response.blob();
-                    const fileName = decodeURIComponent(new URL(gestionReferenceFileUrl, window.location.href).pathname.split('/').pop() || 'documento-referencia');
+                    const fileName = decodeURIComponent(referenceUrl.pathname.split('/').pop() || 'documento-referencia');
                     const extension = fileName.slice(fileName.lastIndexOf('.')).toLowerCase();
                     const mimeByExtension = {
                         '.pdf': 'application/pdf',
@@ -11662,26 +12201,25 @@
                         '.jpeg': 'image/jpeg',
                         '.png': 'image/png',
                     };
-                    const allowedTypes = ['image/jpeg', 'image/png', 'application/pdf'];
-                    const mimeType = allowedTypes.includes(blob.type) ? blob.type : mimeByExtension[extension];
+                    const mimeType = mimeByExtension[extension];
                     if (!mimeType) {
                         throw new Error('El documento de referencia no tiene un formato permitido.');
                     }
+                    if (blob.size > 5 * 1024 * 1024) {
+                        throw new Error('El documento seleccionado supera el máximo permitido de 5 MB.');
+                    }
 
-                    handleGestionFile(new File([blob], fileName, { type: mimeType }));
+                    if (!handleGestionFile(new File([blob], fileName, { type: mimeType }), selectedReferenceFileUrl)) {
+                        throw new Error('No se pudo preparar el archivo seleccionado.');
+                    }
+                    closeReferenceSelectModal();
                 } catch (error) {
-                    gestionFileInput.value = '';
-                    gestionFileName.textContent = error.message || 'No se pudo cargar el documento de referencia.';
-                    gestionUploadBox?.classList.add('is-invalid');
+                    referenceSelectError.textContent = error.message || 'No se pudo cargar el documento de referencia.';
+                    referenceSelectError.classList.add('text-red-700');
+                    referenceSelectError.classList.remove('hidden');
                 } finally {
-                    gestionUseReferenceButton.disabled = false;
-                    gestionUseReferenceButton.textContent = originalLabel;
-                }
-            });
-
-            gestionPreviewReferenceButton?.addEventListener('click', function () {
-                if (!openDocumentPreview(gestionReferenceFileUrl, 'Vista previa del documento de referencia')) {
-                    gestionFileName.textContent = 'No se encontró el documento de referencia.';
+                    referenceSelectSaveButton.disabled = !selectedReferenceFileUrl;
+                    referenceSelectSaveButton.textContent = 'Guardar';
                 }
             });
 
@@ -11693,11 +12231,9 @@
             gestionFileClear?.addEventListener('click', () => {
                 if (gestionFileInput) gestionFileInput.value = '';
                 if (gestionFileName) gestionFileName.textContent = '';
-                if (gestionPreview) {
-                    gestionPreview.src = '';
-                    gestionPreview.style.display = 'none';
-                    gestionPreview.classList.remove('visible');
-                }
+                gestionFileName?.classList.add('hidden');
+                clearGestionPreview();
+                rememberReferenceFileUrl('');
                 gestionFileClear.classList.add('hidden');
                 gestionUploadBox?.classList.remove('is-invalid', 'is-dragging');
             });
@@ -11746,6 +12282,9 @@
                     withholdingWarningConfirm = null;
                     quotationWithholdingSubmit = null;
                     document.body.style.overflow = '';
+                    return;
+                }
+                if (referenceSelectModal?.classList.contains('visible')) {
                     return;
                 }
                 if (gestionModal && gestionModal.classList.contains('visible')) {
@@ -13370,13 +13909,85 @@
             style="width:min(900px, calc(100vw - 32px));height:min(700px, calc(100vh - 32px));">
             <div class="erp-modal-header shrink-0">
                 <h3 id="cxc-document-preview-title">Vista previa del comprobante</h3>
-                <button type="button" class="erp-modal-close" data-close-document-preview
-                    aria-label="Cerrar vista previa">×</button>
+                <div class="flex shrink-0 items-center gap-2">
+                    <div id="cxc-document-preview-zoom-controls" class="hidden items-center gap-1">
+                        <button type="button" data-document-preview-zoom="out"
+                            class="rounded border border-slate-300 px-2 py-1 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+                            aria-label="Alejar imagen" title="Alejar">−</button>
+                        <span id="cxc-document-preview-zoom-level" class="min-w-12 text-center text-xs font-semibold text-slate-600"
+                            aria-live="polite">100%</span>
+                        <button type="button" data-document-preview-zoom="in"
+                            class="rounded border border-slate-300 px-2 py-1 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+                            aria-label="Acercar imagen" title="Acercar">+</button>
+                        <button type="button" data-document-preview-zoom="reset"
+                            class="rounded border border-slate-300 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                            aria-label="Restablecer zoom">Restablecer</button>
+                    </div>
+                    <button type="button" class="erp-modal-close" data-close-document-preview
+                        aria-label="Cerrar vista previa">×</button>
+                </div>
             </div>
-            <div class="flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-slate-300">
-                <img id="cxc-document-preview-image" alt="Comprobante de pago" class="hidden h-full w-full object-contain">
+            <div id="cxc-document-preview-viewport" class="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-slate-300">
+                <img id="cxc-document-preview-image" alt="Comprobante de pago" class="hidden h-full w-full object-contain" draggable="false">
                 <iframe id="cxc-document-preview-frame" title="Vista previa del comprobante"
                     class="min-h-0 w-full flex-1 bg-slate-100" src="about:blank"></iframe>
+            </div>
+        </div>
+    </div>
+
+    <div id="cxc-reference-select-modal" class="erp-modal-backdrop hidden items-center justify-center p-4"
+        style="z-index:2147483646 !important;background:rgba(0, 0, 0, 0.45);" role="dialog" aria-modal="true"
+        aria-labelledby="cxc-reference-select-title">
+        <div class="erp-modal-card flex flex-col overflow-hidden"
+            style="width:min(860px, calc(100vw - 32px));max-height:min(90vh, calc(100vh - 32px));">
+            <div class="erp-modal-header shrink-0">
+                <h3 id="cxc-reference-select-title">Seleccionar documento de referencia</h3>
+                <button type="button" class="erp-modal-close" data-close-reference-select
+                    aria-label="Cerrar selección de documentos">×</button>
+            </div>
+            <div class="min-h-0 overflow-y-auto p-3 sm:p-4">
+                <p class="mb-2 text-sm text-slate-600">
+                    Elige un archivo para visualizarlo y adjuntarlo en Archivo de Pago
+                    (<span id="cxc-reference-select-count">0</span> archivos disponibles)
+                </p>
+                <section class="overflow-hidden rounded-lg border border-slate-200 bg-slate-50"
+                    aria-label="Vista previa del documento">
+                    <div id="cxc-reference-preview-controls"
+                        class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white p-2">
+                        <div class="flex items-center overflow-hidden rounded border border-slate-300">
+                            <button type="button" data-reference-zoom="out"
+                                class="px-2 py-1 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+                                aria-label="Alejar">−</button>
+                            <button type="button" data-reference-zoom="in"
+                                class="px-2 py-1 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+                                aria-label="Acercar">+</button>
+                        </div>
+                        <input id="cxc-reference-zoom-slider" type="range" min="50" max="300" step="1" value="100"
+                            aria-label="Nivel de zoom" class="min-w-24 flex-1 accent-red-700">
+                    </div>
+                    <div id="cxc-reference-preview-viewport"
+                        class="flex min-h-[220px] items-center justify-center overflow-auto p-3"
+                        style="height:min(42vh, 380px);">
+                        <img id="cxc-reference-preview-image" class="hidden shrink-0 object-contain"
+                            alt="Vista previa del documento seleccionado" draggable="false">
+                        <iframe id="cxc-reference-preview-frame" class="hidden h-full w-full border-0 bg-white"
+                            title="Vista previa del documento PDF"></iframe>
+                        <p id="cxc-reference-preview-empty" class="text-sm text-slate-500">Selecciona un documento para visualizarlo.</p>
+                    </div>
+                </section>
+                <div class="mt-3">
+                    <p class="mb-2 text-sm font-medium text-slate-700">
+                        Seleccionar documento (<span data-reference-count-label>0 archivos disponibles</span>) — Haz clic en una miniatura para verla arriba
+                    </p>
+                    <div id="cxc-reference-select-list" class="w-full pb-2" role="listbox"
+                        aria-label="Documentos de referencia"></div>
+                </div>
+                <p id="cxc-reference-select-error" class="hidden mt-2 text-sm text-red-700" role="status"
+                    aria-live="polite"></p>
+            </div>
+            <div class="flex shrink-0 justify-end gap-2 border-t border-slate-200 p-3">
+                <button type="button" class="erp-btn-secondary" data-close-reference-select>Cancelar</button>
+                <button type="button" id="cxc-reference-select-save" class="erp-btn-primary" disabled>Seleccionar</button>
             </div>
         </div>
     </div>
@@ -13447,16 +14058,6 @@
                                     class="rounded-md px-2.5 py-1.5 text-slate-500 transition-all"
                                     style="background:transparent;">Pago</span>
                             </button>
-                            <div id="erp-gestion-reference-actions" class="hidden flex items-center gap-1">
-                                <button type="button" id="erp-gestion-use-reference"
-                                    class="rounded border  bg-danger px-2 py-1 text-xs font-semibold text-white">
-                                    Doc. referencia
-                                </button>
-                                <button type="button" id="erp-gestion-preview-reference"
-                                    class="rounded border px-2 py-1 text-xs font-semibold text-white" style="background-color: #334155;">
-                                    Ver
-                                </button>
-                            </div>
                         </div>
 
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-2" style="margin-bottom: 0.30rem;">
@@ -13689,11 +14290,20 @@
                             <label id="erp-gestion-file-label"
                                 style="font-size: 0.8125rem; font-weight: 600; color: #334155; display: block;">Archivo
                                 de Pago (opcional)</label>
-                            <button type="button" id="erp-gestion-file-clear"
-                                class="hidden rounded px-2 py-0.5 text-xs font-bold text-white hover:opacity-90"
-                                style="background-color: #b41B29;">
-                                Quitar pago
-                            </button>
+                            <div class="flex items-center gap-1">
+                                <div id="erp-gestion-reference-actions" class="hidden flex items-center gap-1">
+                                    <button type="button" id="erp-gestion-preview-reference"
+                                        class="rounded border px-2 py-1 text-xs font-semibold text-white"
+                                        style="background-color: #334155;">
+                                        Ver
+                                    </button>
+                                </div>
+                                <button type="button" id="erp-gestion-file-clear"
+                                    class="hidden rounded px-2 py-0.5 text-xs font-bold text-white hover:opacity-90"
+                                    style="background-color: #b41B29;">
+                                    Quitar pago
+                                </button>
+                            </div>
                         </div>
                         <label class="erp-upload-box" id="erp-gestion-upload-box" for="erp-gestion-file" tabindex="0"
                             style="border: 2px dashed #fca5a5; background-color: #fef2f2; border-radius: 0.625rem; padding: 1.25rem 1rem; text-align: center; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.375rem; transition: all 0.2s ease;">
@@ -13716,7 +14326,7 @@
                             <input id="erp-gestion-file" name="archivoPago" type="file"
                                 accept="image/jpeg,image/png,application/pdf" style="display: none;">
                             <img id="erp-gestion-preview" class="erp-upload-preview" alt="Previsualización del comprobante"
-                                style="max-height: 100px; display: none; margin-top: 0.5rem; border-radius: 0.375rem;" />
+                                style="width: auto; max-width: 140px; max-height: 80px; margin-top: 0.5rem; border-radius: 0.375rem;" />
                         </label>
                     </div>
 

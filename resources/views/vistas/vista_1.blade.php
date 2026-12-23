@@ -334,7 +334,9 @@
                                                     $unitKey = (string) $item->iddetalleCotizacion . ':' . $i;
                                                     $isPersistedUnit = isset($persistedUnitLookup[$unitKey]);
                                                     $isConfirmedRow = in_array($unitKey, $rowCompletionSelected ?? [], true);
-                                                    $confirmationStatus = $isPersistedUnit || $isConfirmedRow ? 'confirmed' : 'pending';
+                                                    $confirmationStatus = !empty($rowCompletionSaved) && $isConfirmedRow
+                                                        ? 'confirmed'
+                                                        : 'pending';
                                                     $planesGuardados = old('planes_present')
                                                         ? old("planes.{$item->iddetalleCotizacion}.{$i}", [])
                                                         : ($item->planes_seleccionados[$i] ?? []);
@@ -365,7 +367,7 @@
                                                         'contacto_idcontacto' => $vehicleProgramming['contacto_idcontacto'] ?? '',
                                                     ];
                                                 @endphp
-                                                <tr class="planes-container border-t border-slate-300 {{ $isConfirmedRow ? 'confirmation-row-confirmed' : 'bg-white' }} {{ $isPersistedUnit ? 'opacity-75' : '' }}"
+                                                <tr class="planes-container border-t border-slate-300 {{ !empty($showRowConfirmationStatus) && !empty($rowCompletionSaved) && $isConfirmedRow ? 'confirmation-row-confirmed' : 'bg-white' }} {{ $isPersistedUnit && !empty($showRowConfirmationStatus) && !empty($rowCompletionSaved) && $isConfirmedRow ? 'opacity-75' : '' }}"
                                                     data-input-name="planes[{{ $item->iddetalleCotizacion }}][{{ $i }}][]"
                                                     data-row-id="{{ $item->iddetalleCotizacion }}_{{ $i }}"
                                                     data-detail-id="{{ $item->iddetalleCotizacion }}"

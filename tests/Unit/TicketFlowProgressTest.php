@@ -11,6 +11,36 @@ use Tests\TestCase;
 
 class TicketFlowProgressTest extends TestCase
 {
+    public function test_confirmation_markers_are_shown_only_for_partial_or_completed_views(): void
+    {
+        $pendingBeforeProgress = view('vistas._confirmation_status', [
+            'confirmationStatus' => 'pending',
+            'showRowConfirmationStatus' => false,
+        ])->render();
+        $confirmedBeforeProgress = view('vistas._confirmation_status', [
+            'confirmationStatus' => 'confirmed',
+            'showRowConfirmationStatus' => false,
+        ])->render();
+        $pendingAfterProgress = view('vistas._confirmation_status', [
+            'confirmationStatus' => 'pending',
+            'showRowConfirmationStatus' => true,
+        ])->render();
+        $confirmedAfterProgress = view('vistas._confirmation_status', [
+            'confirmationStatus' => 'confirmed',
+            'showRowConfirmationStatus' => true,
+        ])->render();
+        $returnedBeforeProgress = view('vistas._confirmation_status', [
+            'confirmationStatus' => 'returned',
+            'showRowConfirmationStatus' => false,
+        ])->render();
+
+        $this->assertSame('', trim($pendingBeforeProgress));
+        $this->assertSame('', trim($confirmedBeforeProgress));
+        $this->assertStringContainsString('aria-label="Pendiente de confirmar"', $pendingAfterProgress);
+        $this->assertStringContainsString('aria-label="Confirmado"', $confirmedAfterProgress);
+        $this->assertStringContainsString('aria-label="Devuelto"', $returnedBeforeProgress);
+    }
+
     public function test_only_views_three_six_and_seven_wait_for_all_previous_views(): void
     {
         $rules = new Collection([

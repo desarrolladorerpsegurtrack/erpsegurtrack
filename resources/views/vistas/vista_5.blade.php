@@ -257,13 +257,14 @@
                                                     $isFuelCsvSelectionPending = isset($pendingFuelCsvSelectionLookup[$rowCompletionKey]);
                                                     $isReadyToConfirm = !$isBlockedUnit
                                                         && !$isFuelCsvPending
-                                                        && ($isPersistedUnit || $isConfirmedRow);
+                                                        && !empty($rowCompletionSaved)
+                                                        && $isConfirmedRow;
                                                     $confirmationStatus = $isReturnedUnit
                                                         ? 'returned'
                                                         : ($isReadyToConfirm ? 'confirmed' : 'pending');
                                                 @endphp
                                                 @continue(isset($activeEquipmentUnitKeys) && !in_array($rowCompletionKey, $activeEquipmentUnitKeys, true) && empty($showCompletedViewHistory))
-                                                <tr data-persisted-unit="{{ $isPersistedUnit ? 'true' : 'false' }}" data-fuel-row="{{ $rowCompletionKey }}" class="border-t border-slate-300 {{ $isConfirmedRow && $confirmationStatus === 'confirmed' ? 'confirmation-row-confirmed' : 'bg-white' }}">
+                                                <tr data-persisted-unit="{{ $isPersistedUnit ? 'true' : 'false' }}" data-fuel-row="{{ $rowCompletionKey }}" class="border-t border-slate-300 {{ !empty($showRowConfirmationStatus) && !empty($rowCompletionSaved) && $isConfirmedRow && $confirmationStatus === 'confirmed' ? 'confirmation-row-confirmed' : 'bg-white' }}">
                                                     <td class="px-2 py-4 text-center">
                                                         @if(($partialMode ?? false) && $isConfirmedRow && !$isBlockedUnit)
                                                             <input type="hidden" form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $rowCompletionKey }}">

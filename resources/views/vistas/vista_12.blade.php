@@ -204,15 +204,16 @@
                                                         ? (string) $oldAssignmentStatus
                                                         : ($isAssignmentFinished ? '2' : '1');
                                                     $isAssignmentFinished = $assignmentStatus === '2';
-                                                    $isAssignmentConfirmed = isset($persistedProgrammedAssignmentLookup[$assignmentKey])
-                                                        || ($isAssignmentFinished && in_array($assignmentKey, $rowCompletionSelected ?? [], true));
+                                                    $isAssignmentConfirmed = !empty($rowCompletionSaved)
+                                                        && $isAssignmentFinished
+                                                        && in_array($assignmentKey, $rowCompletionSelected ?? [], true);
                                                     $confirmationStatus = $isAssignmentConfirmed ? 'confirmed' : 'pending';
-                                                    $isRowAlreadyConfirmed = in_array($assignmentKey, $rowCompletionSelected ?? [], true);
+                                                    $isRowAlreadyConfirmed = $isAssignmentConfirmed;
                                                 @endphp
                                                 @continue(isset($activeProgrammedAssignmentKeys)
                                                     && !in_array((string) $assignment['completion_key'], $activeProgrammedAssignmentKeys, true)
                                                     && empty($showCompletedViewHistory))
-                                                <tr class="align-top even:bg-slate-50/70 {{ $isRowAlreadyConfirmed ? 'confirmation-row-confirmed' : '' }}">
+                                                <tr class="align-top even:bg-slate-50/70 {{ !empty($showRowConfirmationStatus) && $isRowAlreadyConfirmed ? 'confirmation-row-confirmed' : '' }}">
                                                     <td class="px-3 py-3 text-center">
                                                         <input type="checkbox" data-row-completion-item form="ticket-flow-form" name="row_completion[{{ $vista->idvista }}][]" value="{{ $assignment['completion_key'] }}"
                                                             class="h-7 w-7" style="width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important; color: #c71010 !important; accent-color: #c71010 !important; border: 2px solid #c71010 !important; --tw-ring-color: rgba(180, 27, 41, 0.2) !important;"

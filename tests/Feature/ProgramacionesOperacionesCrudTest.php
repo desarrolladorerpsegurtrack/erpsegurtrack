@@ -2460,6 +2460,46 @@ class ProgramacionesOperacionesCrudTest extends TestCase
         $this->assertSame('TEMP-100', $assignments->get('402:1')['plate']);
     }
 
+    public function test_vista_six_exposes_repeated_service_quantity_per_equipment_unit(): void
+    {
+        $operationId = $this->seedAttendanceOperation();
+        $tempData = [
+            'imeis' => ['402' => [0 => 'IMEI-TEST-1']],
+            'placas' => ['402' => [0 => 'ABC-123']],
+            'planes' => ['402' => [0 => ['401_1', '401_2']]],
+            'numeros' => ['402' => [0 => '913025619']],
+        ];
+        DB::table('ticket')->where('idticket', 1)->update([
+            'temp_data' => json_encode($tempData),
+        ]);
+        foreach (['401_1', '401_2'] as $assignedService) {
+            $assignmentKey = hash('sha256', implode('|', [
+                'vista1',
+                '402',
+                '0',
+                $assignedService,
+                '0',
+            ]));
+            DB::table('detalleOperacion')->insert([
+                'operacion_idoperacion' => $operationId,
+                'detalleCotizacion_iddetalleCotizacion' => 401,
+                'vehiculo_placa' => 'ABC-123',
+                'assignment' => $assignmentKey,
+                'estado' => '1',
+            ]);
+        }
+
+        $assignment = collect(app(TicketsService::class)
+            ->programmedAssignmentsForTicket(1, $tempData, true)['programmedAssignments'])
+            ->first();
+
+        $this->assertSame('402:0', $assignment['unit_key']);
+        $this->assertSame([[
+            'name' => 'SERVICIO TECNICO: Instalación GPS',
+            'quantity' => 2,
+        ]], $assignment['services_with_quantity']);
+    }
+
     public function test_new_pending_unit_reopens_finalized_operation_without_unlocking_registered_services(): void
     {
         $operationId = $this->seedAttendanceOperation();
@@ -3472,6 +3512,42 @@ class ProgramacionesOperacionesCrudTest extends TestCase
                 ->unique()
                 ->values()
                 ->all()
+        );
+    }
+
+    public function test_vista_six_stores_unit_image_for_legacy_programming_without_assignment_key(): void
+    {
+        $operationId = $this->seedAttendanceOperation();
+        DB::table('detalleOperacion')->insert([
+            'operacion_idoperacion' => $operationId,
+            'detalleCotizacion_iddetalleCotizacion' => 401,
+            'vehiculo_placa' => 'ABC-123',
+            'assignment' => null,
+            'estado' => '2',
+        ]);
+        Storage::fake('public');
+        $controller = app(TicketsController::class);
+        $method = new \ReflectionMethod(TicketsController::class, 'persistVista6VehicleImages');
+        $method->setAccessible(true);
+        $storedPaths = [];
+        $arguments = [
+            1,
+            ['402:0'],
+            ['402:0' => UploadedFile::fake()->image('unit.jpg')],
+            &$storedPaths,
+        ];
+
+        $method->invokeArgs($controller, $arguments);
+
+        $this->assertCount(1, $storedPaths);
+        Storage::disk('public')->assertExists($storedPaths[0]);
+        $this->assertSame(
+            $storedPaths[0],
+            DB::table('detalleOperacion')
+                ->where('operacion_idoperacion', $operationId)
+                ->where('detalleCotizacion_iddetalleCotizacion', 401)
+                ->where('vehiculo_placa', 'ABC-123')
+                ->value('imagen')
         );
     }
 

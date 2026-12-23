@@ -3,11 +3,13 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\TicketsController;
+use App\Services\TicketFuelCsvService;
 use App\Services\TicketsService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class TicketIndexSearchTest extends TestCase
@@ -95,6 +97,9 @@ class TicketIndexSearchTest extends TestCase
         Schema::dropIfExists('flujo');
         Schema::dropIfExists('vista');
         Schema::dropIfExists('historialflujo');
+        Schema::dropIfExists('evidencia');
+        Schema::dropIfExists('detalleOperacion');
+        Schema::dropIfExists('operacion');
         Schema::dropIfExists('ticket');
         Schema::dropIfExists('tipooperacion');
         Schema::dropIfExists('personal');
@@ -2261,6 +2266,12 @@ class TicketIndexSearchTest extends TestCase
 
     public function test_regression_clears_only_pending_units_and_preserves_units_already_sent(): void
     {
+        Storage::fake('local');
+        Schema::create('evidencia', function (Blueprint $table): void {
+            $table->increments('iddetTecnicoInstalacion');
+            $table->string('csv')->nullable();
+        });
+
         Schema::table('ticket', function (Blueprint $table): void {
             $table->text('temp_data')->nullable();
         });
@@ -2298,11 +2309,21 @@ class TicketIndexSearchTest extends TestCase
                     '20' => ['usuario' => 'persistida'],
                     '21' => ['usuario' => 'pendiente'],
                 ],
+                'combustible_csv' => [
+                    '20_0' => ['path' => 'fc/persisted.csv'],
+                    '21_0' => ['path' => 'fc/pending.csv'],
+                ],
                 'comentario' => 'Comentario de Vista 2',
                 'comentarios' => [1 => 'Comentario de Vista 2', 2 => 'Vista 5', 3 => 'Vista 6'],
                 'comentario_vista3' => 'Vista 3',
                 'comentario_vista4' => 'Vista 4',
             ]),
+        ]);
+        Storage::disk('local')->put('fc/persisted.csv', 'persisted');
+        Storage::disk('local')->put('fc/pending.csv', 'pending');
+        DB::table('evidencia')->insert([
+            ['csv' => 'fc/persisted.csv'],
+            ['csv' => 'fc/pending.csv'],
         ]);
         $flowId = DB::table('flujo')->insertGetId([
             'tipoOperacion_idtipoOperacion' => $operationId,
@@ -2355,10 +2376,17 @@ class TicketIndexSearchTest extends TestCase
         $this->assertSame([0 => 'PLATE-0', 1 => 'PLATE-1'], $savedData['placas'][10]);
         $this->assertSame(['10:0' => ['status' => 'aprobado']], $savedData['returned_equipment_units']);
         $this->assertSame(['20' => ['usuario' => 'persistida']], $savedData['credenciales']);
+        $this->assertSame([
+            '20_0' => ['path' => 'fc/persisted.csv'],
+        ], $savedData['combustible_csv']);
         $this->assertSame('Comentario de Vista 2', $savedData['comentario']);
         $this->assertSame([1 => 'Comentario de Vista 2'], $savedData['comentarios']);
         $this->assertArrayNotHasKey('comentario_vista3', $savedData);
         $this->assertArrayNotHasKey('comentario_vista4', $savedData);
+        Storage::disk('local')->assertExists('fc/persisted.csv');
+        Storage::disk('local')->assertMissing('fc/pending.csv');
+        $this->assertSame('fc/persisted.csv', DB::table('evidencia')->where('csv', 'fc/persisted.csv')->value('csv'));
+        $this->assertSame(1, DB::table('evidencia')->whereNull('csv')->count());
         $this->assertSame(9, DB::table('historialflujo')->where('ticket_idticket', $ticketId)->count());
         foreach ([3, 4, 5, 6] as $viewId) {
             $this->assertDatabaseHas('historialflujo', [
@@ -2368,6 +2396,91 @@ class TicketIndexSearchTest extends TestCase
                 'detalle' => 'Etapa reiniciada desde Vista 2',
             ]);
         }
+    }
+
+    public function test_fuel_csv_sync_uses_programmed_detail_id_for_sensor_requirement(): void
+    {
+        Schema::create('operacion', function (Blueprint $table): void {
+            $table->increments('idoperacion');
+            $table->unsignedInteger('ticket_idticket');
+        });
+        Schema::create('detalleOperacion', function (Blueprint $table): void {
+            $table->increments('iddetalleOperacion');
+            $table->unsignedInteger('operacion_idoperacion');
+            $table->unsignedInteger('detalleCotizacion_iddetalleCotizacion');
+            $table->string('vehiculo_placa');
+        });
+        Schema::create('evidencia', function (Blueprint $table): void {
+            $table->increments('iddetTecnicoInstalacion');
+            $table->unsignedInteger('detalleOperacion_iddetalleOperacion');
+            $table->string('descripcion');
+            $table->string('csv')->nullable();
+        });
+
+        $ticketId = DB::table('ticket')->insertGetId([
+            'tipoOperacion_idtipoOperacion' => 1,
+            'estado' => 'En proceso',
+        ]);
+        $operationId = DB::table('operacion')->insertGetId([
+            'ticket_idticket' => $ticketId,
+        ]);
+        DB::table('detalleOperacion')->insert([
+            'iddetalleOperacion' => 39,
+            'operacion_idoperacion' => $operationId,
+            'detalleCotizacion_iddetalleCotizacion' => 3245,
+            'vehiculo_placa' => 'C1E939',
+        ]);
+
+        $viewData = [
+            'equipamiento' => [
+                (object) [
+                    'iddetalleCotizacion' => 3243,
+                    'placas_seleccionadas' => ['C1E939'],
+                ],
+            ],
+            'tempData' => [
+                'placas' => [3243 => [0 => 'C1E939']],
+            ],
+            'componentAssignments' => [
+                'sensors' => [
+                    [
+                        'key' => '3244_1',
+                        'detailId' => '3244',
+                        'unitIndex' => 1,
+                        'equipmentDetailId' => '3243',
+                        'equipmentIndex' => 0,
+                        'producto' => 'SENSOR DE COMBUSTIBLE',
+                        'tipo_nombre' => 'Sensor de Combustible',
+                    ],
+                ],
+                'accessories' => [],
+            ],
+            'programmedAssignments' => [
+                [
+                    'completion_key' => '3243:0',
+                    'unit_key' => '3243:0',
+                    'detail_ids' => [39],
+                    'service_ids' => [3245],
+                    'plate' => 'C1E939',
+                ],
+            ],
+        ];
+
+        $fuelCsvService = app(TicketFuelCsvService::class);
+        $requirements = $fuelCsvService->requirements($viewData);
+        $this->assertSame([39], $requirements[0]['detailIds']);
+
+        $fuelCsvService->syncPendingEvidence($ticketId, $requirements, [
+            'combustible_csv' => [
+                '3244_1' => ['path' => 'fc/CEI-939.csv'],
+            ],
+        ]);
+
+        $this->assertDatabaseHas('evidencia', [
+            'detalleOperacion_iddetalleOperacion' => 39,
+            'descripcion' => 'Tabla combustible 3244_1',
+            'csv' => 'fc/CEI-939.csv',
+        ]);
     }
 
     public function test_regression_is_blocked_when_all_units_have_already_been_sent(): void
@@ -2758,41 +2871,41 @@ class TicketIndexSearchTest extends TestCase
                     'iddetalleCotizacion' => 100,
                     'cantidad' => 2,
                     'imeis_seleccionados' => ['IMEI-1', 'IMEI-2'],
-                    'placas_seleccionadas' => ['PLATE-1', 'PLATE-2'],
+                    'placas_seleccionadas' => ['PLATE-1', 'PLATE-1'],
                     'numeros_seleccionados' => ['555-1', '555-2'],
                 ],
             ],
             'tempData' => [],
             'componentAssignments' => ['products' => [], 'sensors' => [], 'accessories' => []],
             'programmedAssignments' => [
-                ['completion_key' => 'service-1|PLATE-1', 'plate' => 'PLATE-1'],
-                ['completion_key' => 'service-2|PLATE-2', 'plate' => 'PLATE-2'],
+                ['completion_key' => 'service-1|PLATE-1', 'unit_key' => '100:0', 'plate' => 'PLATE-1'],
+                ['completion_key' => 'service-2|PLATE-1', 'unit_key' => '100:1', 'plate' => 'PLATE-1'],
             ],
         ];
-        $selectedPlatesMethod = new \ReflectionMethod(TicketsController::class, 'selectedProgrammedAssignmentPlates');
-        $selectedPlatesMethod->setAccessible(true);
+        $selectedUnitsMethod = new \ReflectionMethod(TicketsController::class, 'selectedProgrammedAssignmentUnitKeys');
+        $selectedUnitsMethod->setAccessible(true);
         $readyUnitsMethod = new \ReflectionMethod(TicketsController::class, 'readyUnpersistedEquipmentUnitKeys');
         $readyUnitsMethod->setAccessible(true);
-        $readyPlates = ['PLATE-1' => true, 'PLATE-2' => true];
+        $readyPlates = ['PLATE-1' => true];
 
-        $selectedPlates = $selectedPlatesMethod->invoke(
+        $selectedUnitKeys = $selectedUnitsMethod->invoke(
             $controller,
             $viewData,
             ['service-1|PLATE-1']
         );
         $this->assertSame(
             ['100:0'],
-            $readyUnitsMethod->invoke($controller, $viewData, [], $readyPlates, $selectedPlates)
+            $readyUnitsMethod->invoke($controller, $viewData, [], $readyPlates, $selectedUnitKeys)
         );
 
-        $remainingSelectedPlates = $selectedPlatesMethod->invoke(
+        $remainingSelectedUnits = $selectedUnitsMethod->invoke(
             $controller,
             $viewData,
-            ['service-1|PLATE-1', 'service-2|PLATE-2']
+            ['service-1|PLATE-1', 'service-2|PLATE-1']
         );
         $this->assertSame(
             ['100:1'],
-            $readyUnitsMethod->invoke($controller, $viewData, ['100:0' => true], $readyPlates, $remainingSelectedPlates)
+            $readyUnitsMethod->invoke($controller, $viewData, ['100:0' => true], $readyPlates, $remainingSelectedUnits)
         );
     }
 

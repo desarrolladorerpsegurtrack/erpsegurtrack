@@ -15,7 +15,9 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class CotizacionController extends Controller
@@ -1785,8 +1787,19 @@ class CotizacionController extends Controller
     public function approve(Request $request, string $id): RedirectResponse
     {
         $request->validate([
-            'archivoReferencia' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
+            'archivoReferencia' => ['nullable', 'array', 'max:10'],
+            'archivoReferencia.*' => ['file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
         ]);
+        $referenceFiles = $request->file('archivoReferencia', []);
+        $referenceFilesTotalBytes = array_sum(array_map(
+            static fn ($file): int => $file->getSize(),
+            $referenceFiles
+        ));
+        if ($referenceFilesTotalBytes > 15 * 1024 * 1024) {
+            throw ValidationException::withMessages([
+                'archivoReferencia' => 'El tamaño total de los archivos no debe superar los 15 MB.',
+            ]);
+        }
 
         if ($redirect = $this->assertLockAvailable($request, self::LOCK_RESOURCE, (string) $id, 'registro de cotización', 'modules.ventas.cotizaciones.index')) {
             return $redirect;
@@ -1826,17 +1839,17 @@ class CotizacionController extends Controller
         $ticketId = null;
         $isGroup = $this->isCotizacionGroup($record);
         $referenciaToUse = trim((string) ($record->batch_id ?? '')) ?: $id;
-        $storedReferencePath = null;
-
-        if ($request->hasFile('archivoReferencia')) {
-            $storedReferencePath = $this->cotizacionService->storeQuotationReferenceDocument(
-                $request->file('archivoReferencia'),
-                $id,
-                $record->batch_id ?? null
-            );
-        }
+        $storedReferencePaths = [];
 
         try {
+            foreach ($request->file('archivoReferencia', []) as $referenceFile) {
+                $storedReferencePaths[] = $this->cotizacionService->storeQuotationReferenceDocument(
+                    $referenceFile,
+                    $id,
+                    $record->batch_id ?? null
+                );
+            }
+
             DB::transaction(function () use ($id, $isGroup, $record, $newEstado, $currentUser, &$ticketId, $referenciaToUse) {
                 $lockedQuotesQuery = DB::table('cotizacion')
                     ->where($isGroup ? 'batch_id' : 'nroCotizacion', $isGroup ? $record->batch_id : $id)
@@ -1885,19 +1898,15 @@ class CotizacionController extends Controller
                 );
             });
         } catch (\Throwable $exception) {
-            if ($storedReferencePath !== null) {
-                Storage::disk('public')->delete($storedReferencePath);
+            foreach ($storedReferencePaths as $storedReferencePath) {
+                if (! Storage::disk('public')->delete($storedReferencePath)) {
+                    Log::warning('No se pudo limpiar un documento de referencia después de fallar la aprobación.', [
+                        'path' => $storedReferencePath,
+                    ]);
+                }
             }
 
             throw $exception;
-        }
-
-        if ($storedReferencePath !== null) {
-            $this->cotizacionService->deleteOtherQuotationReferenceDocuments(
-                $id,
-                $record->batch_id ?? null,
-                $storedReferencePath
-            );
         }
 
         if ($isGroup) {

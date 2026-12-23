@@ -162,7 +162,7 @@
                                                             ? 'confirmed'
                                                             : 'pending';
                                                     @endphp
-                                                    <tr class="border-t border-slate-200 {{ in_array($dispatchPlateKey, $persistedDispatchPlates, true) ? 'confirmation-row-confirmed' : 'bg-white' }}" data-dispatch-row
+                                                    <tr class="border-t border-slate-200 {{ !empty($showRowConfirmationStatus) && in_array($dispatchPlateKey, $persistedDispatchPlates, true) ? 'confirmation-row-confirmed' : 'bg-white' }}" data-dispatch-row
                                                         data-nia-partial-locked-row="{{ $isNiaPartialLocked ? 'true' : 'false' }}">
                                                         <td class="px-4 py-4 text-center">
                                                             @if(($partialMode ?? false) && $isNiaPartialLocked)
@@ -341,7 +341,7 @@
                                                     $isConfirmedRow = in_array($unitKey, $rowCompletionSelected ?? [], true);
                                                     $confirmationStatus = $isReturnedUnit
                                                         ? 'returned'
-                                                        : (($isPersistedUnit || $isConfirmedRow) ? 'confirmed' : 'pending');
+                                                        : ((!empty($rowCompletionSaved) && $isConfirmedRow) ? 'confirmed' : 'pending');
                                                     $equipmentKey = (string) $item->iddetalleCotizacion . '_' . $i;
                                                     $productsForRow = collect($productAssignments)
                                                         ->filter(fn($component) => $component['equipmentDetailId'] . '_' . $component['equipmentIndex'] === $equipmentKey)
@@ -405,7 +405,7 @@
                                                 @continue(isset($activeEquipmentUnitKeys) && !in_array($unitKey, $activeEquipmentUnitKeys, true) && empty($showCompletedViewHistory))
                                                 <tr data-returned-row="{{ $isReturnedUnit ? 'true' : 'false' }}"
                                                     data-persisted-unit="{{ $isPersistedUnit ? 'true' : 'false' }}"
-                                                    class="border-t border-slate-300 {{ $isConfirmedRow && !$isReturnedUnit ? 'confirmation-row-confirmed' : 'bg-white' }} {{ $isConfirmedRow && !$isReturnedUnit && $isPersistedUnit ? 'opacity-75' : '' }}">
+                                                    class="border-t border-slate-300 {{ !empty($showRowConfirmationStatus) && !empty($rowCompletionSaved) && $isConfirmedRow && !$isReturnedUnit ? 'confirmation-row-confirmed' : 'bg-white' }} {{ !empty($showRowConfirmationStatus) && !empty($rowCompletionSaved) && $isConfirmedRow && !$isReturnedUnit && $isPersistedUnit ? 'opacity-75' : '' }}">
                                                     <td class="px-2 py-4 text-center">
                                                         @if(($partialMode ?? false) && in_array($unitKey, $rowCompletionSelected ?? [], true))
                                                             <input type="hidden" name="row_completion[{{ $vista->idvista }}][]" value="{{ $unitKey }}">

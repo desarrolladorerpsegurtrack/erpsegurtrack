@@ -23,7 +23,8 @@ class TicketFuelCsvService
      *     serviceId: string,
      *     serviceUnitIndex: int,
      *     plate: string,
-     *     label: string
+     *     label: string,
+     *     detailIds: array<int, int>
      * }>
      */
     public function requirements(array $viewData): array
@@ -32,6 +33,9 @@ class TicketFuelCsvService
         $equipmentById = collect($viewData['equipamiento'] ?? [])
             ->keyBy(fn ($item): string => (string) ($item->iddetalleCotizacion ?? ''));
         $tempPlates = (array) data_get($viewData, 'tempData.placas', []);
+        $programmedAssignmentsByUnit = collect($viewData['programmedAssignments'] ?? [])
+            ->filter(fn ($assignment): bool => is_array($assignment))
+            ->keyBy(fn (array $assignment): string => (string) ($assignment['unit_key'] ?? ''));
 
         foreach (['sensors', 'accessories'] as $category) {
             foreach ((array) data_get($viewData, "componentAssignments.{$category}", []) as $component) {
@@ -58,6 +62,15 @@ class TicketFuelCsvService
                     $tempPlates[$equipmentDetailId][$equipmentIndex]
                     ?? ($equipment->placas_seleccionadas[$equipmentIndex] ?? '')
                 ));
+                $programmedAssignment = $programmedAssignmentsByUnit->get(
+                    $equipmentDetailId . ':' . $equipmentIndex
+                );
+                $detailIds = is_array($programmedAssignment)
+                    ? array_values(array_unique(array_filter(
+                        array_map('intval', (array) ($programmedAssignment['detail_ids'] ?? [])),
+                        fn (int $detailId): bool => $detailId > 0
+                    )))
+                    : [];
                 $requirements[] = [
                     'key' => $key,
                     'equipmentUnitKey' => $equipmentDetailId . ':' . $equipmentIndex,
@@ -67,6 +80,7 @@ class TicketFuelCsvService
                     'serviceUnitIndex' => (int) $serviceUnitIndex,
                     'plate' => $plate,
                     'label' => trim((string) ($component['producto'] ?? 'Sensor de combustible')),
+                    'detailIds' => $detailIds,
                 ];
             }
         }
@@ -402,6 +416,83 @@ class TicketFuelCsvService
         $this->syncEvidenceRows($ticketId, $requirements, $tempData);
     }
 
+    /**
+     * Remove fuel CSV uploads that are cleared by a ticket regression.
+     *
+     * @param array<string, mixed> $tempData
+     * @param array<int, string> $persistedUnitKeys
+     * @return array{tempData: array<string, mixed>, paths: array<int, string>}
+     */
+    public function cleanupRegressionUploads(array $tempData, array $persistedUnitKeys): array
+    {
+        $uploads = is_array($tempData['combustible_csv'] ?? null)
+            ? $tempData['combustible_csv']
+            : [];
+        if ($uploads === []) {
+            return ['tempData' => $tempData, 'paths' => []];
+        }
+
+        $preservedKeys = [];
+        foreach ($persistedUnitKeys as $unitKey) {
+            [$detailId, $unitIndex] = array_pad(explode(':', (string) $unitKey, 2), 2, '');
+            if ($detailId === '' || !ctype_digit($unitIndex)) {
+                continue;
+            }
+            foreach ((array) ($tempData['planes'][$detailId][$unitIndex] ?? []) as $assignment) {
+                [$serviceId, $serviceUnit] = array_pad(explode('_', (string) $assignment, 2), 2, '');
+                if ($serviceId !== '' && $serviceUnit !== '') {
+                    $preservedKeys[$serviceId . '_' . $serviceUnit] = true;
+                }
+            }
+        }
+
+        $paths = [];
+        foreach ($uploads as $key => $metadata) {
+            if (isset($preservedKeys[(string) $key])) {
+                continue;
+            }
+            $path = is_array($metadata) ? trim((string) ($metadata['path'] ?? '')) : '';
+            if ($path !== '') {
+                $paths[] = $path;
+            }
+            unset($uploads[$key]);
+        }
+
+        if ($uploads === []) {
+            unset($tempData['combustible_csv']);
+        } else {
+            $tempData['combustible_csv'] = $uploads;
+        }
+
+        return ['tempData' => $tempData, 'paths' => array_values(array_unique($paths))];
+    }
+
+    /**
+     * @param array<int, string> $paths
+     */
+    public function clearEvidencePaths(array $paths): void
+    {
+        if ($paths === []
+            || !Schema::hasTable('evidencia')
+            || !Schema::hasColumn('evidencia', 'csv')) {
+            return;
+        }
+
+        DB::table('evidencia')
+            ->whereIn('csv', $paths)
+            ->update(['csv' => null]);
+    }
+
+    /**
+     * @param array<int, string> $paths
+     */
+    public function deleteStoredFiles(array $paths): void
+    {
+        if ($paths !== []) {
+            Storage::disk('local')->delete($paths);
+        }
+    }
+
     private function syncEvidenceRows(int $ticketId, array $requirements, array $tempData): void
     {
         if ($requirements === []
@@ -426,12 +517,23 @@ class TicketFuelCsvService
                 continue;
             }
 
-            $detailId = DB::table('detalleOperacion')
-                ->where('operacion_idoperacion', $operationId)
-                ->where('detalleCotizacion_iddetalleCotizacion', $requirement['serviceId'])
-                ->whereRaw('UPPER(TRIM(vehiculo_placa)) = ?', [mb_strtoupper($plate)])
-                ->orderBy('iddetalleOperacion')
-                ->value('iddetalleOperacion');
+            $detailIds = array_values(array_unique(array_filter(
+                array_map('intval', (array) ($requirement['detailIds'] ?? [])),
+                fn (int $detailId): bool => $detailId > 0
+            )));
+            $detailId = $detailIds === []
+                ? DB::table('detalleOperacion')
+                    ->where('operacion_idoperacion', $operationId)
+                    ->where('detalleCotizacion_iddetalleCotizacion', $requirement['serviceId'])
+                    ->whereRaw('UPPER(TRIM(vehiculo_placa)) = ?', [mb_strtoupper($plate)])
+                    ->orderBy('iddetalleOperacion')
+                    ->value('iddetalleOperacion')
+                : DB::table('detalleOperacion')
+                    ->where('operacion_idoperacion', $operationId)
+                    ->whereIn('iddetalleOperacion', $detailIds)
+                    ->whereRaw('UPPER(TRIM(vehiculo_placa)) = ?', [mb_strtoupper($plate)])
+                    ->orderBy('iddetalleOperacion')
+                    ->value('iddetalleOperacion');
             if (!$detailId) {
                 continue;
             }

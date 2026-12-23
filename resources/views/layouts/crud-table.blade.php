@@ -189,19 +189,20 @@
                                 <p id="approve-confirmation-message" style="margin-top:12px;color:#6b7280;font-size:14px;line-height:1.6;">Vas a aprobar esta cotización. Esta acción cambiará su estado a Aprobada.</p>
                                 @if(($listResource ?? '') === 'ventas.cotizaciones')
                                     <div id="approve-reference-file-field" style="margin-top:18px;">
-                                        <label for="approve-reference-file" style="display:block;margin-bottom:6px;color:#374151;font-size:13px;font-weight:600;">Documento de referencia (opcional)</label>
+                                        <label for="approve-reference-file" style="display:block;margin-bottom:6px;color:#374151;font-size:13px;font-weight:600;">Documentos de referencia (opcional - máximo 10 archivos)</label>
                                         <label id="approve-reference-upload-box" class="erp-upload-box" for="approve-reference-file" tabindex="0" style="border:2px dashed #fca5a5;background-color:#fef2f2;border-radius:0.625rem;padding:1.25rem 1rem;text-align:center;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0.375rem;transition:all 0.2s ease;">
                                             <svg class="erp-upload-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#475569" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="width:2rem;height:2rem;margin-bottom:0.25rem;">
                                                 <path d="M16 16l-4-4-4 4"></path>
                                                 <path d="M12 12v9"></path>
                                                 <path d="M20.39 17.39A5 5 0 0 0 18 8h-1.26A8 8 0 1 0 3 16.3"></path>
                                             </svg>
-                                            <span class="erp-upload-title" style="font-size:0.875rem;font-weight:700;color:#1e293b;">Cargar documento de referencia</span>
+                                            <span class="erp-upload-title" style="font-size:0.875rem;font-weight:700;color:#1e293b;">Cargar documentos de referencia</span>
                                             <span class="erp-upload-help" style="font-size:0.75rem;color:#64748b;">Haz clic para buscar, arrastra o pega (Ctrl + V / Cmd + V)</span>
-                                            <span class="erp-upload-help" style="font-size:0.75rem;color:#94a3b8;">Archivos permitidos: JPG, PNG o PDF (máx. 5 MB)</span>
-                                            <span id="approve-reference-file-name" class="erp-upload-file-name" aria-live="polite" style="font-size:0.8125rem;font-weight:600;color:#b41b29;"></span>
-                                            <input id="approve-reference-file" name="archivoReferencia" type="file" accept="image/jpeg,image/png,application/pdf" style="display:none;">
+                                            <span class="erp-upload-help" style="font-size:0.75rem;color:#94a3b8;">Archivos permitidos: JPG, PNG o PDF (máx. 10 archivos, hasta 5 MB cada uno)</span>
+                                            <input id="approve-reference-file" name="archivoReferencia[]" type="file" accept="image/jpeg,image/png,application/pdf" multiple style="display:none;">
                                         </label>
+                                        <div id="approve-reference-file-list" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-top:20px;" aria-live="polite"></div>
+                                        <p id="approve-reference-file-summary" style="margin:15px 0 0;padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;background-color:#e2e8f0;color:#475569;font-size:12px;font-weight:600;">0 de 10 archivos seleccionados (máx. 10) - 0 MB de 15 MB total</p>
                                         <p id="approve-reference-file-error" class="hidden" style="margin:6px 0 0;color:#b91c1c;font-size:12px;" role="alert"></p>
                                     </div>
                                 @endif
@@ -4104,52 +4105,141 @@
             let approveReferenceFileInput = null;
             let approveReferenceUploadBox = null;
             let approveReferenceFileField = null;
-            let approveReferenceFileName = null;
+            let approveReferenceFileList = null;
+            let approveReferenceFileSummary = null;
             let approveReferenceFileError = null;
             let approveReferenceFileInvalid = false;
+            let approveReferenceFiles = [];
+            let approveReferencePreviewUrls = [];
             let approveFormSequence = 0;
             let activeApproveForm = null;
             let activeApproveMode = '';
+            const approveReferenceMaxTotalBytes = 15 * 1024 * 1024;
 
-            const handleApproveReferenceFile = (file) => {
-                if (!file || !approveReferenceFileInput) return;
-                approveReferenceFileInvalid = false;
-                approveReferenceFileError?.classList.add('hidden');
-                approveReferenceUploadBox?.classList.remove('is-invalid');
+            const setApproveReferenceFileError = (message) => {
+                approveReferenceFileInvalid = Boolean(message);
+                approveReferenceFileError?.classList.toggle('hidden', !message);
+                if (approveReferenceFileError) approveReferenceFileError.textContent = message;
+                approveReferenceUploadBox?.classList.toggle('is-invalid', Boolean(message));
                 if (approveReferenceUploadBox) {
-                    approveReferenceUploadBox.style.borderColor = '#fca5a5';
+                    approveReferenceUploadBox.style.borderColor = message ? '#ef4444' : '#fca5a5';
                     approveReferenceUploadBox.style.backgroundColor = '#fef2f2';
                 }
+            };
 
-                const allowedTypes = ['image/jpeg', 'image/png', 'application/pdf'];
-                if (!allowedTypes.includes(file.type) || file.size > 5 * 1024 * 1024) {
-                    approveReferenceFileInvalid = true;
-                    approveReferenceUploadBox?.classList.add('is-invalid');
-                    if (approveReferenceUploadBox) {
-                        approveReferenceUploadBox.style.borderColor = '#ef4444';
-                        approveReferenceUploadBox.style.backgroundColor = '#fef2f2';
+            const syncApproveReferenceFileInput = () => {
+                if (!approveReferenceFileInput) return;
+                const transfer = new DataTransfer();
+                approveReferenceFiles.forEach((file) => transfer.items.add(file));
+                approveReferenceFileInput.files = transfer.files;
+            };
+
+            const renderApproveReferenceFiles = () => {
+                if (!approveReferenceFileList) return;
+                approveReferencePreviewUrls.forEach((url) => URL.revokeObjectURL(url));
+                approveReferencePreviewUrls = [];
+                approveReferenceFileList.replaceChildren();
+
+                let totalBytes = 0;
+                approveReferenceFiles.forEach((file, index) => {
+                    totalBytes += file.size;
+                    const item = document.createElement('div');
+                    item.style.cssText = 'min-width:0;display:flex;align-items:center;gap:8px;padding:7px;border:1px solid #94a3b8;border-radius:8px;background:#f8fafc;';
+
+                    if (file.type.startsWith('image/')) {
+                        const preview = document.createElement('img');
+                        const previewUrl = URL.createObjectURL(file);
+                        approveReferencePreviewUrls.push(previewUrl);
+                        preview.src = previewUrl;
+                        preview.alt = '';
+                        preview.style.cssText = 'width:32px;height:32px;flex:none;object-fit:cover;border:1px solid #64748b;border-radius:5px;box-shadow:0 0 0 1px rgba(100,116,139,.12);';
+                        item.appendChild(preview);
+                    } else {
+                        const preview = document.createElement('span');
+                        preview.textContent = 'PDF';
+                        preview.style.cssText = 'width:32px;height:32px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:5px;background:#fef2f2;color:#b91c1c;font-size:10px;font-weight:700;';
+                        item.appendChild(preview);
                     }
-                    if (approveReferenceFileName) approveReferenceFileName.textContent = '';
-                    if (approveReferenceFileError) {
-                        approveReferenceFileError.textContent = 'Selecciona un JPG, PNG o PDF de máximo 5 MB.';
-                        approveReferenceFileError.classList.remove('hidden');
-                    }
+
+                    const details = document.createElement('div');
+                    details.style.cssText = 'min-width:0;flex:1;';
+                    const name = document.createElement('div');
+                    name.textContent = file.name;
+                    name.title = file.name;
+                    name.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:600;color:#374151;';
+                    const size = document.createElement('div');
+                    size.textContent = `${(file.size / (1024 * 1024)).toFixed(1)} MB`;
+                    size.style.cssText = 'font-size:10px;color:#94a3b8;';
+                    details.append(name, size);
+                    item.appendChild(details);
+
+                    const remove = document.createElement('button');
+                    remove.type = 'button';
+                    remove.dataset.approveReferenceRemove = String(index);
+                    remove.setAttribute('aria-label', `Quitar ${file.name}`);
+                    remove.textContent = '×';
+                    remove.style.cssText = 'width:24px;height:24px;flex:none;border:0;border-radius:50%;background:transparent;color:#64748b;font-size:18px;line-height:1;cursor:pointer;';
+                    item.appendChild(remove);
+                    approveReferenceFileList.appendChild(item);
+                });
+
+                if (approveReferenceFileSummary) {
+                    const totalMegabytes = (totalBytes / (1024 * 1024)).toFixed(1);
+                    approveReferenceFileSummary.textContent = `${approveReferenceFiles.length} de 10 archivos seleccionados (máx. 10) - ${totalMegabytes} MB de 15 MB total`;
+                }
+            };
+
+            const addApproveReferenceFiles = (files) => {
+                if (!approveReferenceFileInput) return;
+                const incomingFiles = Array.from(files || []);
+                if (incomingFiles.length === 0) return;
+
+                if (approveReferenceFiles.length + incomingFiles.length > 10) {
+                    setApproveReferenceFileError('Puedes adjuntar un máximo de 10 archivos.');
                     return;
                 }
 
-                if (approveReferenceFileName) approveReferenceFileName.textContent = file.name;
+                const allowedTypes = ['image/jpeg', 'image/png', 'application/pdf'];
+                const invalidFile = incomingFiles.find((file) => !allowedTypes.includes(file.type) || file.size > 5 * 1024 * 1024);
+                if (invalidFile) {
+                    setApproveReferenceFileError(`${invalidFile.name}: selecciona un JPG, PNG o PDF de máximo 5 MB.`);
+                    return;
+                }
+
+                const nextFiles = [...approveReferenceFiles, ...incomingFiles];
+                const nextTotalBytes = nextFiles.reduce((total, file) => total + file.size, 0);
+                if (nextTotalBytes > approveReferenceMaxTotalBytes) {
+                    setApproveReferenceFileError('El tamaño total de los archivos no debe superar los 15 MB.');
+                    return;
+                }
+
+                approveReferenceFiles = nextFiles;
+                syncApproveReferenceFileInput();
+                renderApproveReferenceFiles();
+                setApproveReferenceFileError('');
             };
 
-            const setApproveReferenceFile = (file) => {
-                if (!file || !approveReferenceFileInput) return;
-                const transfer = new DataTransfer();
-                transfer.items.add(file);
-                approveReferenceFileInput.files = transfer.files;
-                handleApproveReferenceFile(file);
+            const resetApproveReferenceFiles = () => {
+                approveReferenceFiles = [];
+                if (approveReferenceFileInput) approveReferenceFileInput.value = '';
+                syncApproveReferenceFileInput();
+                renderApproveReferenceFiles();
+                setApproveReferenceFileError('');
             };
 
             const handleApproveReferenceFileChange = () => {
-                setApproveReferenceFile(approveReferenceFileInput?.files?.[0]);
+                addApproveReferenceFiles(approveReferenceFileInput?.files);
+            };
+
+            const handleApproveReferenceFileListClick = (event) => {
+                const removeButton = event.target.closest('[data-approve-reference-remove]');
+                if (!removeButton) return;
+                const index = Number(removeButton.dataset.approveReferenceRemove);
+                if (!Number.isInteger(index) || index < 0 || index >= approveReferenceFiles.length) return;
+                approveReferenceFiles.splice(index, 1);
+                syncApproveReferenceFileInput();
+                renderApproveReferenceFiles();
+                setApproveReferenceFileError('');
             };
 
             const handleApproveReferenceDragOver = (event) => {
@@ -4172,7 +4262,7 @@
 
             const handleApproveReferenceDrop = (event) => {
                 handleApproveReferenceDragLeave(event);
-                setApproveReferenceFile(event.dataTransfer?.files?.[0]);
+                addApproveReferenceFiles(event.dataTransfer?.files);
             };
 
             const handleApproveReferencePaste = (event) => {
@@ -4185,12 +4275,13 @@
                 ) {
                     return;
                 }
-                const pastedItem = Array.from(event.clipboardData?.items || [])
-                    .find((item) => item.kind === 'file');
-                const pastedFile = pastedItem?.getAsFile();
-                if (pastedFile) {
+                const pastedFiles = Array.from(event.clipboardData?.items || [])
+                    .filter((item) => item.kind === 'file')
+                    .map((item) => item.getAsFile())
+                    .filter(Boolean);
+                if (pastedFiles.length > 0) {
                     event.preventDefault();
-                    setApproveReferenceFile(pastedFile);
+                    addApproveReferenceFiles(pastedFiles);
                 }
             };
 
@@ -4199,16 +4290,12 @@
                 approveConfirmationModal.style.display = 'none';
                 document.body.style.overflow = '';
                 approveReferenceFileInput?.removeAttribute('form');
-                if (approveReferenceFileInput) approveReferenceFileInput.value = '';
-                if (approveReferenceFileName) approveReferenceFileName.textContent = '';
-                approveReferenceFileError?.classList.add('hidden');
-                approveReferenceFileError && (approveReferenceFileError.textContent = '');
+                resetApproveReferenceFiles();
                 approveReferenceUploadBox?.classList.remove('is-invalid', 'is-dragging');
                 if (approveReferenceUploadBox) {
                     approveReferenceUploadBox.style.borderColor = '#fca5a5';
                     approveReferenceUploadBox.style.backgroundColor = '#fef2f2';
                 }
-                approveReferenceFileInvalid = false;
                 activeApproveForm = null;
                 activeApproveMode = '';
                 if (approveConfirmationStatus) approveConfirmationStatus.classList.add('hidden');
@@ -4220,7 +4307,7 @@
                 activeApproveMode = actionMode;
                 const isQuotationApproval = form.dataset.relationResource === 'ventas.cotizaciones';
                 if (approveReferenceFileInput) {
-                    approveReferenceFileInput.value = '';
+                    resetApproveReferenceFiles();
                     approveReferenceFileInput.toggleAttribute('hidden', !isQuotationApproval);
                     if (isQuotationApproval) {
                         if (!form.id) form.id = `approve-quotation-form-${++approveFormSequence}`;
@@ -4231,15 +4318,12 @@
                     }
                 }
                 approveReferenceFileField?.classList.toggle('hidden', !isQuotationApproval);
-                approveReferenceFileName && (approveReferenceFileName.textContent = '');
-                approveReferenceFileError?.classList.add('hidden');
-                approveReferenceFileError && (approveReferenceFileError.textContent = '');
+                setApproveReferenceFileError('');
                 approveReferenceUploadBox?.classList.remove('is-invalid', 'is-dragging');
                 if (approveReferenceUploadBox) {
                     approveReferenceUploadBox.style.borderColor = '#fca5a5';
                     approveReferenceUploadBox.style.backgroundColor = '#fef2f2';
                 }
-                approveReferenceFileInvalid = false;
                 renderApproveConfirmation(summary, actionMode);
                 approveConfirmationModal.style.display = 'flex';
                 approveConfirmationModal.style.justifyContent = 'center';
@@ -4302,7 +4386,8 @@
                 approveReferenceFileField = approveConfirmationModal ? approveConfirmationModal.querySelector('#approve-reference-file-field') : null;
                 approveReferenceFileInput = approveConfirmationModal ? approveConfirmationModal.querySelector('#approve-reference-file') : null;
                 approveReferenceUploadBox = approveConfirmationModal ? approveConfirmationModal.querySelector('#approve-reference-upload-box') : null;
-                approveReferenceFileName = approveConfirmationModal ? approveConfirmationModal.querySelector('#approve-reference-file-name') : null;
+                approveReferenceFileList = approveConfirmationModal ? approveConfirmationModal.querySelector('#approve-reference-file-list') : null;
+                approveReferenceFileSummary = approveConfirmationModal ? approveConfirmationModal.querySelector('#approve-reference-file-summary') : null;
                 approveReferenceFileError = approveConfirmationModal ? approveConfirmationModal.querySelector('#approve-reference-file-error') : null;
 
                 if (approveConfirmationModal && approveConfirmationModal.parentElement !== document.body) {
@@ -4311,6 +4396,8 @@
 
                 approveReferenceFileInput?.removeEventListener('change', handleApproveReferenceFileChange);
                 approveReferenceFileInput?.addEventListener('change', handleApproveReferenceFileChange);
+                approveReferenceFileList?.removeEventListener('click', handleApproveReferenceFileListClick);
+                approveReferenceFileList?.addEventListener('click', handleApproveReferenceFileListClick);
 
                 if (approveReferenceUploadBox) {
                     ['dragenter', 'dragover'].forEach((eventName) => {

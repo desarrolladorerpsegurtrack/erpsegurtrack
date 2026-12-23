@@ -158,8 +158,11 @@
                                 foreach ($programmedAssignments as $programmedAssignment) {
                                     foreach ($programmedAssignment['devices'] as $programmedDevice) {
                                         $programmedDeviceType = mb_strtolower(trim((string) ($programmedDevice['type'] ?? '')), 'UTF-8');
+                                        $programmedDeviceCategory = mb_strtolower(trim((string) ($programmedDevice['category'] ?? '')), 'UTF-8');
                                         $hasSensorColumn = $hasSensorColumn || str_contains($programmedDeviceType, 'sensor');
-                                        $hasAccessoryColumn = $hasAccessoryColumn || str_contains($programmedDeviceType, 'accesor');
+                                        $hasAccessoryColumn = $hasAccessoryColumn
+                                            || $programmedDeviceCategory === 'accessory'
+                                            || str_contains($programmedDeviceType, 'accesor');
                                     }
                                 }
                                 $tableMinWidth = 2490 + ($hasSensorColumn ? 220 : 0) + ($hasAccessoryColumn ? 220 : 0);
@@ -215,7 +218,7 @@
                                                 @endif
                                             </tr>
                                         </thead>
-                                        <tbody class="divide-y divide-slate-200 bg-white">
+                                        <tbody class="divide-y-2 divide-slate-300 bg-white">
                                             @foreach($programmedAssignments as $assignment)
                                                 @php
                                                     $vehicleName = trim(implode(' ', array_filter([
@@ -227,9 +230,10 @@
                                                     $accessoryDevices = [];
                                                     foreach ($assignment['devices'] as $device) {
                                                         $deviceType = mb_strtolower(trim((string) ($device['type'] ?? '')), 'UTF-8');
-                                                        if (str_contains($deviceType, 'sensor')) {
+                                                        $deviceCategory = mb_strtolower(trim((string) ($device['category'] ?? '')), 'UTF-8');
+                                                        if ($deviceCategory === 'sensor' || (!$deviceCategory && str_contains($deviceType, 'sensor'))) {
                                                             $sensorDevices[] = $device;
-                                                        } elseif (str_contains($deviceType, 'accesor')) {
+                                                        } elseif ($deviceCategory === 'accessory' || (!$deviceCategory && str_contains($deviceType, 'accesor'))) {
                                                             $accessoryDevices[] = $device;
                                                         } else {
                                                             $equipmentDevices[] = $device;
@@ -278,17 +282,19 @@
                                                         : ($isAssignmentFinished ? '2' : '1');
                                                     $isAssignmentFinished = $assignmentStatus === '2';
                                                     $isAssignmentConfirmed = $isAssignmentPersisted
-                                                        || ($isAssignmentFinished && in_array($assignmentKey, $rowCompletionSelected ?? [], true));
+                                                        || (!empty($rowCompletionSaved)
+                                                            && in_array($assignmentKey, $rowCompletionSelected ?? [], true));
                                                     $confirmationStatus = $isAssignmentExcluded
                                                         ? 'excluded'
                                                         : ($isAssignmentConfirmed ? 'confirmed' : 'pending');
-                                                    $isRowAlreadyConfirmed = in_array($assignmentKey, $rowCompletionSelected ?? [], true)
+                                                    $isRowAlreadyConfirmed = $isAssignmentConfirmed
                                                         && !$isAssignmentExcluded;
                                                 @endphp
                                                 @continue(isset($activeProgrammedAssignmentKeys)
                                                     && !in_array((string) $assignment['completion_key'], $activeProgrammedAssignmentKeys, true)
                                                     && empty($showCompletedViewHistory))
-                                                <tr class="align-top even:bg-slate-50/70 {{ $isRowAlreadyConfirmed ? 'confirmation-row-confirmed' : '' }}"
+                                                <tr class="align-top even:bg-slate-50/70 border-b-2 border-slate-300 {{ !empty($showRowConfirmationStatus) && $isRowAlreadyConfirmed ? 'confirmation-row-confirmed' : '' }}"
+                                                    style="border-bottom:2px solid #cbd5e1;"
                                                     data-programmed-assignment
                                                     data-completion-key="{{ $assignmentKey }}"
                                                 data-plate="{{ $normalizedAssignmentPlate }}"
@@ -388,8 +394,19 @@
                                                     </td>
                                                     <td class="break-words px-3 py-3 text-slate-800">@include('vistas._copyable_value', ['value' => trim((string) ($assignment['phone_number'] ?? '')) ?: '—', 'label' => 'número telefónico'])</td>
                                                     <td class="break-words px-3 py-3 text-xs text-slate-700">
-                                                        @foreach($assignment['services'] ?? [$assignment['service_name'] ?? 'Servicio'] as $serviceName)
-                                                            <div class="mb-1 last:mb-0">{{ $serviceName }}</div>
+                                                        @php
+                                                            $displayServices = $assignment['services_with_quantity']
+                                                                ?? collect($assignment['services'] ?? [$assignment['service_name'] ?? 'Servicio'])
+                                                                    ->map(fn ($serviceName) => ['name' => $serviceName, 'quantity' => 1])
+                                                                    ->all();
+                                                        @endphp
+                                                        @foreach($displayServices as $service)
+                                                            <div class="mb-1 last:mb-0">
+                                                                {{ $service['name'] }}
+                                                                @if(($service['quantity'] ?? 1) > 1)
+                                                                    <span class="ml-1 inline-flex rounded-full bg-slate-200 px-2 py-0.5 font-semibold text-slate-700">Cantidad: {{ $service['quantity'] }}</span>
+                                                                @endif
+                                                            </div>
                                                         @endforeach
                                                     </td>
                                                     <td class="px-3 py-3">
@@ -402,6 +419,7 @@
                                                                     name="assignment_status[{{ $assignmentKey }}]"
                                                                     data-assignment-status-select
                                                                     data-assignment-plate="{{ mb_strtoupper(trim((string) $assignment['plate'])) }}"
+                                                                    data-assignment-unit-key="{{ $assignmentUnitKey }}"
                                                                     data-initial-status="{{ $originalAssignmentStatus }}"
                                                                     class="appearance-none cursor-pointer rounded-lg border-2 border-slate-300 bg-white px-3 py-1.5 pr-8 text-sm font-bold text-slate-800 shadow-sm transition hover:shadow-md"
                                                                     style="{{ $isAssignmentFinished ? 'background-color: #dcfce7; color: #166534; border-color: #059669;' : 'background-color: #fef3c7; color: #92400e; border-color: #d97706;' }}"
@@ -506,8 +524,12 @@
                             }
                             $vehicleImageCards = collect($programmedAssignments)
                                 ->filter(fn ($assignment) => trim((string) ($assignment['plate'] ?? '')) !== '')
-                                ->groupBy(fn ($assignment) => mb_strtoupper(trim((string) $assignment['plate'])))
-                                ->map(function ($vehicleAssignments, $plate) use ($activeProgrammedAssignmentKeys, $persistedProgrammedAssignmentLookup, $persistedUnitLookup, $vista6ExcludedAssignmentLookup) {
+                                ->groupBy(fn ($assignment) =>
+                                    trim((string) ($assignment['unit_key'] ?? '')) !== ''
+                                        ? (string) $assignment['unit_key']
+                                        : mb_strtoupper(trim((string) $assignment['plate']))
+                                )
+                                ->map(function ($vehicleAssignments, $unitKey) use ($activeProgrammedAssignmentKeys, $persistedProgrammedAssignmentLookup, $persistedUnitLookup, $vista6ExcludedAssignmentLookup) {
                                     $firstAssignment = $vehicleAssignments->first();
                                     $imagePath = (string) ($vehicleAssignments
                                         ->pluck('image_path')
@@ -531,6 +553,9 @@
 
                                     return [
                                         'plate' => (string) $firstAssignment['plate'],
+                                        'unit_key' => (string) $unitKey,
+                                        'equipment' => collect($firstAssignment['devices'] ?? [])
+                                            ->first(fn ($device) => mb_strtolower(trim((string) ($device['category'] ?? '')), 'UTF-8') === 'equipment'),
                                         'image_path' => $imagePath,
                                         'editable' => $isEditable,
                                         'finalized_count' => $vehicleAssignments->filter(
@@ -543,7 +568,7 @@
                         <section class="mb-6" aria-labelledby="vehicle-images-title">
                             <h2 id="vehicle-images-title" class="mb-3 flex items-center gap-2 border-b pb-2 text-base font-semibold text-slate-800">
                                 <i data-lucide="image" class="h-4 w-4 text-slate-500" aria-hidden="true"></i>
-                                Evidencia fotográfica por vehículo
+                                Evidencia fotográfica por equipamiento
                             </h2>
                             <div class="flex gap-3 overflow-x-auto pb-3" style="overscroll-behavior-x: contain;">
                                 @foreach($vehicleImageCards as $vehicleImageCard)
@@ -558,10 +583,28 @@
                                         style="flex: 0 0 calc((100% - 36px) / 4); min-width: 260px;"
                                         data-vehicle-image-card
                                         data-plate="{{ $vehiclePlateKey }}"
+                                        data-unit-key="{{ $vehicleImageCard['unit_key'] }}"
                                         data-editable="{{ !($readerMode ?? false) && $vehicleImageCard['editable'] ? 'true' : 'false' }}"
                                         data-initial-finalized-count="{{ $vehicleImageCard['finalized_count'] }}">
                                         <div class="mb-2 flex items-center justify-between gap-2" style="display:flex;width:100%;align-items:center;justify-content:space-between;gap:8px;">
-                                            <h3 class="text-sm font-bold text-slate-900" style="flex:1;min-width:0;margin:0;" data-vehicle-image-plate-title>Placa: {{ $vehicleImageCard['plate'] }}</h3>
+                                            @php
+                                                $equipment = is_array($vehicleImageCard['equipment'] ?? null)
+                                                    ? $vehicleImageCard['equipment']
+                                                    : [];
+                                                $equipmentImei = trim((string) ($equipment['identifier'] ?? ''));
+                                            @endphp
+                                            <div class="min-w-0" style="flex:1;min-width:0;">
+                                                <h3 class="text-sm font-bold text-slate-900" style="margin:0;" data-vehicle-image-plate-title>
+                                                    Placa: {{ $vehicleImageCard['plate'] }}
+                                                </h3>
+                                                <div class="mt-1 text-xs text-slate-500">
+                                                    @if($equipmentImei !== '')
+                                                        IMEI: {{ $equipmentImei }}
+                                                    @else
+                                                        Sin IMEI registrado
+                                                    @endif
+                                                </div>
+                                            </div>
                                             @if($vehicleImageUrl === '')
                                                 <button
                                                     type="button"
@@ -589,11 +632,11 @@
                                                 style="height:9rem;min-height:9rem;max-height:9rem;box-sizing:border-box;padding:8px;border-color:#fca5a5;background-color:#fff5f5;color:#475569;"
                                                 tabindex="0"
                                                 role="button"
-                                                aria-label="Cargar imagen del vehículo {{ $vehicleImageCard['plate'] }}"
+                                                aria-label="Cargar imagen del equipamiento de la placa {{ $vehicleImageCard['plate'] }}"
                                                 data-vehicle-image-dropzone>
                                                 <input
                                                     type="file"
-                                                    name="vehicle_images[{{ $vehiclePlateKey }}]"
+                                                    name="vehicle_images[{{ $vehicleImageCard['unit_key'] }}]"
                                                     form="ticket-flow-form"
                                                     accept="image/jpeg,image/png,image/webp"
                                                     class="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
@@ -601,7 +644,7 @@
                                                     @disabled(($readerMode ?? false) || !$vehicleImageCard['editable'] || $vehicleImageCard['finalized_count'] === 0)>
                                                 <span class="pointer-events-none flex flex-col items-center" data-vehicle-image-empty>
                                                     <i data-lucide="upload-cloud" class="mb-2 h-6 w-6 text-slate-600" aria-hidden="true"></i>
-                                                    <span class="font-semibold text-slate-800" data-vehicle-image-title>Cargar imagen del vehículo</span>
+                                                    <span class="font-semibold text-slate-800" data-vehicle-image-title>Cargar imagen del equipamiento</span>
                                                     <span class="mt-1 text-xs text-slate-500" data-vehicle-image-hint>Haz clic, arrastra o pasa el cursor y presiona Ctrl + V</span>
                                                     <span class="mt-1 text-xs text-slate-400">JPG, PNG o WEBP (máx. 5 MB)</span>
                                                 </span>
@@ -615,9 +658,9 @@
                                                 @if(($readerMode ?? false) || !$vehicleImageCard['editable'])
                                                     La carga no está disponible en esta vista.
                                                 @elseif($vehicleImageCard['finalized_count'] > 0)
-                                                    Imagen obligatoria para guardar este vehículo.
+                                                    Imagen obligatoria para guardar este equipamiento.
                                                 @else
-                                                    Se habilitará al marcar esta placa como Finalizada.
+                                                    Se habilitará al finalizar este equipamiento.
                                                 @endif
                                                 </p>
                                                 <button type="button"
@@ -1182,8 +1225,8 @@
                         status.classList.add('text-slate-500');
                         const ready = card.dataset.finalized === 'true';
                         status.textContent = ready
-                            ? 'Imagen obligatoria para guardar este vehículo.'
-                            : 'Se habilitará al marcar esta placa como Finalizada.';
+                            ? 'Imagen obligatoria para guardar este equipamiento.'
+                            : 'Se habilitará al finalizar este equipamiento.';
                     }
                     return;
                 }
@@ -1223,7 +1266,7 @@
                 if (previewContent) previewContent.classList.remove('hidden');
                 if (previewLink) {
                     previewLink.dataset.imageSrc = previewUrl;
-                    previewLink.dataset.imageAlt = `Vista previa de la imagen para la placa ${card.dataset.plate || ''}`;
+                    previewLink.dataset.imageAlt = `Vista previa de la imagen del equipamiento con placa ${card.dataset.plate || ''}`;
                     previewLink.classList.remove('hidden');
                 }
                 if (removeButton) removeButton.classList.remove('hidden');
@@ -1256,7 +1299,7 @@
                 const hint = card.querySelector('[data-vehicle-image-hint]');
                 if (hint && input && !input.disabled) {
                     hint.textContent = isActiveTarget
-                        ? 'Presiona Ctrl + V para pegar en esta placa'
+                        ? 'Presiona Ctrl + V para pegar en este equipamiento'
                         : 'Haz clic, arrastra o pasa el cursor y presiona Ctrl + V';
                 }
             };
@@ -1265,13 +1308,7 @@
                     .filter((checkbox) => checkbox.form === form && checkbox.checked && !checkbox.disabled)
                     .map((checkbox) => {
                         const row = checkbox.closest('[data-programmed-assignment]');
-                        let change;
-                        try {
-                            change = JSON.parse(row?.dataset.pendingVehicleChange || 'null');
-                        } catch {
-                            change = null;
-                        }
-                        return String(change?.plate || row?.dataset.plate || '').trim().toUpperCase();
+                        return String(row?.dataset.equipmentUnit || '').trim();
                     })
                     .filter(Boolean)
             );
@@ -1290,7 +1327,12 @@
             });
             const syncVehicleImageCard = (card) => {
                 const plate = card.dataset.plate || '';
-                const selects = statusSelects.filter((select) => select.dataset.assignmentPlate === plate);
+                const unitKey = card.dataset.unitKey || '';
+                const selects = statusSelects.filter((select) =>
+                    unitKey.includes(':')
+                        ? select.dataset.assignmentUnitKey === unitKey
+                        : select.dataset.assignmentPlate === plate
+                );
                 const initialFinalizedCount = Number(card.dataset.initialFinalizedCount || 0);
                 const initialVisibleFinalizedCount = selects.filter(
                     (select) => select.dataset.initialStatus === '2'
@@ -1309,20 +1351,20 @@
                 if (input) {
                     const canUploadImage = card.dataset.editable === 'true' && isFinalized;
                     input.disabled = !canUploadImage;
-                    input.required = canUploadImage && selectedPlatesForForm().has(card.dataset.plate || '');
+                    input.required = canUploadImage && selectedPlatesForForm().has(card.dataset.unitKey || card.dataset.plate || '');
                     input.setAttribute('aria-required', input.required ? 'true' : 'false');
                     updatePasteTarget(card, card.matches(':hover'));
                 }
                 if (card.dataset.editable === 'true') {
                     if (emptyTitle) {
                         emptyTitle.textContent = isFinalized
-                            ? 'Cargar imagen del vehículo'
-                            : 'Disponible al finalizar esta placa';
+                            ? 'Cargar imagen del equipamiento'
+                            : 'Disponible al finalizar este equipamiento';
                     }
                     if (emptyHint) {
                         emptyHint.textContent = isFinalized
                             ? 'Haz clic, arrastra o pasa el cursor y presiona Ctrl + V'
-                            : 'Se habilitará cuando esta placa esté Finalizada.';
+                            : 'Se habilitará cuando este equipamiento esté Finalizado.';
                     }
                 }
                 if (!card.querySelector('[data-pending-vehicle-image-link]:not(.hidden)')) {
@@ -1653,7 +1695,8 @@
 
                 const selectedPlates = selectedPlatesForForm();
                 const missingImageCard = imageCards.find((card) => {
-                    if (card.dataset.finalized !== 'true' || !selectedPlates.has(card.dataset.plate || '')) {
+                    if (card.dataset.finalized !== 'true'
+                        || !selectedPlates.has(card.dataset.unitKey || card.dataset.plate || '')) {
                         return false;
                     }
 
@@ -1665,7 +1708,7 @@
                     const status = missingImageCard.querySelector('[data-vehicle-image-status]');
                     const dropzone = missingImageCard.querySelector('[data-vehicle-image-dropzone]');
                     if (status) {
-                        status.textContent = `La imagen de la placa ${missingImageCard.dataset.plate || ''} es obligatoria para continuar.`;
+                        status.textContent = `La imagen del equipamiento con placa ${missingImageCard.dataset.plate || ''} es obligatoria para continuar.`;
                         status.classList.remove('text-slate-500');
                         status.classList.add('text-danger');
                     }
@@ -1709,7 +1752,10 @@
             statusSelects.forEach((select) => {
                 select.addEventListener('change', () => {
                     imageCards
-                        .filter((card) => card.dataset.plate === select.dataset.assignmentPlate)
+                        .filter((card) =>
+                            card.dataset.unitKey === select.dataset.assignmentUnitKey
+                            || (!select.dataset.assignmentUnitKey && card.dataset.plate === select.dataset.assignmentPlate)
+                        )
                         .forEach(syncVehicleImageCard);
                 });
             });
@@ -1726,7 +1772,7 @@
                     event.preventDefault();
                     const status = card.querySelector('[data-vehicle-image-status]');
                     if (status) {
-                        status.textContent = `La imagen de la placa ${card.dataset.plate || ''} es obligatoria para continuar.`;
+                        status.textContent = `La imagen del equipamiento con placa ${card.dataset.plate || ''} es obligatoria para continuar.`;
                         status.classList.remove('text-slate-500');
                         status.classList.add('text-danger');
                     }

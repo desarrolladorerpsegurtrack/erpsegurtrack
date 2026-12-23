@@ -42,15 +42,19 @@ class CotizacionService
 
     public function quotationReferenceDocumentPath(string $quoteId, ?string $batchId = null): ?string
     {
+        return $this->quotationReferenceDocumentPaths($quoteId, $batchId)[0] ?? null;
+    }
+
+    public function quotationReferenceDocumentPaths(string $quoteId, ?string $batchId = null): array
+    {
         $files = Storage::disk('public')->files($this->quotationReferenceDirectory($quoteId, $batchId));
+        $referencePaths = array_values(array_filter(
+            $files,
+            static fn (string $path): bool => preg_match('/\.(?:jpe?g|png|pdf)$/i', $path) === 1
+        ));
+        sort($referencePaths, SORT_STRING);
 
-        foreach ($files as $path) {
-            if (preg_match('/\.(?:jpe?g|png|pdf)$/i', $path) === 1) {
-                return $path;
-            }
-        }
-
-        return null;
+        return $referencePaths;
     }
 
     public function deleteQuotationReferenceDocuments(string $quoteId, ?string $batchId = null): void

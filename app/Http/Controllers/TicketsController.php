@@ -110,6 +110,217 @@ class TicketsController extends Controller
         );
     }
 
+    private function persistVista6EquipmentUnitImages(
+        int $ticketId,
+        int $operationId,
+        array $requiredUnitKeys,
+        array $submittedImages,
+        array &$storedImagePaths
+    ): void {
+        $requiredLookup = [];
+        foreach ($requiredUnitKeys as $unitKey) {
+            $unitKey = trim((string) $unitKey);
+            if ($unitKey !== '' && str_contains($unitKey, ':')) {
+                $requiredLookup[$unitKey] = true;
+            }
+        }
+        if ($requiredLookup === []) {
+            throw ValidationException::withMessages([
+                'vehicle_images' => 'No se pudo identificar los equipamientos finalizados.',
+            ]);
+        }
+
+        $ticketTempData = DB::table('ticket')->where('idticket', $ticketId)->value('temp_data');
+        $tempData = is_string($ticketTempData) ? json_decode($ticketTempData, true) : [];
+        $tempData = is_array($tempData) ? $tempData : [];
+        $assignmentKeysByUnit = [];
+        $unitKeysByServiceAndPlate = [];
+        $assignmentOccurrences = [];
+        foreach (($tempData['planes'] ?? []) as $equipmentId => $units) {
+            if (!is_array($units)) {
+                continue;
+            }
+            foreach ($units as $unitIndex => $assignedServices) {
+                $unitKey = (string) $equipmentId . ':' . (string) $unitIndex;
+                if (!isset($requiredLookup[$unitKey])) {
+                    continue;
+                }
+                foreach (is_array($assignedServices) ? $assignedServices : [$assignedServices] as $assignedService) {
+                    [$serviceId] = array_pad(explode('_', (string) $assignedService, 2), 2, '');
+                    $plate = mb_strtoupper(trim((string) ($tempData['placas'][$equipmentId][$unitIndex] ?? '')));
+                    if ($serviceId !== '' && $plate !== '') {
+                        $unitKeysByServiceAndPlate[$serviceId.'|'.$plate][] = $unitKey;
+                    }
+                    $assignedServiceKey = (string) $assignedService;
+                    $occurrence = $assignmentOccurrences[$unitKey][$assignedServiceKey] ?? 0;
+                    $assignmentOccurrences[$unitKey][$assignedServiceKey] = $occurrence + 1;
+                    $assignmentKey = hash('sha256', implode('|', [
+                        'vista1',
+                        (string) $equipmentId,
+                        (string) $unitIndex,
+                        $assignedServiceKey,
+                        (string) $occurrence,
+                    ]));
+                    $assignmentKeysByUnit[$unitKey][$assignmentKey] = true;
+                }
+            }
+        }
+
+        $detailRows = DB::table('detalleOperacion')
+            ->where('operacion_idoperacion', $operationId)
+            ->get([
+                'iddetalleOperacion',
+                'detalleCotizacion_iddetalleCotizacion as serviceId',
+                'assignment',
+                'vehiculo_placa',
+                'imagen',
+            ]);
+        $detailIdsByUnit = [];
+        $unmatchedDetailsByServiceAndPlate = [];
+        foreach ($detailRows as $detailRow) {
+            $assignmentKey = trim((string) ($detailRow->assignment ?? ''));
+            $matchedAssignment = false;
+            foreach ($assignmentKeysByUnit as $unitKey => $assignmentKeys) {
+                if ($assignmentKey !== '' && isset($assignmentKeys[$assignmentKey])) {
+                    $detailIdsByUnit[$unitKey][] = (int) $detailRow->iddetalleOperacion;
+                    $matchedAssignment = true;
+                    break;
+                }
+            }
+            if (!$matchedAssignment) {
+                $serviceId = trim((string) ($detailRow->serviceId ?? ''));
+                $plate = mb_strtoupper(trim((string) ($detailRow->vehiculo_placa ?? '')));
+                if ($serviceId !== '' && $plate !== '') {
+                    $unmatchedDetailsByServiceAndPlate[$serviceId.'|'.$plate][] = $detailRow;
+                }
+            }
+        }
+
+        foreach ($unmatchedDetailsByServiceAndPlate as $servicePlateKey => $unmatchedDetails) {
+            $candidateUnitKeys = array_values(array_unique(
+                $unitKeysByServiceAndPlate[$servicePlateKey] ?? []
+            ));
+            if (count($candidateUnitKeys) === 1) {
+                foreach ($unmatchedDetails as $detailRow) {
+                    $detailIdsByUnit[$candidateUnitKeys[0]][] = (int) $detailRow->iddetalleOperacion;
+                }
+                continue;
+            }
+
+            $orderedCandidateUnitKeys = $unitKeysByServiceAndPlate[$servicePlateKey] ?? [];
+            $orderedDetails = collect($unmatchedDetails)->sortBy('iddetalleOperacion')->values();
+            if ($orderedCandidateUnitKeys !== [] && count($orderedCandidateUnitKeys) === $orderedDetails->count()) {
+                foreach ($orderedDetails as $index => $detailRow) {
+                    $detailIdsByUnit[$orderedCandidateUnitKeys[$index]][] =
+                        (int) $detailRow->iddetalleOperacion;
+                }
+            }
+        }
+
+        $uploadedImagesByUnit = [];
+        foreach ($submittedImages as $unitKey => $file) {
+            if ($file === null) {
+                continue;
+            }
+            $unitKey = trim((string) $unitKey);
+            if (!isset($requiredLookup[$unitKey])) {
+                throw ValidationException::withMessages([
+                    'vehicle_images' => 'Solo puedes adjuntar imágenes a equipamientos finalizados que se van a guardar.',
+                ]);
+            }
+            if (!$file instanceof UploadedFile) {
+                throw ValidationException::withMessages([
+                    'vehicle_images' => 'La selección de imágenes de equipamientos no es válida.',
+                ]);
+            }
+            if (isset($uploadedImagesByUnit[$unitKey])) {
+                throw ValidationException::withMessages([
+                    'vehicle_images' => 'Solo se permite una imagen por equipamiento.',
+                ]);
+            }
+            $imageValidator = Validator::make(
+                ['image' => $file],
+                ['image' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120']],
+                [
+                    'image.image' => 'El archivo del equipamiento debe ser una imagen válida.',
+                    'image.mimes' => 'Las imágenes permitidas son JPG, JPEG, PNG o WEBP.',
+                    'image.max' => 'Cada imagen de equipamiento debe pesar como máximo 5 MB.',
+                ]
+            );
+            if ($imageValidator->fails()) {
+                throw ValidationException::withMessages([
+                    'vehicle_images' => $imageValidator->errors()->all(),
+                ]);
+            }
+            $uploadedImagesByUnit[$unitKey] = $file;
+        }
+
+        foreach (array_keys($requiredLookup) as $unitKey) {
+            $detailIds = $detailIdsByUnit[$unitKey] ?? [];
+            if ($detailIds === []) {
+                throw ValidationException::withMessages([
+                    'vehicle_images' => 'No se encontró el detalle de operación del equipamiento '.$unitKey.'.',
+                ]);
+            }
+            $existingPaths = DB::table('detalleOperacion')
+                ->whereIn('iddetalleOperacion', $detailIds)
+                ->whereNotNull('imagen')
+                ->where('imagen', '<>', '')
+                ->pluck('imagen')
+                ->filter()
+                ->unique()
+                ->values();
+            if ($existingPaths->count() > 1) {
+                throw ValidationException::withMessages([
+                    'vehicle_images' => 'Los registros del equipamiento '.$unitKey.' tienen imágenes distintas; revisa esos datos antes de continuar.',
+                ]);
+            }
+            if ($existingPaths->isNotEmpty()) {
+                if (isset($uploadedImagesByUnit[$unitKey])) {
+                    throw ValidationException::withMessages([
+                        'vehicle_images' => 'El equipamiento '.$unitKey.' ya tiene una imagen guardada y no se puede reemplazar.',
+                    ]);
+                }
+                DB::table('detalleOperacion')
+                    ->whereIn('iddetalleOperacion', $detailIds)
+                    ->where(function ($query): void {
+                        $query->whereNull('imagen')->orWhere('imagen', '');
+                    })
+                    ->update(['imagen' => $existingPaths->first()]);
+                continue;
+            }
+            if (!isset($uploadedImagesByUnit[$unitKey])) {
+                throw ValidationException::withMessages([
+                    'vehicle_images' => 'Debes cargar una imagen para el equipamiento '.$unitKey.' antes de continuar.',
+                ]);
+            }
+        }
+
+        foreach ($uploadedImagesByUnit as $unitKey => $file) {
+            $filename = 'equipamiento_'.Str::lower(Str::random(24)).'.'.$file->extension();
+            $path = $file->storePubliclyAs('gestion', $filename, 'public');
+            if (!is_string($path) || $path === '') {
+                throw ValidationException::withMessages([
+                    'vehicle_images' => 'No se pudo guardar la imagen del equipamiento '.$unitKey.'.',
+                ]);
+            }
+            $storedImagePaths[] = $path;
+            $updatedRows = DB::table('detalleOperacion')
+                ->whereIn('iddetalleOperacion', $detailIdsByUnit[$unitKey] ?? [])
+                ->where(function ($query): void {
+                    $query->whereNull('imagen')->orWhere('imagen', '');
+                })
+                ->update(['imagen' => $path]);
+            if ($updatedRows === 0) {
+                Storage::disk('public')->delete($path);
+                array_pop($storedImagePaths);
+                throw ValidationException::withMessages([
+                    'vehicle_images' => 'No se pudo vincular la imagen con el equipamiento '.$unitKey.'.',
+                ]);
+            }
+        }
+    }
+
     /**
      * @return array{currentUser:string,isAdmin:bool,canSeeFlow:bool,canAttendTickets:bool,allowedVistaIds:array<int>,authData:array<string,mixed>}
      */
@@ -1326,6 +1537,17 @@ class TicketsController extends Controller
                     $laterRules,
                     array_keys($persistedUnitKeys)
                 );
+            $deletedFuelPaths = [];
+            if (in_array(5, $laterRules->pluck('vista_idvista')->map(fn ($id): int => (int) $id)->all(), true)) {
+                $fuelCsvService = app(TicketFuelCsvService::class);
+                $fuelCleanup = $fuelCsvService->cleanupRegressionUploads(
+                    $tempData,
+                    array_keys($persistedUnitKeys)
+                );
+                $tempData = $fuelCleanup['tempData'];
+                $deletedFuelPaths = $fuelCleanup['paths'];
+                $fuelCsvService->clearEvidencePaths($deletedFuelPaths);
+            }
             DB::table('ticket')
                 ->where('idticket', $ticketId)
                 ->update(['temp_data' => json_encode($tempData, JSON_UNESCAPED_UNICODE)]);
@@ -1346,8 +1568,11 @@ class TicketsController extends Controller
             return [
                 'url' => route('modules.tickets', $this->ticketWorkflowReturnQuery($request)),
                 'laterVistaIds' => $laterRules->pluck('vista_idvista')->map(fn ($id): int => (int) $id)->all(),
+                'deletedFuelPaths' => $deletedFuelPaths,
             ];
         });
+
+        app(TicketFuelCsvService::class)->deleteStoredFiles($regression['deletedFuelPaths']);
 
         foreach ($regression['laterVistaIds'] as $laterVistaId) {
             $this->releaseTicketViewLock($ticketId, $laterVistaId, $ctx['currentUser']);
@@ -1890,7 +2115,12 @@ class TicketsController extends Controller
         );
         $rowCompletion = $this->rowCompletionSnapshots($ticket, $ticketId, $reglas, true);
         $currentRowCompletion = $rowCompletion[$vistaId] ?? null;
-        $extraData['rowCompletionSelected'] = $currentRowCompletion['selected'] ?? [];
+        $extraData['rowCompletionSaved'] = (bool) ($currentRowCompletion['saved']
+            ?? data_get($extraData, 'tempData.row_completion_saved.' . $vistaId, false));
+        $extraData['showRowConfirmationStatus'] = $isComplete
+            || ($progress[(int) $currentRule->idflujoregla] ?? null) === 'parcial';
+        $extraData['rowCompletionSelected'] = $currentRowCompletion['selected']
+            ?? (array) data_get($extraData, 'tempData.row_completion.' . $vistaId, []);
         $extraData['rowCompletionTotal'] = $currentRowCompletion['total'] ?? 0;
         $extraData['canSaveRowProgress'] = $canEditView && ($currentRowCompletion['total'] ?? 0) > 0;
         if ($currentRowCompletion !== null && in_array($vistaId, [1, 2, 3, 4, 5], true)) {
@@ -4625,7 +4855,7 @@ class TicketsController extends Controller
                             unset($readyPlates[mb_strtoupper(trim((string) $plate))]);
                         }
                         $selectedRows = $request->input('row_completion.6', []);
-                        $selectedPlates = $this->selectedProgrammedAssignmentPlates(
+                        $selectedUnitKeys = $this->selectedProgrammedAssignmentUnitKeys(
                             $viewData,
                             is_array($selectedRows) ? $selectedRows : []
                         );
@@ -4633,7 +4863,7 @@ class TicketsController extends Controller
                             $viewData,
                             array_fill_keys(array_keys((array) ($data['persisted_units'] ?? [])), true),
                             $readyPlates,
-                            $selectedPlates
+                            $selectedUnitKeys
                         );
                         $selectedRows = is_array($selectedRows) ? array_map('strval', $selectedRows) : [];
                         $onlyExcludedRowsSelected = $selectedRows !== []
@@ -4664,18 +4894,14 @@ class TicketsController extends Controller
                                 $currentUser
                             );
                             $readyKeyLookup = array_fill_keys($readyKeys, true);
-                            $readyVehiclePlates = [];
+                            $readyUnitKeys = [];
                             foreach ($viewData['equipamiento'] ?? [] as $equipment) {
                                 $detailId = (string) ($equipment->iddetalleCotizacion ?? '');
                                 for ($unitIndex = 0; $unitIndex < (int) ($equipment->cantidad ?? 0); $unitIndex++) {
                                     if (!isset($readyKeyLookup[$detailId.':'.$unitIndex])) {
                                         continue;
                                     }
-
-                                    $plate = mb_strtoupper(trim((string) ($equipment->placas_seleccionadas[$unitIndex] ?? '')));
-                                    if ($plate !== '') {
-                                        $readyVehiclePlates[$plate] = $plate;
-                                    }
+                                    $readyUnitKeys[$detailId.':'.$unitIndex] = true;
                                 }
                             }
                             $submittedVehicleImages = $request->file('vehicle_images', []);
@@ -4686,7 +4912,7 @@ class TicketsController extends Controller
                             }
                             $this->persistVista6VehicleImages(
                                 $ticketId,
-                                array_values($readyVehiclePlates),
+                                array_keys($readyUnitKeys),
                                 $submittedVehicleImages,
                                 $storedVista6VehicleImages
                             );
@@ -4993,6 +5219,19 @@ class TicketsController extends Controller
             throw ValidationException::withMessages([
                 'vehicle_images' => 'No se encontró la operación asociada a los vehículos seleccionados.',
             ]);
+        }
+
+        $hasUnitKeys = collect($requiredPlates)
+            ->contains(fn ($requiredKey): bool => str_contains((string) $requiredKey, ':'));
+        if ($hasUnitKeys) {
+            $this->persistVista6EquipmentUnitImages(
+                $ticketId,
+                (int) $operationId,
+                $requiredPlates,
+                $submittedImages,
+                $storedImagePaths
+            );
+            return;
         }
 
         $requiredPlateLookup = [];
@@ -5359,7 +5598,7 @@ class TicketsController extends Controller
         array $viewData,
         array $persistedUnitKeys,
         array $readyPlates,
-        ?array $selectedPlates = null
+        ?array $selectedUnitKeys = null
     ): array {
         $completeKeys = $this->ticketsService->completeEquipmentUnitKeys($viewData);
         $excludedUnitKeys = array_fill_keys(
@@ -5367,12 +5606,9 @@ class TicketsController extends Controller
             true
         );
         $readyNormalizedPlates = array_fill_keys(array_keys($readyPlates), true);
-        $selectedPlateLookup = $selectedPlates === null
+        $selectedUnitLookup = $selectedUnitKeys === null
             ? null
-            : array_fill_keys(array_map(
-                fn (string $plate): string => mb_strtoupper(trim($plate)),
-                $selectedPlates
-            ), true);
+            : array_fill_keys(array_map('strval', $selectedUnitKeys), true);
         $readyKeys = [];
         foreach ($viewData['equipamiento'] ?? [] as $item) {
             $detailId = (string) ($item->iddetalleCotizacion ?? '');
@@ -5387,7 +5623,9 @@ class TicketsController extends Controller
                 $plate = mb_strtoupper(trim((string) ($item->placas_seleccionadas[$unitIndex] ?? '')));
                 if ($plate !== ''
                     && isset($readyNormalizedPlates[$plate])
-                    && ($selectedPlateLookup === null || isset($selectedPlateLookup[$plate]))) {
+                    && ($selectedUnitLookup === null
+                        || isset($selectedUnitLookup[$unitKey])
+                        || isset($selectedUnitLookup['plate:' . $plate]))) {
                     $readyKeys[] = $unitKey;
                 }
             }
@@ -5396,14 +5634,14 @@ class TicketsController extends Controller
         return $readyKeys;
     }
 
-    private function selectedProgrammedAssignmentPlates(array $viewData, array $selectedRows): array
+    private function selectedProgrammedAssignmentUnitKeys(array $viewData, array $selectedRows): array
     {
         $selectedLookup = array_fill_keys(array_map('strval', $selectedRows), true);
         $excludedAssignmentLookup = array_fill_keys(
             array_keys(TicketVista6Exclusions::assignments((array) ($viewData['tempData'] ?? []))),
             true
         );
-        $plates = [];
+        $unitKeys = [];
         foreach ($viewData['programmedAssignments'] ?? [] as $assignment) {
             $completionKey = (string) ($assignment['completion_key'] ?? '');
             $plate = mb_strtoupper(trim((string) ($assignment['plate'] ?? '')));
@@ -5411,11 +5649,12 @@ class TicketsController extends Controller
                 && $plate !== ''
                 && isset($selectedLookup[$completionKey])
                 && !isset($excludedAssignmentLookup[$completionKey])) {
-                $plates[$plate] = $plate;
+                $unitKey = trim((string) ($assignment['unit_key'] ?? ''));
+                $unitKeys[$unitKey !== '' ? $unitKey : 'plate:' . $plate] = true;
             }
         }
 
-        return array_values($plates);
+        return array_keys($unitKeys);
     }
 
     private function activeProgrammedAssignmentKeys(?array $rowCompletion, array $persistedKeys): array

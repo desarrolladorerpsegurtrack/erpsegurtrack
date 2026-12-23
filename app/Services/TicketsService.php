@@ -2595,7 +2595,10 @@ class TicketsService
                 return $plate === '' ? [] : [$plate => $vehicle];
             });
         $phoneNumbersByServiceAndPlate = [];
+        $phoneNumbersByUnitKey = [];
+        $equipmentDevicesByUnitKey = [];
         $equipmentDevicesByPlate = [];
+        $deviceIdentifiersByUnitKey = [];
         $temporaryEquipment = is_array($tempData['imeis'] ?? null) ? $tempData['imeis'] : [];
         $equipmentDetailIds = collect(array_keys($temporaryEquipment))
             ->filter(fn ($id): bool => is_numeric($id))
@@ -2638,14 +2641,25 @@ class TicketsService
                     ->filter()
                     ->unique()
                     ->values();
+                $unitKey = (string) $equipmentId . ':' . (string) $unitIndex;
                 foreach ($identifiers as $identifier) {
+                    $equipmentDevicesByUnitKey[$unitKey][] = [
+                        'brand' => trim((string) ($product->brand ?? '')),
+                        'model' => trim((string) ($product->model ?? '')),
+                        'identifier' => $identifier,
+                        'type' => trim((string) ($product->type ?? '')) ?: 'Equipo',
+                        'product' => trim((string) ($product->product ?? '')) ?: 'Equipo asignado',
+                        'category' => 'equipment',
+                    ];
                     $equipmentDevicesByPlate[$plate][] = [
                         'brand' => trim((string) ($product->brand ?? '')),
                         'model' => trim((string) ($product->model ?? '')),
                         'identifier' => $identifier,
                         'type' => trim((string) ($product->type ?? '')) ?: 'Equipo',
                         'product' => trim((string) ($product->product ?? '')) ?: 'Equipo asignado',
+                        'category' => 'equipment',
                     ];
+                    $deviceIdentifiersByUnitKey[$unitKey][mb_strtoupper($identifier)] = true;
                 }
             }
         }
@@ -2661,6 +2675,7 @@ class TicketsService
                 if ($plate === '') {
                     continue;
                 }
+                $unitKey = (string) $equipmentId . ':' . (string) $unitIndex;
 
                 foreach (is_array($assignedServices) ? $assignedServices : [$assignedServices] as $assignedService) {
                     [$serviceId] = array_pad(explode('_', (string) $assignedService, 2), 2, '');
@@ -2671,6 +2686,32 @@ class TicketsService
                     $key = $serviceId.'|'.mb_strtoupper($plate);
                     if ($phoneNumber !== '') {
                         $phoneNumbersByServiceAndPlate[$key] ??= $phoneNumber;
+                        $phoneNumbersByUnitKey[$unitKey][$key] = $phoneNumber;
+                    }
+                }
+            }
+        }
+
+        foreach (($tempData['planes'] ?? []) as $equipmentId => $units) {
+            if (!is_array($units)) {
+                continue;
+            }
+            foreach ($units as $unitIndex => $assignedServices) {
+                $unitKey = (string) $equipmentId . ':' . (string) $unitIndex;
+                foreach (is_array($assignedServices) ? $assignedServices : [$assignedServices] as $assignedService) {
+                    [$componentId, $componentUnit] = array_pad(explode('_', (string) $assignedService, 2), 2, '');
+                    if ($componentId === '' || $componentUnit === '') {
+                        continue;
+                    }
+                    $imeiValues = data_get($tempData, 'component_imeis.' . $componentId . '.' . $componentUnit);
+                    if ($imeiValues === null) {
+                        continue;
+                    }
+                    foreach (collect(is_array($imeiValues) ? $imeiValues : [$imeiValues])->flatten() as $identifier) {
+                        $identifier = trim((string) $identifier);
+                        if ($identifier !== '') {
+                            $deviceIdentifiersByUnitKey[$unitKey][mb_strtoupper($identifier)] = true;
+                        }
                     }
                 }
             }
@@ -2689,6 +2730,7 @@ class TicketsService
 
         $detailColumns = [
             'detail.iddetalleOperacion as detailId',
+            'detail.assignment as assignmentKey',
             'detail.detalleCotizacion_iddetalleCotizacion as serviceId',
             'detail.vehiculo_placa as plate',
             'detail.locacion as location',
@@ -2778,8 +2820,10 @@ class TicketsService
         }
 
         $assignmentUnitByDetailId = [];
+        $serviceCountsByUnit = [];
         if ($separateEquipmentUnits) {
             $candidateUnitsByServicePlate = [];
+            $candidateUnitsByAssignmentKey = [];
             foreach ((array) ($tempData['planes'] ?? []) as $equipmentId => $units) {
                 if (!is_array($units)) {
                     continue;
@@ -2790,25 +2834,55 @@ class TicketsService
                         continue;
                     }
                     $unitKey = (string) $equipmentId . ':' . (string) $unitIndex;
+                    $assignmentOccurrences = [];
                     foreach (is_array($assignedServices) ? $assignedServices : [$assignedServices] as $assignedService) {
                         [$serviceId] = array_pad(explode('_', (string) $assignedService, 2), 2, '');
                         if ($serviceId === '') {
                             continue;
                         }
+                        $assignedServiceKey = (string) $assignedService;
+                        $occurrence = $assignmentOccurrences[$assignedServiceKey] ?? 0;
+                        $assignmentOccurrences[$assignedServiceKey] = $occurrence + 1;
+                        $assignmentKey = hash('sha256', implode('|', [
+                            'vista1',
+                            (string) $equipmentId,
+                            (string) $unitIndex,
+                            $assignedServiceKey,
+                            (string) $occurrence,
+                        ]));
+                        $candidateUnitsByAssignmentKey[$assignmentKey] = $unitKey;
                         $candidateUnitsByServicePlate[$serviceId . '|' . $plate][] = $unitKey;
+                        $serviceCountsByUnit[$unitKey][$serviceId] =
+                            ($serviceCountsByUnit[$unitKey][$serviceId] ?? 0) + 1;
                     }
                 }
             }
 
-            foreach ($rows->groupBy(
-                fn (object $row): string => (string) $row->serviceId . '|'
-                    . mb_strtoupper(trim((string) $row->plate))
-            ) as $servicePlateKey => $details) {
-                $candidateUnitKeys = $candidateUnitsByServicePlate[$servicePlateKey] ?? [];
+            foreach ($rows as $detail) {
+                $assignmentKey = trim((string) ($detail->assignmentKey ?? ''));
+                if ($assignmentKey !== '' && isset($candidateUnitsByAssignmentKey[$assignmentKey])) {
+                    $assignmentUnitByDetailId[(string) $detail->detailId] =
+                        $candidateUnitsByAssignmentKey[$assignmentKey];
+                }
+            }
+
+            foreach ($rows
+                ->filter(fn (object $detail): bool =>
+                    !isset($assignmentUnitByDetailId[(string) $detail->detailId])
+                )
+                ->groupBy(fn (object $detail): string =>
+                    (string) $detail->serviceId . '|'
+                    . mb_strtoupper(trim((string) $detail->plate))
+                ) as $servicePlateKey => $details
+            ) {
+                $candidateUnitKeys = array_values(array_unique(
+                    $candidateUnitsByServicePlate[$servicePlateKey] ?? []
+                ));
                 $orderedDetails = $details->sortBy('detailId')->values();
                 foreach ($orderedDetails as $index => $detail) {
-                    $assignmentUnitByDetailId[(string) $detail->detailId] = $candidateUnitKeys[$index]
-                        ?? (count(array_unique($candidateUnitKeys)) === 1
+                    $assignmentUnitByDetailId[(string) $detail->detailId] =
+                        $candidateUnitKeys[$index]
+                        ?? (count($candidateUnitKeys) === 1
                             ? $candidateUnitKeys[0]
                             : 'detail:' . $detail->detailId);
                 }
@@ -2828,7 +2902,11 @@ class TicketsService
                 $devicesByDetail,
                 $deviceTypesByIdentifier,
                 $phoneNumbersByServiceAndPlate,
+                $phoneNumbersByUnitKey,
+                $equipmentDevicesByUnitKey,
                 $equipmentDevicesByPlate,
+                $deviceIdentifiersByUnitKey,
+                $serviceCountsByUnit,
                 $temporaryVehiclesByPlate,
                 $separateEquipmentUnits
             ): array {
@@ -2845,11 +2923,27 @@ class TicketsService
                     ->unique()
                     ->values()
                     ->all();
+                $servicesWithQuantity = $details
+                    ->groupBy(fn (object $detail): int => (int) $detail->serviceId)
+                    ->map(function (Collection $serviceDetails, int $serviceId) use ($serviceCountsByUnit, $unitKey): array {
+                        $serviceName = trim((string) ($serviceDetails->first()->serviceName ?? '')) ?: 'Servicio del ticket';
+
+                        return [
+                            'name' => $serviceName,
+                            'quantity' => max(1, (int) ($serviceCountsByUnit[$unitKey][$serviceId] ?? 1)),
+                        ];
+                    })
+                    ->values()
+                    ->all();
                 $phoneNumber = (string) ($details
                     ->map(fn (object $detail): string => trim((string) (
                         $phoneNumbersByServiceAndPlate[(int) $detail->serviceId.'|'.$plateKey] ?? ''
                     )))
                     ->first(fn (string $phone): bool => $phone !== '') ?? '');
+                if ($separateEquipmentUnits && isset($phoneNumbersByUnitKey[$unitKey])) {
+                    $phoneNumber = (string) collect($phoneNumbersByUnitKey[$unitKey])
+                        ->first(fn (string $phone): bool => $phone !== '');
+                }
                 $temporaryVehicle = $temporaryVehiclesByPlate->get($plateKey, []);
                 $vehicleBrand = trim((string) ($first->vehicleBrand ?? ''));
                 $vehicleModel = trim((string) ($first->vehicleModel ?? ''));
@@ -2893,6 +2987,34 @@ class TicketsService
                     ])
                     ->values()
                     ->all();
+                $exactUnitIdentifiers = $separateEquipmentUnits
+                    ? ($deviceIdentifiersByUnitKey[$unitKey] ?? [])
+                    : [];
+                if ($exactUnitIdentifiers !== []) {
+                    $devices = collect($devices)
+                        ->filter(fn (array $device): bool =>
+                            isset($exactUnitIdentifiers[mb_strtoupper(trim((string) ($device['identifier'] ?? '')))])
+                        )
+                        ->values()
+                        ->all();
+                }
+                $exactEquipmentIdentifiers = collect($equipmentDevicesByUnitKey[$unitKey] ?? [])
+                    ->map(fn (array $device): string => mb_strtoupper(trim((string) ($device['identifier'] ?? ''))))
+                    ->filter()
+                    ->all();
+                $exactEquipmentLookup = array_fill_keys($exactEquipmentIdentifiers, true);
+                $devices = collect($devices)
+                    ->map(function (array $device) use ($exactEquipmentLookup): array {
+                        $identifier = mb_strtoupper(trim((string) ($device['identifier'] ?? '')));
+                        $type = mb_strtolower(trim((string) ($device['type'] ?? '')), 'UTF-8');
+                        $device['category'] = isset($exactEquipmentLookup[$identifier])
+                            ? 'equipment'
+                            : (str_contains($type, 'sensor') ? 'sensor' : 'accessory');
+
+                        return $device;
+                    })
+                    ->values()
+                    ->all();
                 $hasEquipmentDevice = collect($devices)->contains(function (array $device): bool {
                     $type = mb_strtolower(trim((string) ($device['type'] ?? '')), 'UTF-8');
 
@@ -2901,7 +3023,9 @@ class TicketsService
                 if (!$hasEquipmentDevice) {
                     $devices = array_merge(
                         $devices,
-                        $equipmentDevicesByPlate[$plateKey] ?? []
+                        $separateEquipmentUnits
+                            ? ($equipmentDevicesByUnitKey[$unitKey] ?? [])
+                            : ($equipmentDevicesByPlate[$plateKey] ?? [])
                     );
                 }
 
@@ -2914,6 +3038,7 @@ class TicketsService
                     'service_ids' => $serviceIds,
                     'service_name' => implode(', ', $services),
                     'services' => $services,
+                    'services_with_quantity' => $servicesWithQuantity,
                     'plate' => (string) $first->plate,
                     'image_path' => $imagePath,
                     'phone_number' => $phoneNumber,

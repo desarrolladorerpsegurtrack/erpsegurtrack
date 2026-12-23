@@ -1004,9 +1004,37 @@ body.programaciones-attendance-modal-open {
     background: #a51f2d;
 }
 
-#programaciones-attendance-modal .attendance-service-card.is-registered .attendance-service-checkmark {
+#programaciones-attendance-modal .attendance-service-entry[data-service-registered="1"][data-service-status="finalized"] .attendance-service-select input:not(:checked):not(:indeterminate) + .attendance-service-checkmark,
+#programaciones-attendance-modal .attendance-service-group.is-registered[data-service-status="finalized"] > .attendance-service-group-card .attendance-service-select input:not(:checked):not(:indeterminate) + .attendance-service-checkmark {
+    border-color: #16a34a;
+    background: #16a34a;
+}
+
+#programaciones-attendance-modal .attendance-service-entry[data-service-registered="1"][data-service-status="scheduled"] .attendance-service-select input:not(:checked):not(:indeterminate) + .attendance-service-checkmark,
+#programaciones-attendance-modal .attendance-service-group.is-registered[data-service-status="scheduled"] > .attendance-service-group-card .attendance-service-select input:not(:checked):not(:indeterminate) + .attendance-service-checkmark {
+    border-color: #3b82f6;
+    background: #3b82f6;
+}
+
+#programaciones-attendance-modal .attendance-service-entry[data-service-registered="1"][data-service-status="in-progress"] .attendance-service-select input:not(:checked):not(:indeterminate) + .attendance-service-checkmark,
+#programaciones-attendance-modal .attendance-service-group.is-registered[data-service-status="in-progress"] > .attendance-service-group-card .attendance-service-select input:not(:checked):not(:indeterminate) + .attendance-service-checkmark {
+    border-color: #d97706;
+    background: #d97706;
+}
+
+#programaciones-attendance-modal .attendance-service-entry[data-service-registered="1"]:not([data-service-status="finalized"]):not([data-service-status="scheduled"]):not([data-service-status="in-progress"]) .attendance-service-select input:not(:checked):not(:indeterminate) + .attendance-service-checkmark,
+#programaciones-attendance-modal .attendance-service-group.is-registered:not([data-service-status="finalized"]):not([data-service-status="scheduled"]):not([data-service-status="in-progress"]) > .attendance-service-group-card .attendance-service-select input:not(:checked):not(:indeterminate) + .attendance-service-checkmark {
     border-color: #258052;
     background: #258052;
+}
+
+#programaciones-attendance-modal .attendance-service-entry[data-service-registered="1"] .attendance-service-select input:not(:checked):not(:indeterminate) + .attendance-service-checkmark::after,
+#programaciones-attendance-modal .attendance-service-group.is-registered .attendance-service-select input:not(:checked):not(:indeterminate) + .attendance-service-checkmark::after {
+    content: "✓";
+    color: #ffffff;
+    font-size: 0.95rem;
+    font-weight: 700;
+    line-height: 1;
 }
 
 #programaciones-attendance-modal .attendance-service-summary {
@@ -1552,14 +1580,6 @@ body.programaciones-attendance-modal-open {
     min-width: 110rem;
 }
 
-#programaciones-attendance-modal .attendance-service-card.is-registered .attendance-service-checkmark::after {
-    content: "✓";
-    color: #ffffff;
-    font-size: 0.95rem;
-    font-weight: 700;
-    line-height: 1;
-}
-
 #programaciones-attendance-modal .attendance-service-card.is-expanded {
     background: #fff1f2;
 }
@@ -1804,31 +1824,6 @@ body.programaciones-attendance-modal-open {
 #programaciones-attendance-modal .attendance-service-entry[data-service-status="pending"] .attendance-service-card,
 #programaciones-attendance-modal .attendance-service-group-card[data-service-status="pending"] {
     background: #f3f4f6;
-}
-
-#programaciones-attendance-modal .attendance-service-entry[data-service-status="finalized"] .attendance-service-checkmark {
-    border-color: #16a34a;
-    background: #16a34a;
-}
-
-#programaciones-attendance-modal .attendance-service-entry[data-service-status="scheduled"] .attendance-service-checkmark {
-    border-color: #3b82f6;
-    background: #3b82f6;
-}
-
-#programaciones-attendance-modal .attendance-service-entry[data-service-status="in-progress"] .attendance-service-checkmark {
-    border-color: #d97706;
-    background: #d97706;
-}
-
-#programaciones-attendance-modal .attendance-service-entry[data-service-status="excluded"] .attendance-service-checkmark {
-    border-color: #6b7280;
-    background: #6b7280;
-}
-
-#programaciones-attendance-modal .attendance-service-entry[data-service-status="pending"] .attendance-service-checkmark {
-    border-color: #6b7280;
-    background: #6b7280;
 }
 
 #programaciones-attendance-modal .attendance-service-group-item .attendance-service-summary {

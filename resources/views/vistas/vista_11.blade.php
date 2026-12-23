@@ -162,7 +162,7 @@
                                                 ? 'confirmed'
                                                 : 'pending';
                                         @endphp
-                                        <tr class="border-t border-slate-300 {{ !$isNiaFuelCsvPending && in_array($niaPlateKey, $persistedNiaPlates, true) ? 'confirmation-row-confirmed' : 'bg-white' }}" data-fuel-row="{{ $niaPlateKey }}"
+                                        <tr class="border-t border-slate-300 {{ !empty($showRowConfirmationStatus) && !$isNiaFuelCsvPending && in_array($niaPlateKey, $persistedNiaPlates, true) ? 'confirmation-row-confirmed' : 'bg-white' }}" data-fuel-row="{{ $niaPlateKey }}"
                                             data-nia-partial-locked-row="{{ $isNiaPartialLocked ? 'true' : 'false' }}">
                                             <td class="px-2 py-4 text-center">
                                                 @if(($partialMode ?? false) && $isNiaPartialLocked)

@@ -23,6 +23,17 @@ class CxcActiveTabResponseTest extends TestCase
         $this->withViewErrors([]);
         DB::table('cotizacion')->insert([
             [
+                'nroCotizacion' => 'Q-GENERATED',
+                'batch_id' => 'B-GENERATED',
+                'cliente_idcliente' => 'CLI-1',
+                'moneda_idmoneda' => 1,
+                'formaPago_idformaPago' => 1,
+                'vigenciaOferta_idvigenciaOferta' => 1,
+                'total' => 50,
+                'estado' => '0',
+                'fechaHoraEmision' => '2026-10-31 10:00:00',
+            ],
+            [
                 'nroCotizacion' => 'Q-1',
                 'batch_id' => 'B-1',
                 'cliente_idcliente' => 'CLI-1',
@@ -90,6 +101,7 @@ class CxcActiveTabResponseTest extends TestCase
             ->assertSee('Q-1')
             ->assertSee('Q-EXECUTED')
             ->assertSee('Q-FINALIZED')
+            ->assertDontSee('Q-GENERATED')
             ->assertDontSee('Q-VOID')
             ->assertDontSee('id="service-stats"', false)
             ->assertDontSee('id="service-results"', false)
@@ -405,7 +417,9 @@ class CxcActiveTabResponseTest extends TestCase
         $this->withViewErrors([]);
         Storage::fake('public');
         $referencePath = 'comprobante-cot/' . hash('sha256', 'B-REF') . '/referencia.pdf';
+        $secondReferencePath = 'comprobante-cot/' . hash('sha256', 'B-REF') . '/z-referencia.png';
         Storage::disk('public')->put($referencePath, '%PDF-1.4 test document');
+        Storage::disk('public')->put($secondReferencePath, 'test image');
         DB::table('cotizacion')->insert([
             'nroCotizacion' => 'Q-REF',
             'batch_id' => 'B-REF',
@@ -426,7 +440,9 @@ class CxcActiveTabResponseTest extends TestCase
 
         $response->assertOk()
             ->assertSee('Q-REF')
-            ->assertSee('data-cotizacion-reference-file-url="' . asset('storage/' . $referencePath) . '"', false);
+            ->assertSee('data-cotizacion-reference-file-url="' . asset('storage/' . $referencePath) . '"', false)
+            ->assertSee('data-cotizacion-reference-file-urls=', false)
+            ->assertSee(str_replace('/', '\\/', asset('storage/' . $secondReferencePath)), false);
     }
 
     public function test_group_reference_document_is_kept_until_all_quotes_are_paid(): void

@@ -1840,6 +1840,67 @@ class TicketsServiceTest extends TestCase
         $this->assertStringNotContainsString('La programación está pendiente', $html);
     }
 
+    public function test_vista_six_marks_persisted_unit_as_confirmed_without_row_selection(): void
+    {
+        $html = view('vistas.vista_6', [
+            'title' => 'Confirmación de realización y pruebas',
+            'ticket' => (object) ['idticket' => 1],
+            'vista' => (object) ['idvista' => 6],
+            'currentStep' => 6,
+            'totalSteps' => 7,
+            'readerMode' => true,
+            'showCompletedViewHistory' => false,
+            'showRowConfirmationStatus' => true,
+            'canEditCompletedView' => false,
+            'canAddPartial' => false,
+            'ticketUrl' => '/tickets',
+            'lockResource' => 'ticket.vista',
+            'lockId' => '1:6',
+            'cotizaciones' => [
+                (object) [
+                    'nroCotizacion' => 'COT-1',
+                    'cliente_idcliente' => 'CLIENTE-1',
+                ]
+            ],
+            'cotizacionesComentarios' => collect([]),
+            'clienteNuevo' => false,
+            'programmedAssignments' => [[
+                'completion_key' => '10|ABC-123',
+                'unit_key' => '100:0',
+                'detail_id' => 1,
+                'service_id' => 10,
+                'service_name' => 'Servicio enviado',
+                'plate' => 'ABC-123',
+                'vehicle_brand' => 'Marca',
+                'vehicle_model' => 'Modelo',
+                'phone_number' => '999111222',
+                'start' => '2026-12-22 09:00:00',
+                'end' => '2026-12-22 10:00:00',
+                'location' => 'Lima',
+                'coordinates' => '',
+                'observation' => '',
+                'status' => 'Finalizado',
+                'technicians' => [],
+                'devices' => [],
+            ]],
+            'readyEquipmentUnitKeys' => [],
+            'activeProgrammedAssignmentKeys' => ['10|ABC-123'],
+            'persistedProgrammedAssignmentKeys' => [],
+            'rowCompletionSelected' => [],
+            'rowCompletionSaved' => false,
+            'tempData' => ['persisted_units' => ['100:0' => '2026-12-22 10:00:00']],
+            'previousViewComments' => [],
+            'programmedOperation' => ['status_label' => 'Finalizado'],
+            'canAdvance' => false,
+            'advanceUrl' => '/advance',
+            'cancelUrl' => '/cancel',
+            'errors' => new \Illuminate\Support\MessageBag(),
+        ])->render();
+
+        $this->assertStringContainsString('aria-label="Confirmado"', $html);
+        $this->assertStringNotContainsString('aria-label="Pendiente de confirmar"', $html);
+    }
+
     public function test_vista_six_shows_active_assignments_in_process_and_finalized(): void
     {
         session()->flash('error', 'No se pudo guardar el estado del servicio.');
@@ -1871,6 +1932,10 @@ class TicketsServiceTest extends TestCase
                     'detail_id' => 1,
                     'service_id' => 10,
                     'service_name' => 'Servicio en proceso',
+                    'services_with_quantity' => [[
+                        'name' => 'Servicio en proceso',
+                        'quantity' => 2,
+                    ]],
                     'plate' => 'ABC-123',
                     'start' => '2026-12-11 10:00:00',
                     'end' => '2026-12-11 11:00:00',
@@ -1955,6 +2020,7 @@ class TicketsServiceTest extends TestCase
         ])->render();
 
         $this->assertStringContainsString('Servicio en proceso', $html);
+        $this->assertStringContainsString('Cantidad: 2', $html);
         $this->assertStringContainsString('Servicio finalizado', $html);
         $this->assertStringContainsString('En proceso', $html);
         $this->assertStringContainsString('Finalizado', $html);
@@ -1975,9 +2041,9 @@ class TicketsServiceTest extends TestCase
         $this->assertStringNotContainsString('modules.tickets.vista6.comment', $html);
         $this->assertStringContainsString('data-assignment-status-select', $html);
         $this->assertStringContainsString('data-vehicle-image-dropzone', $html);
-        $this->assertStringContainsString('Imagen obligatoria para guardar este vehículo.', $html);
+        $this->assertStringContainsString('Imagen obligatoria para guardar este equipamiento.', $html);
         $this->assertStringContainsString('const missingImageCard = imageCards.find', $html);
-        $this->assertStringContainsString('input.required = canUploadImage && selectedPlatesForForm().has', $html);
+        $this->assertStringContainsString("input.required = canUploadImage && selectedPlatesForForm().has(card.dataset.unitKey || card.dataset.plate || '')", $html);
         $this->assertStringContainsString("input.addEventListener('invalid'", $html);
         $this->assertStringContainsString("status.classList.remove('text-slate-500');", $html);
         $this->assertStringContainsString("status.classList.add('text-danger');", $html);
@@ -2000,8 +2066,8 @@ class TicketsServiceTest extends TestCase
         $this->assertStringContainsString('height:72px;max-height:72px', $html);
         $this->assertStringContainsString('document.body.appendChild(imagePreviewModal)', $html);
         $this->assertStringContainsString("imagePreviewModal.style.display = 'flex'", $html);
-        $this->assertStringContainsString('Se habilitará al marcar esta placa como Finalizada.', $html);
-        $this->assertStringContainsString('Se habilitará cuando esta placa esté Finalizada.', $html);
+        $this->assertStringContainsString('Se habilitará al finalizar este equipamiento.', $html);
+        $this->assertStringContainsString('Se habilitará cuando este equipamiento esté Finalizado.', $html);
         $this->assertStringNotContainsString('todos los servicios del vehículo', $html);
         $this->assertStringContainsString("document.querySelectorAll('[data-assignment-status-select]')", $html);
         $this->assertStringContainsString("dropzone.addEventListener('drop'", $html);
